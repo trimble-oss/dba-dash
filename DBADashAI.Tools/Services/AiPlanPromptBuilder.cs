@@ -95,9 +95,62 @@ namespace DBADashAI.Services
             Section(prompt, "Parameters", request.Parameters);
             Section(prompt, "Objects touched", request.Objects);
 
+            AppendTableDefinitions(prompt, request);
             AppendPlanXml(prompt, request);
 
             return prompt.ToString();
+        }
+
+        /// <summary>
+        /// The definitions of the tables the statement reads, where the caller had them.
+        ///
+        /// Their value is in what the plan cannot say: which indexes exist besides the one it used, what an index it
+        /// scanned is keyed on, whether the table is a heap, which columns are nullable or computed, what a trigger does.
+        /// Without them the commonest bad advice about a plan is an index that is already there.  Nothing is said when
+        /// there are none, which is every plan from a file and every MCP client: the instructions already cover a model
+        /// working from the plan alone.
+        /// </summary>
+        private static void AppendTableDefinitions(StringBuilder prompt, AiPlanAnalysisRequest request)
+        {
+            var definitions = request.TableDefinitions.Where(d => d is not null).ToList();
+            if (definitions.Count == 0 && request.TableDefinitionsLeftOut.Count == 0) return;
+
+            prompt.AppendLine();
+            prompt.AppendLine(
+                "Definitions of the tables the statement reads follow - columns, indexes, constraints, triggers and " +
+                "statistics.  Use them: check an index you would suggest against the ones that exist, and prefer changing " +
+                "an existing index to adding an overlapping one, saying which.  Each says where it came from - a schema " +
+                "snapshot can be older than the plan, so an index the plan uses that is not in its table's definition was " +
+                "probably added since, not invented.");
+
+            foreach (var definition in definitions)
+            {
+                var details = new List<string>();
+                if (!string.IsNullOrWhiteSpace(definition.ObjectType)) details.Add(definition.ObjectType!);
+                if (!string.IsNullOrWhiteSpace(definition.Source)) details.Add(definition.Source!);
+                if (definition.Truncated) details.Add("cut short");
+                var name = string.IsNullOrWhiteSpace(definition.Database) ? definition.Name : $"{definition.Database}.{definition.Name}";
+
+                prompt.AppendLine();
+                prompt.AppendLine(details.Count == 0 ? $"-- {name}" : $"-- {name} ({string.Join(", ", details)})");
+
+                if (string.IsNullOrWhiteSpace(definition.Ddl))
+                {
+                    prompt.AppendLine($"-- Not available: {definition.Note ?? "no definition was found."}");
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(definition.Note)) prompt.AppendLine($"-- {definition.Note}");
+                prompt.AppendLine(definition.Ddl);
+            }
+
+            if (request.TableDefinitionsLeftOut.Count > 0)
+            {
+                prompt.AppendLine();
+                prompt.AppendLine(
+                    "These tables' definitions were left out to keep the request a sensible size, so say so rather than " +
+                    "assuming what indexes they have: " + string.Join(", ", request.TableDefinitionsLeftOut) + ".");
+            }
         }
 
         /// <summary>

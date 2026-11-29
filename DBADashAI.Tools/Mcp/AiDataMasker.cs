@@ -140,6 +140,7 @@ namespace DBADashAI.Mcp
             var i = 0;
             string? previousWord = null; // the word just before, ignoring white space - for type lengths
             var inTypeArguments = false;
+            var settingQuotedIdentifier = false; // QUOTED_IDENTIFIER seen; its ON or OFF to come
             Call? call = null;
 
             while (i < sql.Length)
@@ -188,8 +189,13 @@ namespace DBADashAI.Mcp
                         }
                     }
 
+                    // A name: what follows it may be its type.  Or a type itself - SMO scripts [decimal](18, 2) and
+                    // [nvarchar](20), whose lengths and precisions are no more data than they are unquoted.  Not after a
+                    // dot, though: dbo.[decimal](123) is a function called with a value.
+                    var quoted = sql[(i + 1)..Math.Max(i + 1, end - 1)];
+                    previousWord = TypeNames.Contains(quoted) && !EndsWithDot(output) ? quoted : QuotedName;
+
                     output.Append(sql, i, end - i);
-                    previousWord = QuotedName; // a name: what follows it may be its type
                     i = end;
                     continue;
                 }
@@ -227,7 +233,23 @@ namespace DBADashAI.Mcp
                     var start = i;
                     while (i < sql.Length && IsWordChar(sql[i])) i++;
                     var word = sql[start..i];
+
+                    // A name part - dbo.decimal(123) is a function, so its arguments are values, not a type's length.
+                    var qualified = EndsWithDot(output);
                     output.Append(word);
+
+                    // SET QUOTED_IDENTIFIER OFF in a script - a module's definition carries the setting it was created
+                    // with - makes "text" a string for the rest of it, and ON makes it a name again.  Also the form with
+                    // other options, SET ANSI_NULLS, QUOTED_IDENTIFIER OFF.
+                    if (word.Equals("quoted_identifier", StringComparison.OrdinalIgnoreCase))
+                    {
+                        settingQuotedIdentifier = true;
+                    }
+                    else if (settingQuotedIdentifier && (word.Equals("on", StringComparison.OrdinalIgnoreCase) || word.Equals("off", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        quotedIdentifier = word.Equals("on", StringComparison.OrdinalIgnoreCase);
+                        settingQuotedIdentifier = false;
+                    }
 
                     if (word.Equals("exec", StringComparison.OrdinalIgnoreCase) || word.Equals("execute", StringComparison.OrdinalIgnoreCase))
                     {
@@ -281,7 +303,7 @@ namespace DBADashAI.Mcp
                         continue;
                     }
 
-                    previousWord = word;
+                    previousWord = qualified && TypeNames.Contains(word) ? QuotedName : word;
                     continue;
                 }
 
@@ -424,6 +446,18 @@ namespace DBADashAI.Mcp
 
             var inner = quoted[prefix..(closed ? quoted.Length - 1 : quoted.Length)].Replace("''", "'");
             return quoted[..prefix] + MaskTokens(inner, literals, parameters, quotedIdentifier).Replace("'", "''") + (closed ? "'" : string.Empty);
+        }
+
+        /// <summary>True when the last thing written, white space aside, is a dot - so what comes next is a name part.</summary>
+        private static bool EndsWithDot(StringBuilder output)
+        {
+            for (var j = output.Length - 1; j >= 0; j--)
+            {
+                if (char.IsWhiteSpace(output[j])) continue;
+                return output[j] == '.';
+            }
+
+            return false;
         }
 
         private static bool IsWordStart(char c) => char.IsLetter(c) || c is '_' or '@' or '#';

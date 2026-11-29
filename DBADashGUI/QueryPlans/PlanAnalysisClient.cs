@@ -104,6 +104,17 @@ namespace DBADashGUI.QueryPlans
                     waits = payload.Waits,
                     parameters = payload.Parameters,
                     objects = payload.Objects,
+                    tableDefinitions = payload.TableDefinitions.Select(d => new
+                    {
+                        database = d.Database,
+                        name = d.Name,
+                        objectType = d.ObjectType,
+                        source = d.Source,
+                        ddl = d.Ddl,
+                        truncated = d.Truncated,
+                        note = d.Note
+                    }),
+                    tableDefinitionsLeftOut = payload.TableDefinitionsLeftOut,
                     isActualPlan = payload.IsActualPlan,
                     modelOverride,
                     // How the plan was masked before the payload was built - the service refuses less than its setting.
