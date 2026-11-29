@@ -81,7 +81,17 @@ namespace DBADash.SSMSExtension
                 var planXml = ShowPlanXmlReader.TryRead();
                 if (!string.IsNullOrEmpty(planXml))
                 {
-                    VisualizerLauncher.OpenPlan(planXml);
+                    // With the query window's connection, where the plan tab is in one, so the viewer can script the
+                    // tables the plan reads.  A plan opened from a file, or a window it can't be read from, opens alone.
+                    var connection = QueryWindowConnection.TryGetFocused(out _);
+                    if (connection != null)
+                    {
+                        VisualizerLauncher.OpenPlan(planXml, connection, DocumentName());
+                    }
+                    else
+                    {
+                        VisualizerLauncher.OpenPlan(planXml);
+                    }
                     return;
                 }
 

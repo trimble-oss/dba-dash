@@ -724,6 +724,7 @@
     <Build Include="dbo\Stored Procedures\DDLSnapshotDates_Get.sql" />
     <Build Include="dbo\Stored Procedures\DBSchemaAtDate_Get.sql" />
     <Build Include="dbo\Stored Procedures\DeadlockObjectDDL_Get.sql" />
+    <Build Include="dbo\Stored Procedures\SchemaSnapshotObject_Get.sql" />
     <Build Include="dbo\Stored Procedures\ResourceGovernorConfiguration_Get.sql" />
     <Build Include="dbo\Stored Procedures\ResourceGovernorConfigurationHistory_Get.sql" />
     <Build Include="dbo\User Defined Types\AzureDBResourceGovernance.sql" />

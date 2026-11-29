@@ -274,6 +274,7 @@ namespace DBADashGUI.QueryPlans
             _selectable.Clear();
             _selectable.AddRange(plan.Statements);
             _statements.Show(PlanStatementSummary.For(_plan));
+            ReplacePlanTables();
 
             var sameShape = keepPlace && index >= 0 && index < plan.Statements.Count;
             if (!sameShape)
@@ -309,6 +310,7 @@ namespace DBADashGUI.QueryPlans
             ShowOperators(statement);
             ShowInsights(statement);
             ShowMissingIndexes(statement);
+            ShowTables(statement, force: true);
             ShowExpressions(statement);
             ShowParameters(statement);
             ShowWaits(statement);

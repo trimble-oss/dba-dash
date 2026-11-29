@@ -45,6 +45,7 @@
     <ProjectReference Include="..\DBADash.QueryPlan\DBADash.QueryPlan.csproj" />
     <ProjectReference Include="..\DBADash.QueryPlan.Skia\DBADash.QueryPlan.Skia.csproj" />
     <ProjectReference Include="..\DBADashCommon\DBADashCommon.csproj" />
+    <ProjectReference Include="..\DBADash.Scripting\DBADash.Scripting.csproj" />
     <ProjectReference Include="..\DBADashSharedGUI\DBADashSharedGUI.csproj" />
 
     <!--

@@ -226,6 +226,10 @@ namespace DBADashGUI.Viewers
                 {
                     OpenLivePlanRequest(file);
                 }
+                else if (PlanRequestFile.IsRequestFile(file))
+                {
+                    OpenPlanRequest(file);
+                }
                 else if (IsGridFile(file))
                 {
                     ViewerLauncher.ShowGridFile(file);
@@ -263,12 +267,36 @@ namespace DBADashGUI.Viewers
                 var request = LivePlanRequestFile.ReadAndDelete(file);
                 var (plan, source, captured) = await Task.Run(() => DirectLivePlanSource.OpenAsync(request, CancellationToken.None));
                 var title = string.IsNullOrEmpty(request.Title) ? string.Empty : request.Title + " - ";
-                ViewerLauncher.ShowQueryPlan(plan, $"{title}Live Plan SPID {request.SessionId} {captured:yyyy-MM-dd HHmmss}.sqlplan", live: source);
+                // The Tables tab scripts tables over the same connection the live plan is followed on.
+                var host = new DirectConnectionViewerHost(ViewerLauncher.DefaultHost, DirectObjectScriptSource.From(request));
+                ViewerLauncher.ShowQueryPlan(plan, $"{title}Live Plan SPID {request.SessionId} {captured:yyyy-MM-dd HHmmss}.sqlplan", host, source);
             }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Unable to open the live plan requested by the SSMS extension");
                 CommonShared.ShowExceptionDialog(ex, "Error opening live plan", text: ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Opens a plan the SSMS extension handed over with its query window's connection (<see cref="PlanRequestFile"/>),
+        /// so the Tables tab can script the tables it reads from the instance.  Nothing connects until a table is asked for.
+        /// </summary>
+        private static void OpenPlanRequest(string file)
+        {
+            try
+            {
+                var request = PlanRequestFile.ReadAndDelete(file);
+                var host = new DirectConnectionViewerHost(ViewerLauncher.DefaultHost, DirectObjectScriptSource.From(request));
+                // The query window's document - SQLQuery1.sql - named as its plan: SQLQuery1.sqlplan, as SSMS saves it.
+                var title = string.IsNullOrEmpty(request.Title) ? "Execution plan" : request.Title;
+                if (title.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) && title.Length > 4) title = title[..^4];
+                ViewerLauncher.ShowQueryPlan(request.PlanXml, title + ".sqlplan", host);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Unable to open the plan handed over by the SSMS extension");
+                CommonShared.ShowExceptionDialog(ex, "Error opening query plan", text: ex.Message);
             }
         }
 
