@@ -217,6 +217,14 @@ namespace DBADashGUI.QueryPlans
         public Action<string, string> ShowHashDetail { get; set; }
 
         /// <summary>
+        /// The link from an object an operator touches to its definition on the Tables tab, or null for one that can't be
+        /// scripted - a temp table, say.  Makes the operator's Object rows links.  Null when the viewer has nowhere to
+        /// script tables from.
+        /// </summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<PlanObjectReference, Action> ScriptObjectLink { get; set; }
+
+        /// <summary>
         /// Raised when a card's link asks to go to an operator - the one a warning is on, or the one
         /// reading a table that wants an index - for the host to select it in the plan.
         /// </summary>
@@ -456,13 +464,18 @@ namespace DBADashGUI.QueryPlans
                         Title = ViewerTitle(property.Name),
                         FullText = property.ReadableValue,
                         AlwaysLink = property.IsExpression,
-                        Open = HashDetailLink(property, depth)
+                        Open = HashDetailLink(property, depth) ?? ObjectLink(property, depth)
                     };
 
                 if (hasScript)
                 {
                     _grid.Rows[index].Cells[ValueColumnIndex].ToolTipText =
                         "Click to open the SET statements that reproduce these options, to run in SSMS.";
+                }
+                else if (InfoAt(index) is { Open: not null } && _node?.Operator is not null)
+                {
+                    _grid.Rows[index].Cells[ValueColumnIndex].ToolTipText =
+                        "Click to see the definition of this table - its columns, indexes and constraints - on the Tables tab.";
                 }
                 else if (InfoAt(index) is { Open: not null })
                 {
@@ -550,6 +563,24 @@ namespace DBADashGUI.QueryPlans
                 "Query Plan Hash" => () => show(null, hash),
                 _ => null
             };
+        }
+
+        /// <summary>
+        /// An operator's Object row - or, for an operator with several, each row under Objects - links to the table's
+        /// definition, when the host can script it.
+        /// </summary>
+        private Action ObjectLink(PlanProperty property, int depth)
+        {
+            if (ScriptObjectLink is not { } link || _node?.Operator is not { } op || op.Objects.Count == 0) return null;
+
+            var reference = (depth, property.Name) switch
+            {
+                (0, "Object") => op.Objects[0],
+                (1, _) => op.Objects.Count > 1 ? op.Objects.FirstOrDefault(o => o.ToString() == property.Value) : null,
+                _ => null
+            };
+
+            return reference is null ? null : link(reference);
         }
 
         /// <summary>The viewer's title: the property, and the operator it belongs to.</summary>

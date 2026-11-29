@@ -68,6 +68,12 @@ namespace DBADashGUI.Viewers
         }
 
         /// <summary>
+        /// Where the plan viewer's Tables tab gets the definitions of the tables a plan reads.  Null when the host has
+        /// nowhere to get them, which leaves the tab out.  Asked once per viewer.
+        /// </summary>
+        IObjectScriptSource CreateObjectScriptSource() => null;
+
+        /// <summary>
         /// A toolbar button that hands what the viewer shows to an AI tool - the DBA Dash GUI's Ask menu of Claude Code,
         /// Cursor and the like.  Null leaves it out, which every host but the GUI does.
         /// </summary>

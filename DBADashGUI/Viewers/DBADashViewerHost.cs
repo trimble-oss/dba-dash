@@ -46,6 +46,9 @@ namespace DBADashGUI.Viewers
 
         public IDeadlockAiPanel CreateDeadlockAiPanel() => new DeadlockAiControl(_context);
 
+        /// <summary>Schema snapshots and, with messaging, the instance itself - none for a plan with no instance behind it.</summary>
+        public IObjectScriptSource CreateObjectScriptSource() => RepositoryObjectScriptSource.Create(_context);
+
         public bool CanLookupPlans => DeadlockPlansControl.CanShow(_context);
 
         public IDeadlockPlansPanel CreateDeadlockPlansPanel(ToolStripStatusLabel status) =>

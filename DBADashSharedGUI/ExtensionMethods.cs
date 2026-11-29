@@ -121,27 +121,81 @@ namespace DBADashSharedGUI
         {
             dgv.AutoResizeColumnsWithMaxColumnWidth(mode, columnWidthCapRatio);
             var displayedOnly = mode is DataGridViewAutoSizeColumnsMode.DisplayedCells or DataGridViewAutoSizeColumnsMode.DisplayedCellsExceptHeader;
-            if (!displayedOnly || dgv.RowCount == 0 || dgv.DisplayedRowCount(false) > 0) return;
+            if (!displayedOnly || dgv.RowCount == 0 || dgv.DisplayedRowCount(false) > 0)
+            {
+                // Sized now - a resize still waiting from an earlier call isn't needed.
+                if (PendingResizes.TryGetValue(dgv, out var done)) done.Cancel();
+                return;
+            }
 
-            // Checked after each layout or visibility change has been processed - the grid works out which rows it displays as
-            // part of its own layout
-            var checkPending = false;
-            void Check()
+            // One resize waits per grid, with the latest call's settings: a grid refilled many times while hidden - a tab
+            // that isn't open - would otherwise pile up a resize for each fill, and run them all once it's shown.
+            if (PendingResizes.TryGetValue(dgv, out var pending))
             {
-                checkPending = false;
-                if (dgv.IsDisposed || dgv.DisplayedRowCount(false) == 0) return;
-                dgv.Layout -= OnChange;
-                dgv.VisibleChanged -= OnChange;
-                dgv.AutoResizeColumnsWithMaxColumnWidth(mode, columnWidthCapRatio);
+                pending.Mode = mode;
+                pending.CapRatio = columnWidthCapRatio;
+                return;
             }
-            void OnChange(object sender, EventArgs e)
+
+            PendingResizes.Add(dgv, new PendingResize(dgv, mode, columnWidthCapRatio));
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DataGridView, PendingResize> PendingResizes = new();
+
+        /// <summary>
+        /// A resize waiting for a grid's rows to be displayed - checked after each layout or visibility change has been
+        /// processed, as the grid works out which rows it displays as part of its own layout.
+        /// </summary>
+        private sealed class PendingResize
+        {
+            private readonly DataGridView _dgv;
+            private bool _checkPending;
+
+            public DataGridViewAutoSizeColumnsMode Mode { get; set; }
+
+            public float? CapRatio { get; set; }
+
+            public PendingResize(DataGridView dgv, DataGridViewAutoSizeColumnsMode mode, float? capRatio)
             {
-                if (checkPending || !dgv.IsHandleCreated) return;
-                checkPending = true;
-                dgv.BeginInvoke(Check);
+                _dgv = dgv;
+                Mode = mode;
+                CapRatio = capRatio;
+                dgv.Layout += OnChange;
+                dgv.VisibleChanged += OnChange;
             }
-            dgv.Layout += OnChange;
-            dgv.VisibleChanged += OnChange;
+
+            private bool _cancelled;
+
+            public void Cancel()
+            {
+                if (_cancelled) return;
+                _cancelled = true;
+                _dgv.Layout -= OnChange;
+                _dgv.VisibleChanged -= OnChange;
+                if (PendingResizes.TryGetValue(_dgv, out var current) && ReferenceEquals(current, this)) PendingResizes.Remove(_dgv);
+            }
+
+            private void OnChange(object sender, EventArgs e)
+            {
+                if (_checkPending || _cancelled || !_dgv.IsHandleCreated) return;
+                _checkPending = true;
+                _dgv.BeginInvoke(Check);
+            }
+
+            private void Check()
+            {
+                _checkPending = false;
+                if (_cancelled) return;
+                if (_dgv.IsDisposed)
+                {
+                    Cancel();
+                    return;
+                }
+
+                if (_dgv.DisplayedRowCount(false) == 0) return;
+                Cancel();
+                _dgv.AutoResizeColumnsWithMaxColumnWidth(Mode, CapRatio);
+            }
         }
 
         public static Task InvokeAsync(this Control control, Func<Task> func)

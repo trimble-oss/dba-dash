@@ -270,11 +270,13 @@ namespace DBADashGUI.QueryPlans
             _expressionsTab = NewPage("Expressions", _expressionsGrid);
             _parametersTab = NewPage("Parameters", GridAndScript(_parametersGrid, _parameterScript, _parameterScriptSplit));
             _waitsTab = NewPage("Waits", WaitsPage());
+            BuildTablesTab(host);
 
             _tabs.TabPages.Add(NewPage("Plan", _statementSplit));
             _tabs.TabPages.Add(_operatorsTab);
             _tabs.TabPages.Add(_insightsTab);
             _tabs.TabPages.Add(_missingIndexTab);
+            if (_tablesTab != null) _tabs.TabPages.Add(_tablesTab);
             _tabs.TabPages.Add(_expressionsTab);
             _tabs.TabPages.Add(_parametersTab);
             _tabs.TabPages.Add(_waitsTab);
@@ -1643,6 +1645,7 @@ namespace DBADashGUI.QueryPlans
             ShowOperators(statement);
             ShowInsights(statement);
             ShowMissingIndexes(statement);
+            ShowTables(statement);
             ShowExpressions(statement);
             ShowParameters(statement);
             ShowWaits(statement);
@@ -1786,6 +1789,7 @@ namespace DBADashGUI.QueryPlans
                 {
                     ToolTipText = "The showplan XML of this operator, with the operators below it left out."
                 });
+                AddScriptTableMenuItem(e.Items, op);
                 e.Items.Add(new ToolStripSeparator());
             }
 

@@ -131,9 +131,11 @@ namespace DBADashGUI.Messaging
         /// Sends a message and waits for the service's reply, for callers that only need the outcome: whether it
         /// succeeded, the error if not, and any data or warnings returned.  Progress is shown with <paramref name="setStatus"/>.
         /// <paramref name="messageGroup"/> identifies the message, e.g. to match it to an audit record; a new one by default.
+        /// <paramref name="cancellationToken"/> stops waiting for the reply - throwing OperationCanceledException - though
+        /// a message already sent is still processed by the service.
         /// </summary>
         public static async Task<MessageOutcome> SendAndWaitAsync(MessageBase message, int importAgentID, SetStatusDelegate setStatus,
-            Guid? messageGroup = null)
+            Guid? messageGroup = null, CancellationToken cancellationToken = default)
         {
             var succeeded = false;
             string error = null;
@@ -151,7 +153,7 @@ namespace DBADashGUI.Messaging
                         error = reply.Message;
                     }
                     return Task.CompletedTask;
-                }, messageGroup ?? Guid.NewGuid());
+                }, messageGroup ?? Guid.NewGuid(), cancellationToken: cancellationToken);
             return new MessageOutcome(succeeded, succeeded ? null : error ?? "No response from the service", data);
         }
 

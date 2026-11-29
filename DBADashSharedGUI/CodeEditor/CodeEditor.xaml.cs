@@ -85,6 +85,16 @@ namespace DBADashGUI.SchemaCompare
             }, System.Windows.Threading.DispatcherPriority.Input);
         }
 
+        /// <summary>Selects part of the text and scrolls it into view - an index in a table's script, say.</summary>
+        public void SelectAndScrollTo(int offset, int length)
+        {
+            if (offset < 0 || offset > txtCode.Document.TextLength) return;
+            length = Math.Min(length, txtCode.Document.TextLength - offset);
+            txtCode.Select(offset, length);
+            var location = txtCode.Document.GetLocation(offset);
+            txtCode.ScrollTo(location.Line, location.Column);
+        }
+
         public bool IsReadOnly
         {
             get => txtCode.IsReadOnly;

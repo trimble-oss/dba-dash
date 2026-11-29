@@ -146,26 +146,33 @@ namespace DBADashGUI.Viewers
 
             public SqlConnection Open() => new(_connectionString, _credential);
 
-            public static Connection From(LivePlanRequestFile request)
+            public static Connection From(LivePlanRequestFile request) =>
+                From(request.ConnectionString, request.Password, ApplicationName, "live plan request");
+
+            /// <summary>
+            /// As <see cref="From(LivePlanRequestFile)"/>, for any connection the extension hands over - <paramref name="kind"/>
+            /// says which request it came in, for messages.
+            /// </summary>
+            public static Connection From(string connectionString, System.Security.SecureString password, string applicationName, string kind)
             {
                 SqlConnectionStringBuilder given;
                 try
                 {
-                    given = new SqlConnectionStringBuilder(request.ConnectionString);
+                    given = new SqlConnectionStringBuilder(connectionString);
                 }
                 catch (ArgumentException ex)
                 {
-                    throw new InvalidOperationException("The live plan request's connection isn't valid: " + ex.Message, ex);
+                    throw new InvalidOperationException($"The {kind}'s connection isn't valid: " + ex.Message, ex);
                 }
 
                 if (string.IsNullOrWhiteSpace(given.DataSource))
                 {
-                    throw new InvalidOperationException("The live plan request doesn't say which instance to connect to.");
+                    throw new InvalidOperationException($"The {kind} doesn't say which instance to connect to.");
                 }
 
                 if (given.Authentication is not (SqlAuthenticationMethod.NotSpecified or SqlAuthenticationMethod.SqlPassword))
                 {
-                    throw new InvalidOperationException("Live plans from SSMS support Windows and SQL Server authentication only.");
+                    throw new InvalidOperationException("Connections from SSMS support Windows and SQL Server authentication only.");
                 }
 
                 var builder = new SqlConnectionStringBuilder
@@ -181,15 +188,15 @@ namespace DBADashGUI.Viewers
                     // A read-only intent routes an availability group listener to the readable secondary the grid came from.
                     ApplicationIntent = given.ApplicationIntent,
                     ConnectTimeout = given.ConnectTimeout,
-                    ApplicationName = ApplicationName
+                    ApplicationName = applicationName
                 };
 
                 SqlCredential credential = null;
-                if (request.Password == null)
+                if (password == null)
                 {
                     if (!given.IntegratedSecurity)
                     {
-                        throw new InvalidOperationException("The live plan request has neither Windows authentication nor a SQL login's password.");
+                        throw new InvalidOperationException($"The {kind} has neither Windows authentication nor a SQL login's password.");
                     }
 
                     builder.IntegratedSecurity = true;
@@ -198,10 +205,10 @@ namespace DBADashGUI.Viewers
                 {
                     if (given.IntegratedSecurity || string.IsNullOrEmpty(given.UserID))
                     {
-                        throw new InvalidOperationException("The live plan request's password isn't for a SQL login.");
+                        throw new InvalidOperationException($"The {kind}'s password isn't for a SQL login.");
                     }
 
-                    credential = new SqlCredential(given.UserID, request.Password);
+                    credential = new SqlCredential(given.UserID, password);
                 }
 
                 return new Connection(builder.ConnectionString, credential, given.DataSource);

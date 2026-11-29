@@ -73,6 +73,102 @@ namespace DBADash.SSMSExtension
             Open(planXml, ".sqlplan", Encoding.Unicode); // SSMS itself writes .sqlplan as UTF-16.
         }
 
+        // Shared with the app's PlanRequestFile. Scope the protected password, and the protected file, to this use.
+        private static readonly byte[] PlanEntropy = Encoding.UTF8.GetBytes("DBADash.PlanRequest");
+        private static readonly byte[] PlanFileEntropy = Encoding.UTF8.GetBytes("DBADash.PlanRequest.File");
+
+        private const string PlanRequestExtension = ".dbadashplan";
+
+        // A DBA Dash that reads a plan handed over with its connection ships DBADash.Scripting.dll beside its exe - it's
+        // what scripts the tables.  An older one would refuse the file, so it's given the plain .sqlplan as before.
+        // Checked by the file rather than the app's version so a build made between releases, which still has the last
+        // release's version, gets it too.
+        private const string PlanRequestMarkerFile = "DBADash.Scripting.dll";
+
+        /// <summary>
+        /// Opens a plan from a query window along with the window's connection, so the app can script the tables the plan
+        /// reads from the instance (its PlanRequestFile reads this).  Protected the same way as
+        /// <see cref="OpenLivePlan"/>: DPAPI for the current Windows user over the whole file, and a SQL login's password
+        /// protected again inside it.  The plan is gzipped inside it.  Falls back to <see cref="OpenPlan(string)"/> - the
+        /// plan alone - for an app too old to read it.
+        /// </summary>
+        public static void OpenPlan(string planXml, QueryWindowConnection connection, string title)
+        {
+            if (!SupportsPlanRequests())
+            {
+                OpenPlan(planXml);
+                return;
+            }
+
+            var root = new XElement("DBADashPlan",
+                new XAttribute("Version", 1),
+                new XElement("ConnectionString", connection.ConnectionString));
+            AddProtectedPassword(root, connection.Password, PlanEntropy);
+            if (!string.IsNullOrEmpty(title)) root.Add(new XElement("Title", title));
+            root.Add(new XElement("Plan", Compress(planXml)));
+
+            WriteProtected(root, PlanFileEntropy, PlanRequestExtension);
+        }
+
+        /// <summary>True when the DBA Dash app that will be launched reads plan requests - see <see cref="PlanRequestMarkerFile"/>.</summary>
+        private static bool SupportsPlanRequests()
+        {
+            var exePath = FindDBADashExe();
+            var folder = exePath == null ? null : Path.GetDirectoryName(exePath);
+            return folder != null && File.Exists(Path.Combine(folder, PlanRequestMarkerFile));
+        }
+
+        private static string Compress(string text)
+        {
+            using var buffer = new MemoryStream();
+            using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                var bytes = Encoding.UTF8.GetBytes(text);
+                gzip.Write(bytes, 0, bytes.Length);
+            }
+
+            return Convert.ToBase64String(buffer.GetBuffer(), 0, (int)buffer.Length);
+        }
+
+        private static void AddProtectedPassword(XElement root, string password, byte[] entropy)
+        {
+            if (password == null) return;
+
+            var plain = Encoding.UTF8.GetBytes(password);
+            try
+            {
+                var protectedPassword = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
+                root.Add(new XElement("Password", Convert.ToBase64String(protectedPassword)));
+            }
+            finally
+            {
+                Array.Clear(plain, 0, plain.Length);
+            }
+        }
+
+        /// <summary>Protects the whole request with DPAPI for this user, writes it to a temp file and opens it.</summary>
+        private static void WriteProtected(XElement root, byte[] fileEntropy, string extension)
+        {
+            byte[] plainFile;
+            using (var buffer = new MemoryStream())
+            {
+                new XDocument(root).Save(buffer);
+                plainFile = buffer.ToArray();
+            }
+
+            byte[] protectedFile;
+            try
+            {
+                protectedFile = ProtectedData.Protect(plainFile, fileEntropy, DataProtectionScope.CurrentUser);
+            }
+            finally
+            {
+                Array.Clear(plainFile, 0, plainFile.Length);
+            }
+
+            OpenFile(SaveToTemp(extension, stream => stream.Write(protectedFile, 0, protectedFile.Length)));
+        }
+
         public static void OpenDeadlock(string deadlockXml)
         {
             Open(deadlockXml, ".xdl", Encoding.UTF8);
@@ -108,41 +204,12 @@ namespace DBADash.SSMSExtension
                 new XAttribute("Version", 2),
                 new XElement("ConnectionString", connection.ConnectionString),
                 new XElement("SessionId", sessionId));
-            if (connection.Password != null)
-            {
-                var plain = Encoding.UTF8.GetBytes(connection.Password);
-                try
-                {
-                    var protectedPassword = ProtectedData.Protect(plain, LivePlanEntropy, DataProtectionScope.CurrentUser);
-                    root.Add(new XElement("Password", Convert.ToBase64String(protectedPassword)));
-                }
-                finally
-                {
-                    Array.Clear(plain, 0, plain.Length);
-                }
-            }
+            AddProtectedPassword(root, connection.Password, LivePlanEntropy);
             // The instance's local time, as the grid showed it - no offset, and read back without one.
             if (startTime is { } started) root.Add(new XElement("StartTime", started.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", CultureInfo.InvariantCulture)));
             if (!string.IsNullOrEmpty(title)) root.Add(new XElement("Title", title));
 
-            byte[] plainFile;
-            using (var buffer = new MemoryStream())
-            {
-                new XDocument(root).Save(buffer);
-                plainFile = buffer.ToArray();
-            }
-
-            byte[] protectedFile;
-            try
-            {
-                protectedFile = ProtectedData.Protect(plainFile, LivePlanFileEntropy, DataProtectionScope.CurrentUser);
-            }
-            finally
-            {
-                Array.Clear(plainFile, 0, plainFile.Length);
-            }
-
-            OpenFile(SaveToTemp(LivePlanExtension, stream => stream.Write(protectedFile, 0, protectedFile.Length)));
+            WriteProtected(root, LivePlanFileEntropy, LivePlanExtension);
         }
 
         private const string LivePlanExtension = ".dbadashlive";
@@ -339,13 +406,13 @@ namespace DBADash.SSMSExtension
         {
             try
             {
-                // A live plan request holds a protected password, and the app refuses one more than 10 minutes old anyway -
+                // A live plan or plan request holds a protected password, and the app refuses one more than 10 minutes old anyway -
                 // so one it never read (an app too old to know it, say) isn't left lying around for the hour.
                 var cutoff = DateTime.UtcNow.AddHours(-1);
                 var liveCutoff = DateTime.UtcNow.AddMinutes(-10);
-                foreach (var pattern in new[] { "ssms_*.sqlplan", "ssms_*.xdl", "ssms_*.xml", "ssms_*.xml.gz", "ssms_*" + LivePlanExtension })
+                foreach (var pattern in new[] { "ssms_*.sqlplan", "ssms_*.xdl", "ssms_*.xml", "ssms_*.xml.gz", "ssms_*" + LivePlanExtension, "ssms_*" + PlanRequestExtension })
                 {
-                    var patternCutoff = pattern.EndsWith(LivePlanExtension, StringComparison.Ordinal) ? liveCutoff : cutoff;
+                    var patternCutoff = pattern.EndsWith(LivePlanExtension, StringComparison.Ordinal) || pattern.EndsWith(PlanRequestExtension, StringComparison.Ordinal) ? liveCutoff : cutoff;
                     foreach (var path in Directory.GetFiles(Path.GetTempPath(), pattern))
                     {
                         try

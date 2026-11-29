@@ -9,7 +9,7 @@ namespace DBADash.SSMSExtension
 {
     /// <summary>
     /// The connection an SSMS query window's results came from, for DBA Dash to make its own connection to the same
-    /// instance - to follow a live plan (<see cref="LivePlanCommand"/>).
+    /// instance - to follow a live plan (<see cref="LivePlanCommand"/>), or to script the tables a plan reads (<see cref="OpenCommand"/>).
     ///
     /// The query window (ScriptAndResultsEditorControl, SQLEditors.dll) keeps the open connection in a private
     /// m_connection field - a Microsoft.Data.SqlClient SqlConnection in SSMS 21 and 22, reached through IDbConnection so
