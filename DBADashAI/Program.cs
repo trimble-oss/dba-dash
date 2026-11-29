@@ -975,6 +975,11 @@ ApplyAuthAndRateLimit(app.MapPost("/api/ai/analyse-plan", async (
     var mask = dataDetail.For(request.DataDetail);
     request.StatementText = DBADashAI.Mcp.AiDataMasker.MaskSql(request.StatementText, mask);
     request.PlanXml = string.IsNullOrEmpty(request.PlanXml) ? request.PlanXml : DBADashAI.Mcp.AiDataMasker.MaskXml(request.PlanXml, mask);
+    request.TableDefinitions.RemoveAll(d => d is null);
+    foreach (var definition in request.TableDefinitions)
+    {
+        definition.Ddl = DBADashAI.Mcp.AiDataMasker.MaskSql(definition.Ddl, mask);
+    }
 
     var requestId = Guid.NewGuid().ToString("N");
     var isFollowUp = request.History.Count > 0;

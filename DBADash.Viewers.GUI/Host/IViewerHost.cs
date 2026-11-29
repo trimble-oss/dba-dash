@@ -98,6 +98,29 @@ namespace DBADashGUI.Viewers
         /// picks a different statement.
         /// </summary>
         void Show(ExecutionPlan plan, PlanStatement statement, string fileName);
+
+        /// <summary>
+        /// Where the panel can get the definitions of the tables a statement reads - the viewer's Tables tab, when it has
+        /// one.  Given once the tab exists, which for a live plan can be after the panel was first shown.  Not called when
+        /// the viewer has nowhere to script tables from.
+        /// </summary>
+        void UseTableDefinitions(IPlanTableDefinitions definitions)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The definitions of the tables a plan reads, as the plan viewer's Tables tab has them - so what the AI Analysis tab
+    /// sends is what the reader sees there, and a table fetched for one is not fetched again for the other.
+    /// </summary>
+    public interface IPlanTableDefinitions
+    {
+        /// <summary>
+        /// A table's definition: the one the Tables tab already has - the instance's, when it was asked, over a snapshot's
+        /// - or else the quickest the source can give, which is kept for the Tables tab too.  Throws, with a message for
+        /// the reader, when it can't be had.
+        /// </summary>
+        Task<ObjectScriptResult> GetAsync(PlanTable table, CancellationToken cancellationToken);
     }
 
     /// <summary>The AI Analysis tab of the deadlock viewer.</summary>

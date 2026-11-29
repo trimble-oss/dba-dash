@@ -5,7 +5,9 @@ using DBADash;
 using DBADashGUI.AI;
 using DBADashAI.Mcp;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,7 +44,40 @@ namespace DBADashGUI.QueryPlans
         private readonly ToolStripDropDownButton _options;
         private readonly ToolStripMenuItem _showRequest;
         private readonly ToolStripMenuItem _includePlanXml;
+        private readonly ToolStripMenuItem _includeTables;
         private readonly AiMasking.MaskToggles _masking;
+
+        private const string IncludeTablesTip =
+            "Send the definitions of the tables the statement reads - columns, indexes, constraints, triggers and " +
+            "statistics - as the Tables tab shows them, so the model can check its index advice against the indexes " +
+            "that exist.  Read from the schema snapshot, or the instance when there is none.  Literals in them are " +
+            "masked with the rest.  It applies to the next analysis: a follow-up keeps what its conversation started with.";
+
+        /// <summary>The viewer's Tables tab, where the table definitions come from.  Null when it has none, which hides the option.</summary>
+        private IPlanTableDefinitions _tableSource;
+
+        /// <summary>
+        /// The definitions of the tables <see cref="_statement"/> reads, unmasked, most expensive first.  Null until they
+        /// have been read - which waits for the tab to be shown, so that moving between statements with the tab closed
+        /// reads nothing.
+        /// </summary>
+        private IReadOnlyList<PlanTableDefinition> _tableDefinitions;
+
+        private CancellationTokenSource _tablesLoading;
+
+        /// <summary>What reading the table definitions is worth saying on the status line - in progress, or some failed.</summary>
+        private string _tablesNote;
+
+        /// <summary>
+        /// True while <see cref="_conversationPayload"/> is the payload as it stood when a stored conversation was restored,
+        /// rather than the one an answer was given - so definitions that arrive afterwards can still join it.
+        /// </summary>
+        private bool _conversationPayloadIsProvisional;
+
+        /// <summary>The options a restored conversation was opened with, for definitions that join it later.</summary>
+        private bool _conversationIncludesXml;
+
+        private bool _conversationIncludesTables;
         private readonly AIModelMenu _model = new();
 
         /// <summary>The masking <see cref="_payload"/> was built with, and the masking <see cref="_conversationPayload"/> was.</summary>
@@ -151,11 +186,20 @@ namespace DBADashGUI.QueryPlans
                               "to the next analysis: a follow-up keeps the plan its conversation started with."
             };
 
-            _masking = AiMasking.Toggles(RebuildPayload);
+            _includeTables = new ToolStripMenuItem("Include table definitions", null, (_, _) => TableOptionsChanged())
+            {
+                CheckOnClick = true,
+                Checked = true,
+                Visible = false, // Shown once the viewer says it has a Tables tab to read them from
+                ToolTipText = IncludeTablesTip
+            };
+
+            _masking = AiMasking.Toggles(TableOptionsChanged);
 
             _options.DropDownItems.Add(_model.Item);
             _options.DropDownItems.Add(_showRequest);
             _options.DropDownItems.Add(_includePlanXml);
+            _options.DropDownItems.Add(_includeTables);
             _options.DropDownItems.AddRange(_masking.Items);
 
             // Follow-up questions stay on this machine, which is what makes them private and also what
@@ -201,6 +245,12 @@ namespace DBADashGUI.QueryPlans
             Controls.Add(statusBar);
 
             _conversation.QuestionAsked += async (_, question) => await SubmitAsync(question);
+
+            // The definitions are read when the tab is first looked at, not when the statement is picked.
+            VisibleChanged += (_, _) =>
+            {
+                if (Visible) EnsureTableDefinitions();
+            };
         }
 
         private static TextBox NewTextBox() => new()
@@ -241,11 +291,19 @@ namespace DBADashGUI.QueryPlans
             _includePlanXml.Checked =
                 (statement?.Xml?.Length ?? 0) <= PlanAnalysisPayload.LargePlanXmlLength;
 
+            // Another statement reads other tables.  Read again when the tab is looked at - straight away if it is.
+            _tablesLoading?.Cancel();
+            _tablesLoading = null;
+            _tableDefinitions = null;
+            _tablesNote = null;
+            _includeTables.Text = "Include table definitions";
+
             RebuildPayload();
 
             // A different statement means the previous conversation is about something else.
             _current = null;
             _conversationPayload = null;
+            _conversationPayloadIsProvisional = false;
             _currentIsThisPlan = true;
             _conversation.Clear();
             _split.Panel1Collapsed = false;
@@ -263,8 +321,165 @@ namespace DBADashGUI.QueryPlans
             if (_service is null && _serviceNote is null) _ = FindServiceAsync();
             UpdateStatus();
             UpdateCanAsk();
+            EnsureTableDefinitions();
 
             _ = LoadHistoryAsync(showLatest: true);
+        }
+
+        void IPlanAiPanel.UseTableDefinitions(IPlanTableDefinitions definitions)
+        {
+            _tableSource = definitions;
+            _includeTables.Visible = definitions is not null;
+            UpdateSubmit();
+            EnsureTableDefinitions();
+        }
+
+        /// <summary>
+        /// True when the definitions are switched on, there is somewhere to read them from and masking doesn't withhold
+        /// them - which is when a first analysis waits for them, so the request previewed is the one that goes.
+        /// </summary>
+        private bool WantsTableDefinitions =>
+            _tableSource is not null && _includeTables.Checked && !_masking.Mask.MetadataOnly;
+
+        /// <summary>A first analysis can't go yet: the definitions it would carry are still being read.</summary>
+        private bool TableDefinitionsPending => WantsTableDefinitions && _statement is not null && _tableDefinitions is null;
+
+        /// <summary>The include option or the masking changed: the request is rebuilt, and the definitions read if now wanted.</summary>
+        private void TableOptionsChanged()
+        {
+            if (!WantsTableDefinitions)
+            {
+                // Not wanted after all - nothing to wait for.  Kept where they were read, for switching back.
+                _tablesLoading?.Cancel();
+                _tablesLoading = null;
+                if (_tableDefinitions is null) _tablesNote = null;
+            }
+
+            RebuildPayload();
+            EnsureTableDefinitions();
+            UpdateSubmit();
+        }
+
+        /// <summary>Starts reading the statement's table definitions, when they are wanted, the tab is shown, and they aren't in or on their way.</summary>
+        private void EnsureTableDefinitions()
+        {
+            if (!WantsTableDefinitions || _statement is null || _tableDefinitions is not null || _tablesLoading is not null) return;
+            if (!Visible) return;
+
+            _ = LoadTableDefinitionsAsync();
+        }
+
+        /// <summary>
+        /// Reads the definition of each table the statement reads, through the Tables tab so each is read once for both.
+        /// One that can't be read goes as a note saying why, so the model knows it wasn't shown it rather than that the
+        /// table has no indexes.
+        /// </summary>
+        private async Task LoadTableDefinitionsAsync()
+        {
+            var statement = _statement;
+            var source = _tableSource;
+            var tables = PlanTables.In(statement).OrderByDescending(t => t.CostPercent).ToList();
+            var loading = _tablesLoading = new CancellationTokenSource();
+
+            if (tables.Count > 0)
+            {
+                _tablesNote = tables.Count == 1
+                    ? $"Reading the definition of {tables[0].QualifiedName} for the request..."
+                    : $"Reading the definitions of {tables.Count:N0} tables for the request...";
+                _tablesNote += "  To send without them, untick Options > Include table definitions.";
+                UpdateStatus();
+                UpdateSubmit();
+            }
+
+            var definitions = await Task.WhenAll(tables.Select(async table =>
+            {
+                try
+                {
+                    var result = await source.GetAsync(table, loading.Token);
+                    return ToDefinition(table, result);
+                }
+                catch (OperationCanceledException) when (loading.IsCancellationRequested)
+                {
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "Unable to read the definition of {Table} for AI analysis", table.QualifiedName);
+                    return PlanTableDefinition.Create(table.Database, table.SchemaQualifiedName, null, string.Empty, null,
+                        "The definition couldn't be read: " + ex.Message);
+                }
+            }));
+
+            // Another statement, switched off, or the tab closed while they were being read.
+            if (IsDisposed || loading.IsCancellationRequested || !ReferenceEquals(statement, _statement)) return;
+
+            _tablesLoading = null;
+            loading.Dispose();
+            _tableDefinitions = definitions;
+
+            var failed = definitions.Count(d => !d.HasDdl);
+            _tablesNote = failed == 0
+                ? null
+                : $"{failed:N0} of {definitions.Length:N0} table definitions couldn't be read - the request says why.";
+            _includeTables.Text = definitions.Length == 0
+                ? "Include table definitions"
+                : $"Include table definitions ({definitions.Length - failed:N0})";
+
+            RebuildPayload();
+
+            // A restored conversation took the request as it stood when it was opened, which may have been before these
+            // were in.  Nothing has been asked of it yet, so it can have them - with the options and the masking it was
+            // opened with, not whatever the menu says now: switching masking off since then must not unmask a follow-up,
+            // which isn't asked to confirm.
+            if (_conversationPayloadIsProvisional && _conversationIncludesTables)
+            {
+                _conversationPayload = BuildPayload(_conversationIncludesXml, _conversationMask, includeTables: true);
+            }
+
+            UpdateSubmit();
+        }
+
+        /// <summary>A Tables tab result as it goes in the request, saying where it came from and how current it is.</summary>
+        private static PlanTableDefinition ToDefinition(PlanTable table, ObjectScriptResult result)
+        {
+            string source;
+            if (result.Origin == ObjectScriptOrigin.Snapshot)
+            {
+                source = result.SnapshotValidated is { } validated
+                    ? "schema snapshot taken " + validated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    : "schema snapshot";
+                if (result.DefinitionSince is { } since)
+                {
+                    source += ", unchanged since " + since.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                }
+            }
+            else
+            {
+                source = $"scripted from {result.SourceDescription ?? "the instance"} at " +
+                         result.Retrieved.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            }
+
+            // The message only matters when there is no definition: alongside one it says how it was found.
+            return PlanTableDefinition.Create(table.Database, table.SchemaQualifiedName, result.TypeDescription, source,
+                result.Ddl, result.Ddl is null ? result.Message : null);
+        }
+
+        /// <summary>Submit is for a first analysis, which needs a service, a request, and the definitions it carries to be in.</summary>
+        private void UpdateSubmit() =>
+            _submit.Enabled = _service is not null && _payload is not null && _inFlight is null && !TableDefinitionsPending;
+
+        /// <summary>
+        /// The request for the statement shown with these options.  Built from the masked plan, so the preview is what
+        /// goes, parameters and insights included; the definitions are masked the same way, and withheld by Metadata only.
+        /// </summary>
+        private PlanAnalysisPayload BuildPayload(bool includePlanXml, AiDataMask mask, bool includeTables)
+        {
+            var (plan, statement) = AiMasking.MaskPlan(_plan, _statement, mask);
+            var tables = includeTables && _tableDefinitions is not null
+                ? AiMasking.MaskTableDefinitions(_tableDefinitions, mask)
+                : null;
+            return PlanAnalysisPayload.Build(plan, statement, _instance, _fileName, includePlanXml, original: _statement,
+                tableDefinitions: tables);
         }
 
         /// <summary>Rebuilds the payload and the preview from what is currently switched on.</summary>
@@ -272,10 +487,14 @@ namespace DBADashGUI.QueryPlans
         {
             if (_plan is null || _statement is null) return;
 
-            // Built from the masked plan, so the preview is what goes, parameters and insights included.
             _payloadMask = _masking.Mask;
-            var (plan, statement) = AiMasking.MaskPlan(_plan, _statement, _payloadMask);
-            _payload = PlanAnalysisPayload.Build(plan, statement, _instance, _fileName, _includePlanXml.Checked, original: _statement);
+            _payload = BuildPayload(_includePlanXml.Checked, _payloadMask, WantsTableDefinitions);
+
+            // Metadata only withholds object definitions, so there are none to offer while it is on.
+            _includeTables.Enabled = !_payloadMask.MetadataOnly;
+            _includeTables.ToolTipText = _payloadMask.MetadataOnly
+                ? "Metadata only withholds object definitions, so the table definitions are not sent."
+                : IncludeTablesTip;
 
             _preview.Text = _payload.ToPreview().Replace("\n", Environment.NewLine);
             _identity.Text = $"Query {_payload.Signature}  Plan {_payload.PlanHash}";
@@ -377,6 +596,11 @@ namespace DBADashGUI.QueryPlans
             // fresh one is: so the toggle cannot change it out from under the exchange.
             _conversationPayload = _payload;
             _conversationMask = _payloadMask;
+            _conversationPayloadIsProvisional = true;
+
+            // What _payload was built with: every change to these rebuilds it.
+            _conversationIncludesXml = _includePlanXml.Checked;
+            _conversationIncludesTables = WantsTableDefinitions;
 
             if (!await ShowConversationAsync(conversation, statement, entry.IsThisPlan)) return;
 
@@ -416,7 +640,7 @@ namespace DBADashGUI.QueryPlans
             // a request on its way, it says nothing.  The absence of a service is worth saying throughout -
             // it is why the button is disabled.
             var serviceNote = _service is not null && _analysisNote is not null ? null : _serviceNote;
-            var parts = new[] { _analysisNote, serviceNote, _payloadNote }.Where(p => !string.IsNullOrEmpty(p));
+            var parts = new[] { _analysisNote, serviceNote, _payloadNote, _tablesNote }.Where(p => !string.IsNullOrEmpty(p));
 
             _status.Text = string.Join("  ", parts);
             _status.ToolTipText = AIStatusText.ToolTip(parts);
@@ -440,7 +664,7 @@ namespace DBADashGUI.QueryPlans
             // here: the request stays on screen, the buttons stay off, and the status line says why.
             _service = AIServiceAccess.Usable(service, out _noServiceReason);
 
-            _submit.Enabled = _service is not null && _payload is not null;
+            UpdateSubmit();
 
             _serviceNote = _service is null
                 ? _noServiceReason
@@ -470,11 +694,19 @@ namespace DBADashGUI.QueryPlans
             var continuing = question is null || !_currentIsThisPlan ? null : _current;
             if (question is not null && continuing is null) return;
 
+            // A first analysis goes with the definitions the preview shows, so it waits for them - the button is
+            // disabled meanwhile.  A follow-up carries what its conversation started with, so it needn't.
+            if (continuing is null && TableDefinitionsPending) return;
+
             // What this conversation is about was settled when it started.  A first analysis sends what
             // is switched on now; a follow-up sends what the answer above it was given.
             var payload = continuing is null ? _payload : _conversationPayload ?? _payload;
             var mask = continuing is null || _conversationPayload is null ? _payloadMask : _conversationMask;
             if (continuing is null && !AiMasking.ConfirmUnmasked(mask, FindForm())) return;
+
+            // Once something has been asked of a restored conversation, what it was given is settled: definitions that
+            // arrive now don't change it under the question on its way.
+            if (continuing is not null) _conversationPayloadIsProvisional = false;
 
             _inFlight = new CancellationTokenSource();
             _submit.Enabled = false;
@@ -520,6 +752,7 @@ namespace DBADashGUI.QueryPlans
                 // than the artifact this exchange is about.
                 _conversationPayload = payload;
                 _conversationMask = mask;
+                _conversationPayloadIsProvisional = false;
 
                 // A follow-up is the reader's own and is kept on their machine rather than in the
                 // repository - see AiLocalConversationStore.  The opening analysis is shared and the
@@ -559,7 +792,7 @@ namespace DBADashGUI.QueryPlans
 
                 if (!IsDisposed)
                 {
-                    _submit.Enabled = _service is not null;
+                    UpdateSubmit();
                     UpdateCanAsk();
 
                     // Straight back to the box after a follow-up: the answer usually raises the next one.
@@ -633,7 +866,11 @@ namespace DBADashGUI.QueryPlans
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _inFlight?.Cancel();
+            if (disposing)
+            {
+                _inFlight?.Cancel();
+                _tablesLoading?.Cancel();
+            }
             base.Dispose(disposing);
         }
     }

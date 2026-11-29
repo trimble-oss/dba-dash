@@ -167,6 +167,17 @@ namespace DBADashAI.Mcp
             Waits = payload.Waits.ToList(),
             Parameters = payload.Parameters.ToList(),
             Objects = payload.Objects.ToList(),
+            TableDefinitions = payload.TableDefinitions.Select(d => new AiPlanTableDefinition
+            {
+                Database = d.Database,
+                Name = d.Name,
+                ObjectType = d.ObjectType,
+                Source = d.Source,
+                Ddl = d.Ddl,
+                Truncated = d.Truncated,
+                Note = d.Note
+            }).ToList(),
+            TableDefinitionsLeftOut = payload.TableDefinitionsLeftOut.ToList(),
             IsActualPlan = payload.IsActualPlan
         };
     }

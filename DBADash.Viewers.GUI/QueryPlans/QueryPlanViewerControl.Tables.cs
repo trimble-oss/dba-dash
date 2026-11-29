@@ -64,6 +64,9 @@ namespace DBADashGUI.QueryPlans
 
             _properties.ScriptObjectLink = reference =>
                 PlanTables.Find(_planTables, reference) is { } table ? () => ShowTable(table, reference.Index) : null;
+
+            // The AI Analysis tab sends the definitions the reader can see here, fetched once for both.
+            _ai?.UseTableDefinitions(_tablesControl);
             return true;
         }
 

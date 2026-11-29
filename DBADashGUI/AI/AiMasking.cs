@@ -3,6 +3,7 @@ using DBADash.Deadlock;
 using DBADash.Deadlock.Analysis;
 using DBADash.Deadlock.Model;
 using DBADash.QueryPlan;
+using DBADash.QueryPlan.Analysis;
 using DBADash.QueryPlan.Model;
 using DBADashAI.Mcp;
 using System;
@@ -133,6 +134,18 @@ namespace DBADashGUI.AI
                     Ddl = AiDataMasker.MaskSql(d.Ddl, mask),
                     Truncated = d.Truncated
                 }).ToList();
+
+        /// <summary>
+        /// A plan's table definitions with the literals in their defaults, check constraints and filtered indexes masked.
+        /// Metadata only withholds definitions altogether, so none go.
+        /// </summary>
+        public static IReadOnlyList<PlanTableDefinition> MaskTableDefinitions(IReadOnlyList<PlanTableDefinition> definitions, AiDataMask mask)
+        {
+            if (mask.MetadataOnly) return Array.Empty<PlanTableDefinition>();
+            if (mask.IsNone) return definitions;
+
+            return definitions.Select(d => d.HasDdl ? d with { Ddl = AiDataMasker.MaskSql(d.Ddl, mask) } : d).ToList();
+        }
 
         /// <summary>True to go ahead: masking is on, or the user said yes to sending without it.</summary>
         public static bool ConfirmUnmasked(AiDataMask mask, IWin32Window? owner) =>

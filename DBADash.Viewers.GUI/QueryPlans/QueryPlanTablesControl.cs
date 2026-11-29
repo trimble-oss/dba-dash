@@ -25,7 +25,7 @@ namespace DBADashGUI.QueryPlans
     /// A definition is fetched when its table is selected, not before: from the instance each one is a round trip, and
     /// most plans have one or two tables worth reading.  What was fetched is kept for as long as the viewer is open.
     /// </summary>
-    internal sealed class QueryPlanTablesControl : UserControl
+    internal sealed class QueryPlanTablesControl : UserControl, IPlanTableDefinitions
     {
         private readonly IObjectScriptSource _source;
 
@@ -477,12 +477,23 @@ namespace DBADashGUI.QueryPlans
             _shownError = null;
             try
             {
-                var result = await _source.GetAsync(new ObjectScriptRequest(table.Database, table.Schema, table.Name), fromInstance, loading.Token);
-                // Kept even when another table has been selected since, for when it is selected again - unless a newer load
-                // of the same table has answered first.  SMO can't be stopped part way, so a load moved away from (A, B, then
-                // A again) or refreshed again carries on, and can finish after the one that replaced it.
-                var cacheKey = (table.Key, fromInstance || result.Origin == ObjectScriptOrigin.Instance);
-                if (!_cache.TryGetValue(cacheKey, out var newer) || newer.Load < load) _cache[cacheKey] = (result, load);
+                ObjectScriptResult result;
+                if (fromInstance)
+                {
+                    // Asked for: always the instance, now, whatever else is on its way.
+                    result = await _source.GetAsync(new ObjectScriptRequest(table.Database, table.Schema, table.Name), true, loading.Token);
+
+                    // Kept even when another table has been selected since, for when it is selected again - unless a newer
+                    // load of the same table has answered first.  SMO can't be stopped part way, so a load moved away from
+                    // (A, B, then A again) or refreshed again carries on, and can finish after the one that replaced it.
+                    if (!_cache.TryGetValue((table.Key, true), out var newer) || newer.Load < load) _cache[(table.Key, true)] = (result, load);
+                }
+                else
+                {
+                    // The same load as the AI Analysis tab's, when it is already reading this table: one read, one answer
+                    // for both.  It keeps what it reads, and carries on when this is moved away from.
+                    result = await SharedDefinitionAsync(table).WaitAsync(loading.Token);
+                }
                 if (loading.IsCancellationRequested || IsDisposed || !IsSelected(table)) return;
                 ShowResult(result);
             }
@@ -500,6 +511,57 @@ namespace DBADashGUI.QueryPlans
             {
                 if (ReferenceEquals(_loading, loading)) _loading = null;
                 loading.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Definitions being read the quick way - a snapshot, or the instance when there is none - by this tab or the AI
+        /// Analysis tab, so asking twice while the first is out reads once.
+        /// </summary>
+        private readonly Dictionary<PlanTableKey, Task<ObjectScriptResult>> _definitionLoads = new();
+
+        /// <summary>
+        /// For the AI Analysis tab: what this tab has, the instance's answer first, or else the quickest the source can
+        /// give - kept here as if the table had been selected, so selecting it later shows it without asking again.  UI
+        /// thread only, like the rest of the cache.
+        /// </summary>
+        async Task<ObjectScriptResult> IPlanTableDefinitions.GetAsync(PlanTable table, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+
+            if (_cache.TryGetValue((table.Key, true), out var fromInstance)) return fromInstance.Result;
+            if (_cache.TryGetValue((table.Key, false), out var snapshot)) return snapshot.Result;
+
+            return await SharedDefinitionAsync(table).WaitAsync(cancellationToken);
+        }
+
+        /// <summary>The quick read of a table's definition already on its way, or a new one.</summary>
+        private Task<ObjectScriptResult> SharedDefinitionAsync(PlanTable table)
+        {
+            // A completed one is a failure left behind by a source that answered before its first await - a success is in
+            // the cache by now - and is asked again.
+            if (!_definitionLoads.TryGetValue(table.Key, out var load) || load.IsCompleted)
+            {
+                // Not stopped when a caller gives up: SMO can't be stopped part way anyway, and the answer is worth keeping.
+                load = _definitionLoads[table.Key] = FetchDefinitionAsync(table);
+            }
+
+            return load;
+        }
+
+        private async Task<ObjectScriptResult> FetchDefinitionAsync(PlanTable table)
+        {
+            var load = ++_loadSequence;
+            try
+            {
+                var result = await _source.GetAsync(new ObjectScriptRequest(table.Database, table.Schema, table.Name), false, CancellationToken.None);
+                var cacheKey = (table.Key, result.Origin == ObjectScriptOrigin.Instance);
+                if (!_cache.TryGetValue(cacheKey, out var newer) || newer.Load < load) _cache[cacheKey] = (result, load);
+                return result;
+            }
+            finally
+            {
+                _definitionLoads.Remove(table.Key);
             }
         }
 

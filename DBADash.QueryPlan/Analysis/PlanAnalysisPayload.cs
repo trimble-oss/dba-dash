@@ -25,7 +25,9 @@ namespace DBADash.QueryPlan.Analysis
     ///   <item>a ranked summary of the operators, because the thing that makes a plan slow is usually
     ///   one operator and the XML makes the reader hunt for it;</item>
     ///   <item>the identities, so the answer is recorded against this plan and this query and shown
-    ///   again next time either turns up, rather than paid for twice.</item>
+    ///   again next time either turns up, rather than paid for twice;</item>
+    ///   <item>where the viewer can script them, the definitions of the tables the statement reads, so the
+    ///   model can see the indexes that exist rather than only the ones the plan used.</item>
     /// </list>
     /// The plan XML carries the statement as it was compiled or ran - which means literals, and for an
     /// actual plan the parameter values it ran with.  That is the reason the viewer shows this before
@@ -65,9 +67,12 @@ namespace DBADash.QueryPlan.Analysis
         /// Bump <see cref="Revision"/> when the content changes materially - not for wording, but for
         /// anything the answer could depend on.
         /// </summary>
-        public string Version => PlanXmlIncluded ? $"{Revision}+xml" : Revision;
+        public string Version => Revision + (PlanXmlIncluded ? "+xml" : string.Empty) + (HasTableDefinitions ? "+tables" : string.Empty);
 
-        /// <summary>1: the first shape - summary, insights, operators, and the statement's plan XML.</summary>
+        /// <summary>
+        /// 1: the first shape - summary, insights, operators, and the statement's plan XML.  "+xml" and "+tables" say
+        /// whether the plan XML and the table definitions went with it.
+        /// </summary>
         private const string Revision = "1";
 
         /// <summary>The query's identity, which groups this statement across the plans it has had.</summary>
@@ -115,8 +120,21 @@ namespace DBADash.QueryPlan.Analysis
         /// </summary>
         public IReadOnlyList<string> Parameters { get; private set; } = Array.Empty<string>();
 
-        /// <summary>The objects the plan reads or writes, for a later schema enrichment to resolve.</summary>
+        /// <summary>The objects the plan reads or writes, by name.</summary>
         public IReadOnlyList<string> Objects { get; private set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// The definitions of the tables the statement reads, most expensive first, as the viewer's Tables tab scripted
+        /// them.  Empty when the viewer has nowhere to script them from, the reader switched them off, or masking withholds
+        /// them - all ordinary states.
+        /// </summary>
+        public IReadOnlyList<PlanTableDefinition> TableDefinitions { get; private set; } = PlanTableDefinition.None;
+
+        /// <summary>Tables whose definitions were past <see cref="PlanTableDefinition.MaxTotalLength"/> and so not sent.</summary>
+        public IReadOnlyList<string> TableDefinitionsLeftOut { get; private set; } = Array.Empty<string>();
+
+        /// <summary>True when at least one definition goes - a table that couldn't be scripted is a note, not a definition.</summary>
+        public bool HasTableDefinitions => PlanTableDefinition.AnyWithDdl(TableDefinitions);
 
         /// <summary>
         /// The statement's plan XML, or empty when it was left out - because the reader switched it off,
@@ -176,7 +194,8 @@ namespace DBADash.QueryPlan.Analysis
             string? instance = null,
             string? fileName = null,
             bool includePlanXml = true,
-            PlanStatement? original = null)
+            PlanStatement? original = null,
+            IReadOnlyList<PlanTableDefinition>? tableDefinitions = null)
         {
             ArgumentNullException.ThrowIfNull(plan);
             ArgumentNullException.ThrowIfNull(statement);
@@ -208,6 +227,10 @@ namespace DBADash.QueryPlan.Analysis
             };
 
             payload.SetPlanXml(statement.Xml, includePlanXml, plan.Statements.Count);
+
+            var (sent, leftOut) = PlanTableDefinition.Fit(tableDefinitions ?? PlanTableDefinition.None);
+            payload.TableDefinitions = sent;
+            payload.TableDefinitionsLeftOut = leftOut;
 
             return payload;
         }
@@ -467,6 +490,7 @@ namespace DBADash.QueryPlan.Analysis
             Section(preview, "Waits", Waits);
             Section(preview, "Parameters", Parameters);
             Section(preview, "Objects touched", Objects);
+            AppendTableDefinitions(preview);
 
             preview.AppendLine();
             preview.AppendLine("Plan XML");
@@ -492,6 +516,46 @@ namespace DBADash.QueryPlan.Analysis
 
             return preview.ToString();
         }
+
+        private void AppendTableDefinitions(StringBuilder preview)
+        {
+            if (TableDefinitions.Count == 0 && TableDefinitionsLeftOut.Count == 0) return;
+
+            preview.AppendLine("Table definitions");
+            preview.AppendLine("-----------------");
+
+            foreach (var definition in TableDefinitions)
+            {
+                preview.AppendLine();
+                preview.AppendLine("  " + definition.Heading());
+                preview.AppendLine("  " + new string('-', 60));
+
+                if (!definition.HasDdl)
+                {
+                    preview.AppendLine("  " + definition.Note);
+                    continue;
+                }
+
+                if (definition.Note is not null) preview.AppendLine("  -- " + definition.Note);
+                foreach (var line in definition.Ddl.Replace("\r\n", "\n").Split('\n'))
+                {
+                    preview.AppendLine("  " + line);
+                }
+            }
+
+            if (TableDefinitionsLeftOut.Count > 0)
+            {
+                preview.AppendLine();
+                preview.AppendLine(LeftOutNote(TableDefinitionsLeftOut));
+            }
+
+            preview.AppendLine();
+        }
+
+        /// <summary>What is said, in the preview and the prompt, about definitions there was no room for.</summary>
+        public static string LeftOutNote(IReadOnlyList<string> leftOut) =>
+            $"Left out to keep the request a sensible size ({PlanTableDefinition.MaxTotalLength / 1024:N0} KB of definitions at most): " +
+            string.Join(", ", leftOut) + ".";
 
         /// <summary>
         /// The first <see cref="MaxListed"/> of a list, saying so when there were more.  The note is

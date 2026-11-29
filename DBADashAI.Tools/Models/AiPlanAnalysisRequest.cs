@@ -94,6 +94,21 @@ namespace DBADashAI.Models
 
         public List<string> Objects { get; set; } = new();
 
+        /// <summary>
+        /// The definitions of the tables the statement reads, where the viewer could script them.  Optional, like the
+        /// XML: the viewer only has them when it knows the instance, and the reader can leave them out.
+        /// </summary>
+        public List<AiPlanTableDefinition> TableDefinitions { get; set; } = new();
+
+        /// <summary>Tables whose definitions there was no room for, named so the model knows it wasn't shown them.</summary>
+        public List<string> TableDefinitionsLeftOut { get; set; } = new();
+
+        /// <summary>
+        /// A ceiling on the definitions regardless of what the caller sends.  The viewer sends 64 KB at most, after cutting
+        /// each to 16 KB; this leaves room for the headings and a viewer that counts a little differently.
+        /// </summary>
+        public const int MaxTableDefinitionsLength = 96 * 1024;
+
         /// <summary>True when the plan carries measurements rather than only the optimizer's estimates.</summary>
         public bool IsActualPlan { get; set; }
 
@@ -147,6 +162,20 @@ namespace DBADashAI.Models
 
         public string? Validate()
         {
+            // The initialisers cover a list left out of the JSON, not one sent as null - which would throw below, and
+            // in the prompt, as a 500 rather than an answer.
+            Context ??= new();
+            Statistics ??= new();
+            Insights ??= new();
+            MissingIndexes ??= new();
+            Operators ??= new();
+            Waits ??= new();
+            Parameters ??= new();
+            Objects ??= new();
+            TableDefinitions ??= new();
+            TableDefinitionsLeftOut ??= new();
+            History ??= new();
+
             if (string.IsNullOrWhiteSpace(StatementText))
             {
                 return "StatementText is required.";
@@ -173,8 +202,16 @@ namespace DBADashAI.Models
                 return "PlanHash is not a query plan hash.";
             }
 
+            var definitions = TableDefinitions.Sum(d =>
+                (d?.Ddl?.Length ?? 0) + (d?.Name?.Length ?? 0) + (d?.Database?.Length ?? 0) +
+                (d?.ObjectType?.Length ?? 0) + (d?.Source?.Length ?? 0) + (d?.Note?.Length ?? 0));
+            if (definitions > MaxTableDefinitionsLength)
+            {
+                return $"TableDefinitions exceed {MaxTableDefinitionsLength} characters.";
+            }
+
             var summary = Context.Concat(Statistics).Concat(Insights).Concat(MissingIndexes)
-                .Concat(Operators).Concat(Waits).Concat(Parameters).Concat(Objects)
+                .Concat(Operators).Concat(Waits).Concat(Parameters).Concat(Objects).Concat(TableDefinitionsLeftOut)
                 .Sum(line => line?.Length ?? 0);
 
             return summary > MaxSummaryLength
