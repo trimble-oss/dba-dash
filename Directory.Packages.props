@@ -22,13 +22,13 @@
     <PackageVersion Include="Common.Logging" Version="3.4.1" />
     <PackageVersion Include="Common.Logging.Core" Version="3.4.1" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
-    <PackageVersion Include="CronExpressionDescriptor" Version="2.51.0" />
+    <PackageVersion Include="CronExpressionDescriptor" Version="3.6.0" />
     <PackageVersion Include="DiffPlex" Version="1.9.0" />
     <PackageVersion Include="DiffPlex.Wpf" Version="1.9.1" />
     <PackageVersion Include="Humanizer" Version="3.0.10" />
     <PackageVersion Include="Humanizer.Core" Version="3.0.10" />
-    <PackageVersion Include="LiveChartsCore.SkiaSharpView.WinForms" Version="2.0.5" />
-    <PackageVersion Include="MailKit" Version="4.18.2" />
+    <PackageVersion Include="LiveChartsCore.SkiaSharpView.WinForms" Version="2.2.0" />
+    <PackageVersion Include="MailKit" Version="5.0.0" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="Markdig.SyntaxHighlighting" Version="1.1.7" />
     <PackageVersion Include="Meziantou.Framework.Win32.CredentialManager" Version="3.0.14" />
