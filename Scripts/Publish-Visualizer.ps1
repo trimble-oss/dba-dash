@@ -6,8 +6,9 @@
     belongs to the rest of DBA Dash has found its way in, and zips the result as DBADash_Visualizer_<version>.zip.
 
     The checks are the point of the small footprint: the Visualizer is meant for someone with a plan and no DBA Dash, so
-    it must not pull in the collection service, SMO, the AWS SDK and so on.  A reference that brings one back fails here,
-    rather than turning up as a much bigger download.
+    it must not pull in the collection service, DacFx, the AWS SDK and so on.  A reference that brings one back fails
+    here, rather than turning up as a much bigger download.  SMO is the exception: DBADash.Scripting uses it to script
+    the tables a plan from SSMS reads, over the query window's connection.
 
     Used by the release workflow and by CI, and can be run locally to see what would ship.
 .PARAMETER Configuration
@@ -49,8 +50,8 @@ $forbidden = @(
     "DBADashTools.dll",
     "DBADashService*",
     "DBADashConfig*",
-    "Microsoft.SqlServer.Smo*",
-    "Microsoft.SqlServer.Management.*",
+    # Not SMO (Microsoft.SqlServer.Smo*, Microsoft.SqlServer.Management.* and the rest of its package): DBADash.Scripting
+    # scripts the tables a plan from SSMS reads with it, the same way schema snapshots do.
     "Microsoft.SqlServer.Dac*",
     # Not ScriptDom: the statistics tab reads the query text with it, to tell a single call's own time from the times
     # of what it ran.  It comes on its own, without the rest of DacFx.
@@ -68,6 +69,8 @@ $required = @(
     "DBADashVisualizer.dll",
     "DBADashVisualizer.runtimeconfig.json",
     "DBADash.Viewers.GUI.dll",
+    # The SSMS extension looks for it beside the exe to decide whether to hand a plan over with its connection.
+    "DBADash.Scripting.dll",
     "LICENSE"
 )
 
