@@ -1,4 +1,5 @@
 using DBADash;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.Data.SqlClient;
@@ -193,7 +194,9 @@ namespace DBADash.Alert
             {
                 try
                 {
-                    return await _client.SendAsync(message);
+                    // MailKit 5 removed the MimeMessage overloads; send via a SendRequest and take the server reply from the result
+                    var result = await _client.SendAsync(new SendRequest(message));
+                    return result.ResponseText;
                 }
                 catch (Exception ex)
                 {
