@@ -54,7 +54,8 @@ namespace DBADash.Test
             // stored on dbo.QueryStatements and in dbo.QueryText - see the test below.
             var storedWithTheStatement = new[] { "StatementTemplate", "ExampleBatchText" };
             // A plan belongs to the statement and plan shape: stored in dbo.QueryStatsPlans - see the test below.
-            var storedWithThePlanShape = new[] { "query_plan_compressed" };
+            // So does what was read from it, spread over its columns and dbo.QueryStatsPlanMissingIndexes.
+            var storedWithThePlanShape = new[] { "query_plan_compressed", "PlanAnalysis" };
 
             var missing = typeColumns
                 .Where(c => !resolvedByImport.Contains(c, StringComparer.OrdinalIgnoreCase))
@@ -115,6 +116,38 @@ namespace DBADash.Test
             CollectionAssert.Contains(ReadTypeColumns("QueryStats"), "query_plan_compressed");
             CollectionAssert.Contains(ReadTableColumns("QueryStatsPlans"), "query_plan_compressed",
                 "the plan the type carries is stored for the statement and plan shape it belongs to");
+        }
+
+        /// <summary>
+        /// An older collector's table, short of the columns added since, is brought back in line with the table type
+        /// before import - otherwise the ordinal binding fails the whole collection.
+        /// </summary>
+        [TestMethod]
+        public void AnOlderCollectorsTableIsUpgradedToTheCurrentShape()
+        {
+            var current = QueryStatsTables.GetQueryStatsSchema();
+            var older = QueryStatsTables.GetQueryStatsSchema();
+            older.Columns.Remove("PlanAnalysis");
+            older.Columns.Remove("query_plan_compressed");
+            var row = older.NewRow();
+            row["StatementType"] = (byte)1;
+            older.Rows.Add(row);
+
+            QueryStatsTables.AddMissingColumns(older, current);
+
+            Assert.AreEqual(
+                string.Join(", ", current.Columns.Cast<DataColumn>().Select(c => c.ColumnName + ":" + c.DataType.Name)),
+                string.Join(", ", older.Columns.Cast<DataColumn>().Select(c => c.ColumnName + ":" + c.DataType.Name)));
+            Assert.AreEqual(DBNull.Value, older.Rows[0]["PlanAnalysis"]);
+            AssertMatchesTableType(older, "QueryStats");
+        }
+
+        [TestMethod]
+        public void PlanAnalysisHasSomewhereToGo()
+        {
+            CollectionAssert.Contains(ReadTypeColumns("QueryStats"), "PlanAnalysis");
+            CollectionAssert.Contains(ReadTableColumns("QueryStatsPlans"), "AnalysisVersion",
+                "what the collector read from a plan is stored with the plan");
         }
 
         private static void AssertMatchesTableType(DataTable dt, string typeName)

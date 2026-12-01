@@ -106,7 +106,28 @@ namespace DBADash.QueryStats
             // The plan of the row's plan shape, GZip compressed.  Set only by a collection that fetched it, and only
             // on the row of the plan shape it is the plan for: the repository keeps the first it is sent.
             dt.Columns.Add("query_plan_compressed", typeof(byte[]));
+            // What the collector read from that plan - see PlanAnalysis.  Sent with every plan, including one the
+            // repository already has, which is how a plan stored before it was analysed, or by an older reading,
+            // takes the current one.
+            dt.Columns.Add("PlanAnalysis", typeof(string));
             return dt;
+        }
+
+        /// <summary>
+        /// Bring a table an older collector sent up to <paramref name="current"/>, by adding the columns it doesn't
+        /// have, empty.  The table-valued parameters bind by ordinal, so a table short of a column fails the whole
+        /// import rather than leaving that column out.  Columns are only ever added at the end of these tables, so
+        /// adding the missing ones in order puts every column back in its place.
+        /// </summary>
+        public static void AddMissingColumns(DataTable table, DataTable current)
+        {
+            foreach (DataColumn column in current.Columns)
+            {
+                if (!table.Columns.Contains(column.ColumnName))
+                {
+                    table.Columns.Add(column.ColumnName, column.DataType);
+                }
+            }
         }
 
         /// <summary>

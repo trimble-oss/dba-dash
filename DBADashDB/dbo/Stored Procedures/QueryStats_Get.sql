@@ -22,17 +22,25 @@ CREATE PROC dbo.QueryStats_Get (
         total.  Worth having when the rollups dominate and you want to read the named detail.
     */
     @ExcludeRollups BIT = 0,
+    /*  Only the rows with a plan that wanted an index.  Applied after the ranking's inputs are gathered, so CPU %
+        stays a share of everything rather than of the rows with missing indexes. */
+    @MissingIndexOnly BIT = 0,
+    /*  Only the plans that wanted one missing index suggestion - the Queries link of the third result.  At whichever
+        grain was asked for, and a row then counts only those of its plans, so it shows the work the index was wanted
+        for rather than all of the query's. */
+    @MissingIndexID INT = NULL,
     @Top INT = 100
 )
 AS
 /*
     Statement level resource usage for a window.
 
-    Two results.  The first is the workload, at whichever of the three grains the caller asked for.  The
+    Three results.  The first is the workload, at whichever of the three grains the caller asked for.  The
     second is what the first cannot tell you on its own: how complete the window is.  The collection keeps
     the top families and rolls the rest up, and a plan cache row seen for the first time with an old compile
     time cannot be attributed to the interval at all - so a caller that shows the grid without the quality
-    result is showing a number without its error bars.
+    result is showing a number without its error bars.  The third is the missing indexes the window's plans
+    wanted, with the work of the plans that wanted each.
 
     The rollup rows are returned alongside the detail rather than filtered out.  Their totals are what make
     the returned figures add up to the work the instance actually did, and hiding them would quietly turn a
@@ -202,6 +210,18 @@ BEGIN
     AND EXISTS (SELECT 1 FROM #Scope T WHERE T.InstanceID = S.InstanceID);
 END
 
+/*  The plans that wanted one suggestion, by the suggestion's own range of the clustered key - see @MissingIndexID */
+CREATE TABLE #IndexPlans (StatementID BIGINT NOT NULL, query_plan_hash BINARY(8) NOT NULL, PRIMARY KEY (StatementID, query_plan_hash));
+
+IF @MissingIndexID IS NOT NULL
+BEGIN
+    INSERT INTO #IndexPlans (StatementID, query_plan_hash)
+    SELECT MI.StatementID, MI.query_plan_hash
+    FROM #Scope T
+    JOIN dbo.QueryStatsPlanMissingIndexes MI WITH (FORCESEEK) ON MI.InstanceID = T.InstanceID
+                                                              AND MI.MissingIndexID = @MissingIndexID;
+END
+
 /*
     One pass over the deltas, aggregated at statement and plan grain before anything is joined to them.  The
     statements, their text and the filters on them then apply to a row per statement and plan rather than to
@@ -270,6 +290,10 @@ AND (@QueryHash IS NULL OR F.StatementID IN (SELECT S.StatementID FROM #FamilySt
 /*  The parameter is converted rather than every row's hash.  Not a seek - the plan hash isn't in the key - but a
     filter on the rows the window reads anyway. */
 AND (@PlanHash IS NULL OR F.query_plan_hash = CONVERT(BINARY(8), @PlanHash, 1))
+AND (@MissingIndexID IS NULL OR EXISTS (SELECT 1
+                                        FROM #IndexPlans IP
+                                        WHERE IP.StatementID = F.StatementID
+                                        AND IP.query_plan_hash = F.query_plan_hash))
 GROUP BY F.InstanceID, F.StatementID, F.query_plan_hash
 OPTION (RECOMPILE);
 
@@ -288,6 +312,8 @@ SELECT F.InstanceID,
                       ELSE CONCAT('S', S.StatementID, '|', CONVERT(VARCHAR(20), F.query_plan_hash, 1))
                   END,
        S.StatementID,
+       /* The plan shape as stored, for the plan's missing indexes in the third result */
+       F.query_plan_hash,
        /*  0x0 is the stored sentinel for a row with no plan of its own - a rollup, or the roll-up of the plans
            past the per statement cap - so it is shown as blank rather than as a hash that does not exist. */
        PlanHash = NULLIF(CONVERT(VARCHAR(20), F.query_plan_hash, 1), '0x0000000000000000'),
@@ -318,10 +344,36 @@ SELECT F.InstanceID,
        F.UsedGrantKB,
        F.Rows,
        F.FirstPeriodStart,
-       F.LastSnapshotDate
+       F.LastSnapshotDate,
+       /*  What the collector read from the plan, where one is stored and has been read - see
+           dbo.QueryStatsPlans_Upd.  A plan shape, not a rollup's placeholder, is what can have one. */
+       HasPlanShape = CASE WHEN F.query_plan_hash <> 0x0000000000000000 THEN 1 ELSE 0 END,
+       IsStored = CASE WHEN P.StatementID IS NOT NULL THEN 1 ELSE 0 END,
+       IsAnalysed = CASE WHEN P.AnalysisVersion IS NOT NULL THEN 1 ELSE 0 END,
+       HasMissingIndex = CASE WHEN P.MissingIndexCount > 0 THEN 1 ELSE 0 END,
+       P.MaxMissingIndexImpact,
+       HasImplicitConvertSeek = CONVERT(TINYINT, P.HasImplicitConvertSeek),
+       HasKeyLookup = CONVERT(TINYINT, P.HasKeyLookup),
+       HasScalarUDF = CONVERT(TINYINT, P.HasScalarUDF),
+       HasMultiStatementTVF = CONVERT(TINYINT, P.HasMultiStatementTVF),
+       HasTableVariable = CONVERT(TINYINT, P.HasTableVariable),
+       HasNoJoinPredicate = CONVERT(TINYINT, P.HasNoJoinPredicate),
+       HasColumnsWithNoStatistics = CONVERT(TINYINT, P.HasColumnsWithNoStatistics),
+       IsForcedPlan = CONVERT(TINYINT, P.IsForcedPlan),
+       HasPlanGuide = CASE WHEN P.PlanGuideName IS NOT NULL THEN 1 ELSE 0 END,
+       P.EarlyAbortReason,
+       P.NonParallelPlanReason,
+       P.CompileCPUms,
+       P.EstimatedCost,
+       /* When the plan was captured: its estimates, and so its reading, are as of then */
+       PlanCaptureDate = P.CaptureDate
 INTO #Stmt
 FROM #Facts F
 JOIN dbo.QueryStatements S ON S.StatementID = F.StatementID
+/*  Forced to seek: a scan would read every stored plan, which are mostly in row with the attributes */
+LEFT JOIN dbo.QueryStatsPlans P WITH (FORCESEEK)
+    ON P.StatementID = F.StatementID
+    AND P.query_plan_hash = F.query_plan_hash
 /*  -1 means the rows whose database could not be resolved on the source, which is a real group a chart slice
     can stand for.  Without it those rows would have to be drilled into with a null, and a null parameter
     means no filter at all - so clicking "{Unknown}" would have opened every database. */
@@ -343,7 +395,7 @@ OPTION (RECOMPILE);
     rows it drilled into, so has no instance figures to set the rollup against.  #Facts is from before the
     database filter, so it has them otherwise.
 */
-IF @DatabaseID > 0 AND @StatementID IS NULL AND @QueryHash IS NULL AND @PlanHash IS NULL AND @ObjectName IS NULL
+IF @DatabaseID > 0 AND @StatementID IS NULL AND @QueryHash IS NULL AND @PlanHash IS NULL AND @ObjectName IS NULL AND @MissingIndexID IS NULL
 BEGIN
     DECLARE @Note NVARCHAR(500)
 
@@ -404,7 +456,34 @@ SELECT InstanceID,
        UsedGrantKB = SUM(UsedGrantKB),
        Rows = SUM(Rows),
        FirstPeriodStart = MIN(FirstPeriodStart),
-       LastSnapshotDate = MAX(LastSnapshotDate)
+       LastSnapshotDate = MAX(LastSnapshotDate),
+       /*  The plans of the group: a row of #Stmt is one statement under one plan shape, so these count plans as
+           the Plans column does at the plan grain, a statement's plan shape each */
+       PlanShapes = SUM(HasPlanShape),
+       StoredPlans = SUM(IsStored),
+       AnalysedPlans = SUM(IsAnalysed),
+       MissingIndexPlans = SUM(HasMissingIndex),
+       MaxMissingIndexImpact = MAX(MaxMissingIndexImpact),
+       /*  The plan the highest impact is from, for the Missing Index % link.  Not the row's plan - see PlanStatementID -
+           which can be another statement's compile of the same plan shape, with suggestions of its own, or one of
+           several plan shapes. */
+       MissingIndexStatementID = MAX(CASE WHEN ImpactRank = 1 AND MaxMissingIndexImpact IS NOT NULL THEN StatementID END),
+       MissingIndexPlanHash = MAX(CASE WHEN ImpactRank = 1 AND MaxMissingIndexImpact IS NOT NULL THEN PlanHash END),
+       /* Any of the group's plans */
+       HasImplicitConvertSeek = MAX(HasImplicitConvertSeek),
+       HasKeyLookup = MAX(HasKeyLookup),
+       HasScalarUDF = MAX(HasScalarUDF),
+       HasMultiStatementTVF = MAX(HasMultiStatementTVF),
+       HasTableVariable = MAX(HasTableVariable),
+       HasNoJoinPredicate = MAX(HasNoJoinPredicate),
+       HasColumnsWithNoStatistics = MAX(HasColumnsWithNoStatistics),
+       IsForcedPlan = MAX(IsForcedPlan),
+       HasPlanGuide = MAX(HasPlanGuide),
+       EarlyAbortReason = MAX(EarlyAbortReason),
+       NonParallelPlanReason = MAX(NonParallelPlanReason),
+       CompileCPUms = MAX(CompileCPUms),
+       EstimatedCost = MAX(EstimatedCost),
+       OldestPlanCapture = MIN(PlanCaptureDate)
 INTO #Agg
 /* Two passes rather than one: a window function cannot be ranked by another window function, so the
    per statement total is materialised first and ranked second. */
@@ -413,7 +492,11 @@ FROM (SELECT *,
                                                 ORDER BY StatementWorkerTime DESC, StatementID),
              PlanStatementRank = DENSE_RANK() OVER (PARTITION BY InstanceID, DatabaseID, GroupKey
                                                     ORDER BY CASE WHEN PlanHash IS NULL THEN 1 ELSE 0 END,
-                                                             StatementWorkerTime DESC, StatementID)
+                                                             StatementWorkerTime DESC, StatementID),
+             /* A row of #Stmt is one plan, so this picks one: the highest impact, and the busier on a tie */
+             ImpactRank = ROW_NUMBER() OVER (PARTITION BY InstanceID, DatabaseID, GroupKey
+                                             ORDER BY CASE WHEN MaxMissingIndexImpact IS NULL THEN 1 ELSE 0 END,
+                                                      MaxMissingIndexImpact DESC, WorkerTime DESC, StatementID, PlanHash)
       FROM (SELECT *,
                    StatementWorkerTime = SUM(WorkerTime) OVER (PARTITION BY InstanceID, DatabaseID, GroupKey, StatementID)
             FROM #Stmt) W) X
@@ -473,7 +556,7 @@ SELECT TOP (@Top)
        AvgDurationMs = A.ElapsedTime / 1000.0 / NULLIF(A.Executions, 0),
        /* Share of the CPU this instance accounted for in the window, rollups included, so the column sums
           to 100 rather than to whatever fraction the top N happens to cover */
-       PercentCPU = 100.0 * A.WorkerTime / NULLIF(SUM(A.WorkerTime) OVER (PARTITION BY A.InstanceID), 0),
+       PercentCPU = 100.0 * A.WorkerTime / NULLIF(A.InstanceWorkerTime, 0),
        /*
            Normalised against the time the collection covered rather than against the window, so the figure
            means the same thing whatever window is asked for and whether or not the service was running for
@@ -502,8 +585,47 @@ SELECT TOP (@Top)
        A.Rows,
        A.FirstPeriodStart,
        A.LastSnapshotDate,
-       A.DatabaseID
-FROM #Agg A
+       A.DatabaseID,
+       /*
+           What the row's plans say about themselves - see dbo.QueryStatsPlans_Upd.  Only for plans the
+           collection captured or the grid fetched, and read when they were: the heaviest plans, not every plan.
+           The highest impact of any of the row's plans; blank when none of them wanted an index, or none has been
+           read - which Plan Warnings tells apart.
+       */
+       MissingIndexImpact = A.MaxMissingIndexImpact,
+       /* The plan that impact is from, which the Missing Index % link opens */
+       A.MissingIndexStatementID,
+       A.MissingIndexPlanHash,
+       /*  {No plan captured}: none of the row's plans is stored - past the collection's cap or threshold - so there
+           is nothing to read until one is fetched from the grid.  {Not analysed}: stored, but not read yet. */
+       PlanWarnings = CASE WHEN A.PlanShapes > 0 AND A.StoredPlans = 0 THEN '{No plan captured}'
+                           WHEN A.StoredPlans > 0 AND A.AnalysedPlans = 0 THEN '{Not analysed}'
+                           ELSE NULLIF(STUFF(CONCAT(
+                                    CASE WHEN A.MissingIndexPlans > 0 THEN ', Missing index' END,
+                                    CASE WHEN A.MissingIndexPlans > 0 AND A.MissingIndexPlans < A.AnalysedPlans
+                                         THEN CONCAT(' (', A.MissingIndexPlans, ' of ', A.AnalysedPlans, ' plans)') END,
+                                    CASE WHEN A.HasImplicitConvertSeek = 1 THEN ', Implicit conversion prevents seek' END,
+                                    CASE WHEN A.HasScalarUDF = 1 THEN ', Scalar UDF' END,
+                                    CASE WHEN A.HasMultiStatementTVF = 1 THEN ', Multi-statement TVF' END,
+                                    CASE WHEN A.HasTableVariable = 1 THEN ', Table variable' END,
+                                    CASE WHEN A.HasNoJoinPredicate = 1 THEN ', No join predicate' END,
+                                    CASE WHEN A.HasColumnsWithNoStatistics = 1 THEN ', Columns with no statistics' END,
+                                    CASE A.EarlyAbortReason WHEN 'TimeOut' THEN ', Optimizer timeout'
+                                                            WHEN 'MemoryLimitExceeded' THEN ', Optimizer memory limit' END,
+                                    CASE WHEN A.HasKeyLookup = 1 THEN ', Key lookup' END,
+                                    CASE WHEN A.IsForcedPlan = 1 THEN ', Forced plan' END,
+                                    CASE WHEN A.HasPlanGuide = 1 THEN ', Plan guide' END), 1, 2, ''), '')
+                      END,
+       A.NonParallelPlanReason,
+       A.CompileCPUms,
+       A.EstimatedCost,
+       /*  The oldest capture of the row's plans: what they say about themselves is as of then.  A plan shape that still
+           runs has its plan replaced, reading and all, once the stored one is a week old - see dbo.QueryStatsPlans_Upd */
+       PlanCaptured = A.OldestPlanCapture
+FROM (/* The instance's total before the missing index filter, so CPU % stays a share of all its work */
+      SELECT *,
+             InstanceWorkerTime = SUM(WorkerTime) OVER (PARTITION BY InstanceID)
+      FROM #Agg) A
 JOIN dbo.Instances I ON I.InstanceID = A.InstanceID
 LEFT JOIN dbo.Databases D ON D.DatabaseID = A.DatabaseID
 LEFT JOIN #Coverage C ON C.InstanceID = A.InstanceID
@@ -515,6 +637,7 @@ LEFT JOIN #Coverage C ON C.InstanceID = A.InstanceID
 LEFT JOIN dbo.QueryStatements S ON S.StatementID = ISNULL(A.ShapeStatementID, A.StatementID)
 OUTER APPLY dbo.QueryStatementText(S.sql_handle, S.statement_start_offset, S.statement_end_offset,
                                    S.StatementType, S.StatementTemplate) ST
+WHERE (@MissingIndexOnly = 0 OR A.MissingIndexPlans > 0)
 ORDER BY A.WorkerTime DESC
 OPTION (RECOMPILE);
 
@@ -549,4 +672,96 @@ OUTER APPLY (SELECT SUM(G.WorkerTime) AS WorkerTime,
              FROM #Agg G
              WHERE G.InstanceID = C.InstanceID) A
 ORDER BY I.InstanceDisplayName
+OPTION (RECOMPILE);
+
+/*
+    Result 3: the missing indexes the window's plans wanted - every plan in it with the filters above, not only the
+    top rows of the first result, so an index wanted by many small queries is not hidden behind the big ones.  Each
+    with the work of the plans that wanted it: a plan's own figures, not its statement's under other plans.
+
+    Ranked by the estimated benefit, the plans' CPU weighted by the impact each gave: the optimizer's estimate of what
+    the index would save, in the units of what was actually spent.  A high impact on a query that hardly ran is
+    ranked below a moderate one on the busiest query.  A plan that wanted two indexes counts its work against both,
+    so the CPU column does not add up to the instance's.
+
+    From a plan's suggestions by the child table's nonclustered index, then to the suggestion by its clustered key.
+    Only the plans that have been read and wanted an index are joined, which is a small part of the window.
+
+    Each with the plan that gave the most of its benefit, for the Plan link: the plan the index would save the most CPU
+    in, by the optimizer's estimate.  One that wanted the index, so always one that is stored.
+*/
+SELECT X.InstanceID,
+       X.MissingIndexID,
+       Statements = COUNT(DISTINCT X.StatementID),
+       Plans = COUNT(*),
+       Executions = SUM(X.Executions),
+       WorkerTime = SUM(X.WorkerTime),
+       BenefitWorkerTime = SUM(X.WorkerTime * X.Impact / 100.0),
+       MaxImpact = MAX(X.Impact),
+       OldestPlanCapture = MIN(X.PlanCaptureDate),
+       TopStatementID = MAX(CASE WHEN X.PlanRank = 1 THEN X.StatementID END),
+       TopPlanHash = MAX(CASE WHEN X.PlanRank = 1 THEN X.query_plan_hash END)
+INTO #MissingIndex
+FROM (SELECT PMI.InstanceID,
+             PMI.MissingIndexID,
+             St.StatementID,
+             St.query_plan_hash,
+             St.Executions,
+             St.WorkerTime,
+             St.PlanCaptureDate,
+             PMI.Impact,
+             PlanRank = ROW_NUMBER() OVER (PARTITION BY PMI.InstanceID, PMI.MissingIndexID
+                                           ORDER BY St.WorkerTime * PMI.Impact DESC, St.StatementID, St.query_plan_hash)
+      FROM #Stmt St
+      JOIN dbo.QueryStatsPlanMissingIndexes PMI WITH (FORCESEEK) ON PMI.StatementID = St.StatementID
+                                                                  AND PMI.query_plan_hash = St.query_plan_hash
+      WHERE St.HasMissingIndex = 1) X
+GROUP BY X.InstanceID, X.MissingIndexID;
+
+SELECT TOP (@Top)
+       M.InstanceID,
+       M.MissingIndexID,
+       MI.DatabaseID,
+       I.InstanceDisplayName AS Instance,
+       D.name AS [Database],
+       TableName = MI.SchemaName + N'.' + MI.TableName,
+       MI.EqualityColumns,
+       MI.InequalityColumns,
+       MI.IncludedColumns,
+       M.MaxImpact,
+       EstimatedBenefitCPUms = M.BenefitWorkerTime / 1000.0,
+       CPUms = M.WorkerTime / 1000.0,
+       M.Executions,
+       M.Statements,
+       M.Plans,
+       /*  The plan that gave the most of the benefit - see #MissingIndex.  Example where it is an ad hoc shape's, which is
+           one variant's text and values, as the first result labels it. */
+       ViewPlan = CASE WHEN TS.StatementType = 5 THEN 'Example' ELSE 'View' END,
+       PlanStatementID = M.TopStatementID,
+       PlanHash = CONVERT(VARCHAR(20), M.TopPlanHash, 1),
+       /*  Other suggestions for the same table in this result, before the top: several on one table are often best
+           met by one index rather than each of them */
+       OtherSuggestionsOnTable = COUNT(*) OVER (PARTITION BY M.InstanceID, MI.DatabaseID, MI.SchemaName, MI.TableName) - 1,
+       /*  A starting point to review, not to run as it is: equality columns then inequality columns as the key, as the
+           optimizer gives them, and the rest included.  Named after the table and its key columns. */
+       CreateIndex = CONCAT(N'/* Missing index suggestion: review against the table''s existing indexes before creating it */', NCHAR(13), NCHAR(10),
+                            N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
+                            N'CREATE NONCLUSTERED INDEX ',
+                            QUOTENAME(LEFT(N'IX_' + MI.TableName + N'_' + REPLACE(REPLACE(REPLACE(K.KeyColumns, N'[', N''), N']', N''), N', ', N'_'), 128)),
+                            N' ON ', QUOTENAME(MI.SchemaName), N'.', QUOTENAME(MI.TableName), N' (', K.KeyColumns, N')',
+                            N' INCLUDE (' + MI.IncludedColumns + N')',
+                            N';'),
+       MI.FirstSeen,
+       /* The oldest of the plans that wanted it: the impact is as of then */
+       PlanCaptured = M.OldestPlanCapture
+FROM #MissingIndex M
+JOIN dbo.MissingIndexes MI ON MI.InstanceID = M.InstanceID AND MI.MissingIndexID = M.MissingIndexID
+JOIN dbo.Instances I ON I.InstanceID = M.InstanceID
+LEFT JOIN dbo.Databases D ON D.DatabaseID = MI.DatabaseID
+LEFT JOIN dbo.QueryStatements TS ON TS.StatementID = M.TopStatementID
+/* Not CONCAT_WS, which the repository's oldest supported version lacks */
+CROSS APPLY (SELECT KeyColumns = ISNULL(MI.EqualityColumns, N'')
+                                 + CASE WHEN MI.EqualityColumns IS NOT NULL AND MI.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END
+                                 + ISNULL(MI.InequalityColumns, N'')) K
+ORDER BY M.BenefitWorkerTime DESC, M.MaxImpact DESC
 OPTION (RECOMPILE);

@@ -101,16 +101,67 @@ namespace DBADashGUI.CustomReports
                             Description = "The plan of the row's plan shape, where it ran under one - see Plan Hash.  Click to view.  View: captured with the statistics, or fetched since.  Example: an ad hoc query's, which is the plan of one of its texts - its operators are every text's that ran under the plan shape, but its literal values and estimates are that one's.  Find: not captured, so it is fetched from the plan cache on the monitored instance when clicked, and kept - which needs messaging enabled for the instance and the plan still cached.  Without messaging, a script that fetches it is shown instead.  The plan is the one the optimizer compiled, without the figures of any execution."
                         },
                         ["PlanStatementID"] = new ColumnMetadata { Visible = false },
-                        ["RunningQueries"] = new ColumnMetadata
+                        // What the row's plans say about themselves, read by the collector - see PlanAnalysis
+                        ["MissingIndexImpact"] = new ColumnMetadata
                         {
                             DisplayIndex = 7,
+                            Alias = "Missing Index %",
+                            FormatString = "N1",
+                            // Opens the plan the percentage is from, whose Tables tab and missing index cards have the
+                            // index itself.  Not the row's plan: another statement's compile of the same plan shape, or
+                            // another plan shape, can be the one with the suggestion.
+                            Link = new QueryStatsPlanLinkColumnInfo
+                            {
+                                StatementIDColumn = "MissingIndexStatementID",
+                                PlanHashColumn = "MissingIndexPlanHash",
+                                NoPlanMessage = null
+                            },
+                            Description = "The optimizer's estimate of how much cheaper the statement would be with an index it wanted, as a percentage of its estimated cost - the highest of any of the row's plans.  A ranking rather than a promise: weigh it against the row's CPU and reads, which are what it would save from.  Click to open the plan the percentage is from and see the index.  Blank when none of the row's plans wanted one, or none has been read - see Plan Warnings.  Only the plans the collection captured, or that were fetched from the grid, are read: the heaviest, not all of them.  Indexes on temp tables and table variables are left out.  As of the plan's capture - see Plan Captured: the estimate is the optimizer's when it compiled the plan, and changes as the data does."
+                        },
+                        ["MissingIndexStatementID"] = new ColumnMetadata { Visible = false },
+                        ["MissingIndexPlanHash"] = new ColumnMetadata { Visible = false },
+                        ["PlanWarnings"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 8,
+                            Alias = "Plan Warnings",
+                            Description = "What the row's plans show that commonly explains their cost: a missing index; an implicit conversion that prevents an index seek; a scalar UDF the optimizer did not inline, run once per row; a multi-statement TVF or table variable, which have no useful statistics; a join with no predicate; columns with no statistics; an optimizer timeout; a key lookup; a plan forced with USE PLAN; a plan guide.  Any of the row's plans - 'Missing index (1 of 3 plans)' where only some did.  {No plan captured}: none of the row's plans is stored - the collection captures the heaviest, up to its cap - so there is nothing to read; clicking Plan fetches one from the plan cache, and it is read as it is stored.  {Not analysed}: the row's plans were stored before plans were read, or by an older service, and are read the next time the collection sends them - once a day while they run.  Blank where the plans were read and showed none of these, or the row has no plan of its own."
+                        },
+                        ["NonParallelPlanReason"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 37,
+                            Alias = "Serial Plan Reason",
+                            Description = "Why the plan can't run in parallel, as showplan gives it.  MaxDOPSetToOne and EstimatedDOPIsOne are configuration; TSQLUserDefinedFunctionsNotParallelizable and the table variable reasons are the query itself.  One plan's where the row's plans differ."
+                        },
+                        ["CompileCPUms"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 38,
+                            Alias = "Compile CPU (ms)",
+                            FormatString = "N0",
+                            Description = "CPU the optimizer spent compiling the plan - the largest of the row's plans.  Paid again at every compile, so it matters for a query that compiles often: see Compiled and Cache Entries."
+                        },
+                        ["EstimatedCost"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 39,
+                            Alias = "Est. Cost",
+                            FormatString = "N2",
+                            Description = "The optimizer's estimated cost of the plan - the largest of the row's plans.  The figure compared with the cost threshold for parallelism."
+                        },
+                        ["PlanCaptured"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 40,
+                            Alias = "Plan Captured",
+                            Description = "When the row's plan was captured - the oldest of its plans.  Missing Index %, Plan Warnings and the other figures read from the plan are as of then: the optimizer's estimates when it compiled the plan.  A plan shape that still runs has its plan replaced, with what is read from it, once the stored one is a week old, so this is rarely older than that for a query still running.  Blank where none of the row's plans is stored."
+                        },
+                        ["RunningQueries"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 9,
                             Alias = "Running Queries",
                             Link = new QueryHashRunningQueriesLinkColumnInfo(),
                             Description = "Executions with this query hash that the Running Queries collection caught in progress in the window, in this database: each with its actual text and literal values, its duration and its waits.  Snapshots catch whatever is running at the time, so they lean towards the long-running executions, which are the ones worth seeing.  The same query in a procedure has the same hash, so a shape shared with one shows both."
                         },
                         ["StatementCount"] = new ColumnMetadata
                         {
-                            DisplayIndex = 8,
+                            DisplayIndex = 10,
                             Alias = "Statements",
                             FormatString = "N0",
                             Description = "Distinct statements in this group.  More than one means the same query in several procedures, or in a procedure and in ad hoc SQL: the literal variants of an ad hoc query are one statement already - see Cache Entries.",
@@ -125,12 +176,14 @@ namespace DBADashGUI.CustomReports
                                 // Keeps the window and filters the family was read under, so the drill down
                                 // opens the statements the row counted rather than every statement of that shape.
                                 CarryUserParameters = true,
+                                // And the dates of a chart bucket the grid was opened on, which the picker's range would otherwise replace
+                                CarryDrillDownDates = true,
                                 ChildPanelTitle = "Statements"
                             }
                         },
                         ["PlanCount"] = new ColumnMetadata
                         {
-                            DisplayIndex = 9,
+                            DisplayIndex = 11,
                             Alias = "Plans",
                             FormatString = "N0",
                             Description = "Distinct plan shapes.  A statement showing two in one window is the signature of a plan change.",
@@ -143,88 +196,89 @@ namespace DBADashGUI.CustomReports
                                     { "@StatementID", "StatementID" }
                                 },
                                 CarryUserParameters = true,
+                                CarryDrillDownDates = true,
                                 ChildPanelTitle = "Plans"
                             }
                         },
                         ["CacheEntries"] = new ColumnMetadata
                         {
-                            DisplayIndex = 10,
+                            DisplayIndex = 12,
                             Alias = "Cache Entries",
                             FormatString = "N0",
                             Description = "The most plan cache entries behind one plan of the row in a single interval.  One for a statement in a procedure.  An ad hoc query has an entry for each distinct text it ran with, so a large number is a query sending its values as literals, and the template shown stands for at least that many different texts."
                         },
-                        ["Executions"] = new ColumnMetadata { DisplayIndex = 11, FormatString = "N0" },
+                        ["Executions"] = new ColumnMetadata { DisplayIndex = 13, FormatString = "N0" },
                         ["CPUms"] = new ColumnMetadata
                         {
-                            DisplayIndex = 12,
+                            DisplayIndex = 14,
                             Alias = "CPU (ms)",
                             FormatString = "N0"
                         },
                         ["AvgCPUms"] = new ColumnMetadata
                         {
-                            DisplayIndex = 13,
+                            DisplayIndex = 15,
                             Alias = "Avg CPU (ms)",
                             FormatString = "N1"
                         },
                         ["DurationMs"] = new ColumnMetadata
                         {
-                            DisplayIndex = 14,
+                            DisplayIndex = 16,
                             Alias = "Duration (ms)",
                             FormatString = "N0"
                         },
                         ["AvgDurationMs"] = new ColumnMetadata
                         {
-                            DisplayIndex = 15,
+                            DisplayIndex = 17,
                             Alias = "Avg Duration (ms)",
                             FormatString = "N1"
                         },
                         ["PercentCPU"] = new ColumnMetadata
                         {
-                            DisplayIndex = 16,
+                            DisplayIndex = 18,
                             Alias = "CPU %",
                             FormatString = "N1",
                             Description = "Share of the CPU in what is shown, which unfiltered is the instance's whole window: the rollup rows are included, so the column sums to 100 rather than to whatever fraction the top N happens to cover.  In a drill down it is the share of the rows drilled into."
                         },
                         ["CPUmsPerSec"] = new ColumnMetadata
                         {
-                            DisplayIndex = 17,
+                            DisplayIndex = 19,
                             Alias = "CPU ms/sec",
                             FormatString = "N1",
                             Description = "Worker time per second of the time the collection actually covered, not of the window asked for.  Comparable between windows of different lengths and unaffected by intervals the service was not running for.  1000 is one core kept fully busy."
                         },
                         ["CPUmsPerSecPerCore"] = new ColumnMetadata
                         {
-                            DisplayIndex = 18,
+                            DisplayIndex = 20,
                             Alias = "CPU ms/sec/core",
                             FormatString = "N1",
                             Description = "The same figure divided by the instance's core count, so 100 means the whole box.  Blank where the core count is not known."
                         },
                         ["DurationMsPerSec"] = new ColumnMetadata
                         {
-                            DisplayIndex = 19,
+                            DisplayIndex = 21,
                             Alias = "Duration ms/sec",
                             FormatString = "N1",
                             Description = "Elapsed time per covered second.  Above 1000 means work overlapping itself: several executions running at once."
                         },
                         ["ExecutionsPerMin"] = new ColumnMetadata
                         {
-                            DisplayIndex = 20,
+                            DisplayIndex = 22,
                             Alias = "Executions/min",
                             FormatString = "N1"
                         },
-                        ["LogicalReads"] = new ColumnMetadata { DisplayIndex = 21, Alias = "Logical Reads", FormatString = "N0" },
-                        ["LogicalWrites"] = new ColumnMetadata { DisplayIndex = 22, Alias = "Logical Writes", FormatString = "N0" },
-                        ["PhysicalReads"] = new ColumnMetadata { DisplayIndex = 23, Alias = "Physical Reads", FormatString = "N0" },
+                        ["LogicalReads"] = new ColumnMetadata { DisplayIndex = 23, Alias = "Logical Reads", FormatString = "N0" },
+                        ["LogicalWrites"] = new ColumnMetadata { DisplayIndex = 24, Alias = "Logical Writes", FormatString = "N0" },
+                        ["PhysicalReads"] = new ColumnMetadata { DisplayIndex = 25, Alias = "Physical Reads", FormatString = "N0" },
                         ["Spills"] = new ColumnMetadata
                         {
-                            DisplayIndex = 24,
+                            DisplayIndex = 26,
                             FormatString = "N0",
                             NullValue = "n/a",
                             Description = "Blank where the monitored instance predates SQL 2016, which is not the same as no spills."
                         },
                         ["AvgGrantKB"] = new ColumnMetadata
                         {
-                            DisplayIndex = 25,
+                            DisplayIndex = 27,
                             Alias = "Avg Grant (KB)",
                             FormatString = "N0",
                             NullValue = "n/a",
@@ -232,7 +286,7 @@ namespace DBADashGUI.CustomReports
                         },
                         ["AvgUsedGrantKB"] = new ColumnMetadata
                         {
-                            DisplayIndex = 26,
+                            DisplayIndex = 28,
                             Alias = "Avg Used Grant (KB)",
                             FormatString = "N0",
                             NullValue = "n/a",
@@ -240,15 +294,15 @@ namespace DBADashGUI.CustomReports
                         },
                         ["GrantUsedPercent"] = new ColumnMetadata
                         {
-                            DisplayIndex = 27,
+                            DisplayIndex = 29,
                             Alias = "Grant Used %",
                             FormatString = "N1",
                             Description = "Used grant as a share of the grant.  Low against a large grant is memory reserved and never touched, usually from an overestimate, and it can hold other queries in RESOURCE_SEMAPHORE waits.  High alongside spills means the grant was too small.  Blank where there was no grant or the instance predates SQL 2016."
                         },
-                        ["Rows"] = new ColumnMetadata { DisplayIndex = 28, FormatString = "N0", NullValue = "n/a" },
+                        ["Rows"] = new ColumnMetadata { DisplayIndex = 30, FormatString = "N0", NullValue = "n/a" },
                         ["IncludesRollup"] = new ColumnMetadata
                         {
-                            DisplayIndex = 29,
+                            DisplayIndex = 31,
                             Alias = "Rolled Up",
                             BooleanTrueValue = "Yes",
                             BooleanFalseValue = "",
@@ -256,7 +310,7 @@ namespace DBADashGUI.CustomReports
                         },
                         ["IsCompile"] = new ColumnMetadata
                         {
-                            DisplayIndex = 30,
+                            DisplayIndex = 32,
                             Alias = "Compiled",
                             BooleanTrueValue = "Yes",
                             BooleanFalseValue = "",
@@ -264,7 +318,7 @@ namespace DBADashGUI.CustomReports
                         },
                         ["QueryHash"] = new ColumnMetadata
                         {
-                            DisplayIndex = 31,
+                            DisplayIndex = 33,
                             Alias = "Query Hash",
                             Description = "The shape of the query, shared by every literal variant of it and comparable across instances of the same major version.  Also stored on running queries, so the same value links the two.  Click for the query hash's detail window: its statements across the instance, the running queries caught with it, and Query Store, which needs Query Store enabled on the database and messaging enabled for the instance.  Opens on the statements.",
                             Link = new QueryHashDetailLinkColumnInfo
@@ -276,7 +330,7 @@ namespace DBADashGUI.CustomReports
                         },
                         ["PlanHash"] = new ColumnMetadata
                         {
-                            DisplayIndex = 32,
+                            DisplayIndex = 34,
                             Alias = "Plan Hash",
                             Description = "The plan shape, where the row ran under exactly one.  Blank means more than one, which the Plans column counts, or a rollup row that has no plan of its own.  Click for the plan hash's detail window: the statements that ran under it, the running queries caught with it, and Query Store.  Opens on the statements.  The Plan column opens the plan captured with the statistics.",
                             Link = new QueryHashDetailLinkColumnInfo
@@ -289,13 +343,13 @@ namespace DBADashGUI.CustomReports
                         ["StatementID"] = new ColumnMetadata { Visible = false },
                         ["FirstPeriodStart"] = new ColumnMetadata
                         {
-                            DisplayIndex = 33,
+                            DisplayIndex = 35,
                             Alias = "First Seen",
                             Description = "The start of the first collection interval in the window that the row ran in.  With Last Seen, the span its work was done in: it ran at some point in the first interval and the last, not necessarily at their edges."
                         },
                         ["LastSnapshotDate"] = new ColumnMetadata
                         {
-                            DisplayIndex = 34,
+                            DisplayIndex = 36,
                             Alias = "Last Seen",
                             Description = "The end of the last collection interval in the window that the row ran in - see First Seen."
                         }
@@ -374,6 +428,132 @@ namespace DBADashGUI.CustomReports
                             Description = "The longest read of sys.dm_exec_query_stats in the window.  This is the cost the collection puts on the monitored instance."
                         }
                     }
+                },
+                // The indexes the window's plans wanted, and the queries that wanted each - see QueryStats_Get
+                [2] = new CustomReportResult
+                {
+                    ResultName = "Missing Indexes",
+                    Columns = new Dictionary<string, ColumnMetadata>
+                    {
+                        ["InstanceID"] = new ColumnMetadata { Visible = false },
+                        ["MissingIndexID"] = new ColumnMetadata { Visible = false },
+                        ["DatabaseID"] = new ColumnMetadata { Visible = false },
+                        ["Instance"] = new ColumnMetadata { DisplayIndex = 1 },
+                        ["Database"] = new ColumnMetadata { DisplayIndex = 2 },
+                        ["TableName"] = new ColumnMetadata { DisplayIndex = 3, Alias = "Table" },
+                        ["EqualityColumns"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 4,
+                            Alias = "Equality Columns",
+                            Description = "Columns the queries compared with =.  The first columns of the index's key."
+                        },
+                        ["InequalityColumns"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 5,
+                            Alias = "Inequality Columns",
+                            Description = "Columns the queries compared any other way - a range, <>, IS NOT NULL.  Key columns after the equality columns."
+                        },
+                        ["IncludedColumns"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 6,
+                            Alias = "Included Columns",
+                            Description = "Columns the queries read but did not filter on.  Included so the index covers the queries, at the cost of its size."
+                        },
+                        ["MaxImpact"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 7,
+                            Alias = "Max Impact %",
+                            FormatString = "N1",
+                            Description = "The optimizer's estimate of how much cheaper a statement would be with the index, as a percentage of its estimated cost - the highest of the plans that wanted it.  Within one statement only: see Est. Benefit to compare suggestions.  As of the plans' capture - see Plan Captured."
+                        },
+                        ["EstimatedBenefitCPUms"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 8,
+                            Alias = "Est. Benefit CPU (ms)",
+                            FormatString = "N0",
+                            Description = "The CPU of the plans that wanted the index in the window, each weighted by the impact it gave.  The optimizer's estimate of what the index would save, in the units of what was actually spent, so a high impact on a query that hardly ran ranks below a moderate one on the busiest query.  An estimate built on an estimate: a ranking, not a promise.  Sorted by this."
+                        },
+                        ["CPUms"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 9,
+                            Alias = "CPU (ms)",
+                            FormatString = "N0",
+                            Description = "CPU of the plans that wanted the index in the window: each plan's own, not its statement's under other plans.  A plan that wanted two indexes counts against both, so the column does not add up to the instance's total."
+                        },
+                        ["Executions"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 10,
+                            FormatString = "N0",
+                            Description = "Executions of the plans that wanted the index in the window."
+                        },
+                        ["Statements"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 11,
+                            Alias = "Queries",
+                            FormatString = "N0",
+                            Description = "Statements with a plan that wanted the index.  Click to list them, with only the plans that wanted it.",
+                            Link = new DrillDownLinkColumnInfo
+                            {
+                                DrillDownMode = DrillDownMode.ExistingWindow,
+                                ReportProcedureName = "QueryStats_Get",
+                                ColumnToParameterMap = new Dictionary<string, string>
+                                {
+                                    { "@InstanceID", "InstanceID" },
+                                    { "@MissingIndexID", "MissingIndexID" }
+                                },
+                                // Keeps the window and filters the suggestion was found under
+                                CarryUserParameters = true,
+                                CarryDrillDownDates = true,
+                                ChildPanelTitle = "Queries wanting an index on {TableName}"
+                            }
+                        },
+                        ["Plans"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 12,
+                            FormatString = "N0",
+                            Description = "Plans that wanted the index: a statement's plan shape each."
+                        },
+                        // Opens like the Queries result's Plan column, from the same columns - see QueryStatsPlanLinkColumnInfo
+                        ["ViewPlan"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 13,
+                            Alias = "Plan",
+                            Link = new QueryStatsPlanLinkColumnInfo(),
+                            Description = "The plan that gave the most of the benefit: the one the index would save the most CPU in, by the optimizer's estimate.  Click to view - its missing index cards and Tables tab show the suggestion against the table's existing indexes.  Example: an ad hoc query's, which is the plan of one of its texts, with that text's literal values.  The other plans that wanted the index: click Queries, and open each from there."
+                        },
+                        ["PlanStatementID"] = new ColumnMetadata { Visible = false },
+                        ["PlanHash"] = new ColumnMetadata { Visible = false },
+                        ["OtherSuggestionsOnTable"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 14,
+                            Alias = "Others on Table",
+                            FormatString = "N0",
+                            Description = "Other suggestions in this list for the same table.  Several on one table are often met by one index - one whose key leads with the columns they share - rather than by each of them."
+                        },
+                        ["CreateIndex"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 15,
+                            Alias = "Create Index",
+                            Link = new TextLinkColumnInfo
+                            {
+                                TargetColumn = "CreateIndex",
+                                TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL
+                            },
+                            Description = "A script for the index, to review rather than to run as it is: compare it with the table's existing indexes, which may only need a column added, and with the other suggestions on the table.  Click to view."
+                        },
+                        ["FirstSeen"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 16,
+                            Alias = "First Seen",
+                            Description = "When a plan first wanted the index, as far as the plans DBA Dash has read go back."
+                        },
+                        ["PlanCaptured"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 17,
+                            Alias = "Plan Captured",
+                            Description = "When the plans that wanted the index were captured - the oldest of them.  Max Impact % and Est. Benefit are the optimizer's estimates as of then.  A plan shape that still runs has its plan replaced, with what is read from it, once the stored one is a week old."
+                        }
+                    }
                 }
             },
             Params = new Params
@@ -397,6 +577,9 @@ namespace DBADashGUI.CustomReports
                     // statement's own text.  Also usable as a filter from the Parameters dialog.
                     new() { ParamName = "@ObjectName", ParamType = "NVARCHAR" },
                     new() { ParamName = "@ExcludeRollups", ParamType = "BIT" },
+                    new() { ParamName = "@MissingIndexOnly", ParamType = "BIT" },
+                    // The Missing Indexes result's Queries link
+                    new() { ParamName = "@MissingIndexID", ParamType = "INT" },
                     new() { ParamName = "@Top", ParamType = "INT" }
                 }
             },
@@ -427,6 +610,19 @@ namespace DBADashGUI.CustomReports
                     {
                         [false] = "Include",
                         [true] = "Named only"
+                    },
+                    DefaultValue = false,
+                    MenuBar = true,
+                    DataType = typeof(bool)
+                },
+                new()
+                {
+                    ParameterName = "@MissingIndexOnly",
+                    Name = "Missing Indexes",
+                    PickerItems = new Dictionary<object, string>
+                    {
+                        [false] = "All queries",
+                        [true] = "With missing index"
                     },
                     DefaultValue = false,
                     MenuBar = true,

@@ -28,30 +28,56 @@ WHERE SchemaName = 'dbo'
 AND TableName IN ('QueryStats', 'QueryStats_60MIN')
 
 /* Zero or missing retention means keep everything, as it does for the partitioned tables */
-IF ISNULL(@RawDays, 0) <= 0 OR ISNULL(@HourlyDays, 0) <= 0
-    RETURN
-
-DECLARE @Cutoff DATETIME2(3) = DATEADD(d, -(CASE WHEN @RawDays > @HourlyDays THEN @RawDays ELSE @HourlyDays END), GETUTCDATE())
-
-CREATE TABLE #Deleted (StatementID BIGINT NOT NULL PRIMARY KEY);
-
-WHILE 1 = 1
+IF ISNULL(@RawDays, 0) > 0 AND ISNULL(@HourlyDays, 0) > 0
 BEGIN
-    DELETE TOP (@BatchSize) S
-    OUTPUT deleted.StatementID INTO #Deleted (StatementID)
-    FROM dbo.QueryStatements S
-    WHERE S.LastSeen < @Cutoff
-    AND NOT EXISTS (SELECT 1
-                    FROM dbo.QueryStats_60MIN H
-                    WHERE H.StatementID = S.StatementID)
-    OPTION (RECOMPILE)
+    DECLARE @Cutoff DATETIME2(3) = DATEADD(d, -(CASE WHEN @RawDays > @HourlyDays THEN @RawDays ELSE @HourlyDays END), GETUTCDATE())
 
-    IF @@ROWCOUNT = 0
-        BREAK
+    CREATE TABLE #Deleted (StatementID BIGINT NOT NULL PRIMARY KEY);
 
-    DELETE P
-    FROM dbo.QueryStatsPlans P
-    WHERE P.StatementID IN (SELECT D.StatementID FROM #Deleted D)
+    WHILE 1 = 1
+    BEGIN
+        DELETE TOP (@BatchSize) S
+        OUTPUT deleted.StatementID INTO #Deleted (StatementID)
+        FROM dbo.QueryStatements S
+        WHERE S.LastSeen < @Cutoff
+        AND NOT EXISTS (SELECT 1
+                        FROM dbo.QueryStats_60MIN H
+                        WHERE H.StatementID = S.StatementID)
+        OPTION (RECOMPILE)
 
-    TRUNCATE TABLE #Deleted
+        IF @@ROWCOUNT = 0
+            BREAK
+
+        /* By the plan's nonclustered index, which leads with the statement */
+        DELETE MI
+        FROM dbo.QueryStatsPlanMissingIndexes MI
+        WHERE MI.StatementID IN (SELECT D.StatementID FROM #Deleted D)
+
+        DELETE P
+        FROM dbo.QueryStatsPlans P
+        WHERE P.StatementID IN (SELECT D.StatementID FROM #Deleted D)
+
+        TRUNCATE TABLE #Deleted
+    END
 END
+
+/*
+    Missing index suggestions no plan wants any more, whatever the retention: a plan read again replaces its
+    suggestions, so these are left behind even when every statement is kept.  A day old at least: one stored by an
+    import that has not committed yet has no plan referring to it, as far as this can see.  An import can still
+    take up an old one in the moment between this finding it unused and deleting it - the foreign key then stops
+    the delete, which is left for the next purge rather than failing this one.
+*/
+BEGIN TRY
+    DELETE M
+    FROM dbo.MissingIndexes M
+    WHERE M.FirstSeen < DATEADD(d, -1, SYSUTCDATETIME())
+    AND NOT EXISTS (SELECT 1
+                    FROM dbo.QueryStatsPlanMissingIndexes MI
+                    WHERE MI.InstanceID = M.InstanceID
+                    AND MI.MissingIndexID = M.MissingIndexID)
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() <> 547
+        THROW;
+END CATCH

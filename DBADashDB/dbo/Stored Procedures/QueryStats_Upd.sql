@@ -116,7 +116,8 @@ CREATE TABLE #QueryStats (
     IsOtherPlans BIT NOT NULL,
     StatementTemplate NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     ExampleBatchText NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
-    query_plan_compressed VARBINARY(MAX) NULL
+    query_plan_compressed VARBINARY(MAX) NULL,
+    PlanAnalysis NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL
 );
 
 /*
@@ -129,7 +130,8 @@ INSERT INTO #QueryStats (
     statement_start_offset, statement_end_offset, query_hash, query_plan_hash, SnapshotDate, PeriodTime,
     execution_count, total_worker_time, total_elapsed_time, total_logical_reads, total_logical_writes,
     total_physical_reads, total_clr_time, total_rows, total_dop, total_grant_kb, total_used_grant_kb,
-    total_spills, PlanCount, IsCompile, IsOtherPlans, StatementTemplate, ExampleBatchText, query_plan_compressed
+    total_spills, PlanCount, IsCompile, IsOtherPlans, StatementTemplate, ExampleBatchText, query_plan_compressed,
+    PlanAnalysis
 )
 SELECT CONVERT(BINARY(20), HASHBYTES('SHA2_256',
             CASE t.StatementType
@@ -169,7 +171,8 @@ SELECT CONVERT(BINARY(20), HASHBYTES('SHA2_256',
        t.IsOtherPlans,
        t.StatementTemplate,
        t.ExampleBatchText,
-       t.query_plan_compressed
+       t.query_plan_compressed,
+       t.PlanAnalysis
 FROM @QueryStats t
 LEFT JOIN dbo.Databases d
     ON d.InstanceID = @InstanceID
@@ -339,25 +342,35 @@ GROUP BY t.sql_handle;
 DECLARE @HasExampleBatch BIT = CASE WHEN @@ROWCOUNT > 0 THEN 1 ELSE 0 END;
 
 /*
-    The plans the collector fetched, each for the statement and plan shape of the row it came on.  Only where there
-    is none yet: the collector sends a plan shape's plan again when it has lost track of sending it - after a
-    restart, or a day on - and the plan of a shape already stored is the same operators.  The lookup is forced to
-    seek, for the reason given for dbo.QueryStatements above.
+    The plans the collector fetched, each for the statement and plan shape of the row it came on, with what it read
+    from each.  The collector sends a plan shape's plan once a day while it runs, and dbo.QueryStatsPlans_Upd decides
+    whether to keep it: where there is none yet, or the stored one is out of date - otherwise it costs a lookup.
+
+    One row's plan and reading together, never one row's plan with another's reading, so the reading is of the plan
+    stored.  A row with a reading is preferred.
 */
-INSERT INTO dbo.QueryStatsPlans (StatementID, query_plan_hash, query_plan_compressed, CaptureDate)
-SELECT t.StatementID,
-       t.query_plan_hash,
-       MAX(t.query_plan_compressed),
+DECLARE @Plans dbo.QueryStatsPlan;
+
+INSERT INTO @Plans (StatementID, query_plan_hash, query_plan_compressed, PlanAnalysis, CaptureDate)
+SELECT R.StatementID,
+       R.query_plan_hash,
+       R.query_plan_compressed,
+       R.PlanAnalysis,
        @SnapshotDate
-FROM #QueryStats t
-WHERE t.query_plan_compressed IS NOT NULL
-AND t.StatementID IS NOT NULL
-AND t.query_plan_hash <> 0x0000000000000000
-AND NOT EXISTS (SELECT 1
-                FROM dbo.QueryStatsPlans P WITH (FORCESEEK)
-                WHERE P.StatementID = t.StatementID
-                AND P.query_plan_hash = t.query_plan_hash)
-GROUP BY t.StatementID, t.query_plan_hash;
+FROM (SELECT t.StatementID,
+             t.query_plan_hash,
+             t.query_plan_compressed,
+             t.PlanAnalysis,
+             RowNum = ROW_NUMBER() OVER (PARTITION BY t.StatementID, t.query_plan_hash
+                                         ORDER BY CASE WHEN t.PlanAnalysis IS NULL THEN 1 ELSE 0 END)
+      FROM #QueryStats t
+      WHERE t.query_plan_compressed IS NOT NULL
+      AND t.StatementID IS NOT NULL
+      AND t.query_plan_hash <> 0x0000000000000000) R
+WHERE R.RowNum = 1;
+
+IF @@ROWCOUNT > 0
+    EXEC dbo.QueryStatsPlans_Upd @InstanceID = @InstanceID, @Plans = @Plans;
 
 INSERT INTO dbo.QueryStats (
     InstanceID, SnapshotDate, StatementID, query_plan_hash, PeriodTime, execution_count, total_worker_time,

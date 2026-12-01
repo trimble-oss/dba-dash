@@ -1573,7 +1573,7 @@ namespace DBADash
             {
                 var plans = await Plan.GetPlansAsync(
                     batch.Select(p => new Plan(p.PlanHandle, p.PlanHash, p.StartOffset, p.EndOffset)).ToList(),
-                    ConnectionString, activeMeter);
+                    ConnectionString, activeMeter, analyse: true);
                 foreach (DataRow r in plans.Rows)
                 {
                     fetched[PlanEntryKey((byte[])r["plan_handle"], (int)r["statement_start_offset"], (int)r["statement_end_offset"])] = r;
@@ -1590,6 +1590,7 @@ namespace DBADash
                     && row["query_plan_compressed"] is byte[] compressed)
                 {
                     plan.Row["query_plan_compressed"] = compressed;
+                    plan.Row["PlanAnalysis"] = row["plan_analysis"];
                     queryStatsPlansCollected.Add(QueryStatsPlanCacheKey(plan));
                 }
                 else
