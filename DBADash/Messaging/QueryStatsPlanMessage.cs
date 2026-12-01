@@ -81,7 +81,8 @@ namespace DBADash.Messaging
                 var ds = new DataSet();
                 ds.Tables.Add(entry == null
                     ? new DataTable("QueryPlans")
-                    : await Plan.GetPlansAsync(new List<Plan> { entry }, connectionString));
+                    // Analysed as the collection's plans are, for the GUI to store with it - see dbo.QueryStatsPlan_Add
+                    : await Plan.GetPlansAsync(new List<Plan> { entry }, connectionString, analyse: true));
                 op.Complete();
                 return ds;
             }

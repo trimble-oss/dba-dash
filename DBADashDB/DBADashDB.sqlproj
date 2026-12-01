@@ -500,6 +500,10 @@
     <Build Include="dbo\Tables\QueryStatsPlans.sql" />
     <Build Include="dbo\Stored Procedures\QueryStatsPlan_Get.sql" />
     <Build Include="dbo\Stored Procedures\QueryStatsPlan_Add.sql" />
+    <Build Include="dbo\Stored Procedures\QueryStatsPlans_Upd.sql" />
+    <Build Include="dbo\User Defined Types\QueryStatsPlan.sql" />
+    <Build Include="dbo\Tables\MissingIndexes.sql" />
+    <Build Include="dbo\Tables\QueryStatsPlanMissingIndexes.sql" />
     <Build Include="dbo\Tables\ObjectExecutionStats.sql" />
     <Build Include="Storage\PF_ObjectExecutionStats.sql" />
     <Build Include="Storage\PS_ObjectExecutionStats.sql" />

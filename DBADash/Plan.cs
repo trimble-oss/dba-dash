@@ -58,7 +58,10 @@ namespace DBADash
             return obj.Key.GetHashCode();
         }
 
-        public static async Task<DataTable> GetPlansAsync(List<Plan> plansToCollect, string ConnectionString, CollectionRunMeter meter = null)
+        /// <param name="analyse">Add a plan_analysis column: what <see cref="QueryStats.PlanAnalysis"/> reads from each
+        /// plan, as XML, while the plan's text is in hand.  For query stats plans only - the running queries import
+        /// takes this table as it is.</param>
+        public static async Task<DataTable> GetPlansAsync(List<Plan> plansToCollect, string ConnectionString, CollectionRunMeter meter = null, bool analyse = false)
         {
             var plansSQL = GetPlansSQL(plansToCollect);
             if (string.IsNullOrEmpty(plansSQL)) throw new Exception("Plan collection SQL was null/empty");
@@ -73,6 +76,7 @@ namespace DBADash
             if (dt is not { Rows.Count: > 0 }) return dt;
             dt.Columns.Add("query_plan_hash", typeof(byte[]));
             dt.Columns.Add("query_plan_compressed", typeof(byte[]));
+            if (analyse) dt.Columns.Add("plan_analysis", typeof(string));
             foreach (DataRow r in dt.Rows)
             {
                 try
@@ -86,6 +90,10 @@ namespace DBADash
                     }
                     var hash = GetPlanHash(strPlan);
                     r["query_plan_hash"] = hash;
+                    if (analyse && QueryStats.PlanAnalysis.Analyse(strPlan) is { } analysis)
+                    {
+                        r["plan_analysis"] = analysis.ToXml();
+                    }
                 }
                 catch (Exception ex)
                 {

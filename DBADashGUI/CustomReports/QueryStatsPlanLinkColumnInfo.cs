@@ -31,6 +31,13 @@ namespace DBADashGUI.CustomReports
 
         public string PlanHashColumn { get; set; } = "PlanHash";
 
+        /// <summary>
+        /// Shown when the row has no one plan in <see cref="StatementIDColumn"/> and <see cref="PlanHashColumn"/>.  Null
+        /// to do nothing, for columns whose own plan is only blank where the cell is.
+        /// </summary>
+        public string NoPlanMessage { get; set; } =
+            "This row ran under more than one plan shape, so there is no one plan to open.  Click the Plans count to list them, and open each from there.";
+
         /// <summary>What dbo.QueryStatsPlan_Get says about the statement, and its plan where one was captured.</summary>
         private sealed class StatementPlan
         {
@@ -49,8 +56,16 @@ namespace DBADashGUI.CustomReports
             if (row.DataGridView == null
                 || !row.DataGridView.Columns.Contains(StatementIDColumn)
                 || !row.DataGridView.Columns.Contains(PlanHashColumn)) return;
-            if (row.Cells[StatementIDColumn].Value.DBNullToNull() is not long statementId) return;
-            if (row.Cells[PlanHashColumn].Value.DBNullToNull() is not string planHashText) return;
+            // A row with several plan shapes has no one plan to open in the row's own plan columns
+            if (row.Cells[StatementIDColumn].Value.DBNullToNull() is not long statementId
+                || row.Cells[PlanHashColumn].Value.DBNullToNull() is not string planHashText)
+            {
+                if (!string.IsNullOrEmpty(NoPlanMessage))
+                {
+                    MessageBox.Show(NoPlanMessage, "Plan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                return;
+            }
             var planHash = planHashText.HexStringToByteArray();
             if (planHash is not { Length: 8 }) return;
 
@@ -172,7 +187,9 @@ namespace DBADashGUI.CustomReports
             var color = DashColors.Success;
             try
             {
-                SavePlan(statementId, planHash, compressed);
+                // What the service read from the plan as it fetched it.  Absent from an older service's reply.
+                var analysis = dt.Columns.Contains("plan_analysis") ? found["plan_analysis"] as string : null;
+                SavePlan(statementId, planHash, compressed, analysis);
             }
             catch (Exception ex)
             {
@@ -227,7 +244,7 @@ namespace DBADashGUI.CustomReports
             };
         }
 
-        private static void SavePlan(long statementId, byte[] planHash, byte[] compressed)
+        private static void SavePlan(long statementId, byte[] planHash, byte[] compressed, string analysis)
         {
             using var connection = new SqlConnection(Common.ConnectionString);
             using var command = new SqlCommand("dbo.QueryStatsPlan_Add", connection)
@@ -238,6 +255,7 @@ namespace DBADashGUI.CustomReports
             command.Parameters.Add("StatementID", SqlDbType.BigInt).Value = statementId;
             command.Parameters.Add("query_plan_hash", SqlDbType.Binary, 8).Value = planHash;
             command.Parameters.Add("query_plan_compressed", SqlDbType.VarBinary, -1).Value = compressed;
+            command.Parameters.Add("PlanAnalysis", SqlDbType.NVarChar, -1).Value = (object)analysis ?? DBNull.Value;
             connection.Open();
             command.ExecuteNonQuery();
         }

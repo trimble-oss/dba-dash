@@ -32,6 +32,13 @@
     <ProjectReference Include="..\DBADashConfig\DBADashConfig.csproj" />
     <ProjectReference Include="..\DBADashAI\DBADashAI.csproj" />
     <ProjectReference Include="..\DBADash\DBADash.csproj" />
+    <!-- PlanAnalysisTests check the collector's plan reader against the plan viewer's parser -->
+    <ProjectReference Include="..\DBADash.QueryPlan\DBADash.QueryPlan.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The plan viewer's sample plans, for the same tests -->
+    <None Include="..\DBADash.QueryPlan.Test\Plans\*.sqlplan" Link="Plans\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

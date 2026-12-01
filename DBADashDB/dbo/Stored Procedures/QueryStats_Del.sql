@@ -8,8 +8,8 @@ AS
     Partition switching removes old data for all instances.  This proc is the alternative path for removing
     data belonging to one instance, used when an instance is deleted.
 
-    The statement dimension goes with it when @DaysToKeep is 0, and the statements' plans before it, while there
-    are still statements to find them by.  The hourly rollup refers to it too, so dbo.QueryStats_60MIN_Del runs
+    The statement dimension goes with it when @DaysToKeep is 0, and the statements' plans and their missing indexes
+    before it, while there are still statements to find them by.  The hourly rollup refers to it too, so dbo.QueryStats_60MIN_Del runs
     first.  At any other retention it is left alone: a statement that stops running keeps its row, which is what
     lets it keep its history and its identity if it runs again.
 */
@@ -31,6 +31,31 @@ END
 
 IF @DaysToKeep = 0
 BEGIN
+    WHILE 1 = 1
+    BEGIN
+        /* Both tables lead with the instance, so these are range deletes */
+        DELETE TOP (@BatchSize)
+        FROM dbo.QueryStatsPlanMissingIndexes
+        WHERE InstanceID = @InstanceID
+        OPTION (RECOMPILE)
+
+        IF @@ROWCOUNT < @BatchSize
+            BREAK
+    END
+
+    /*  The instance's suggestions, now no plan of it refers to them.  Before its databases and the instance itself
+        are deleted, which they refer to - see dbo.Instance_Del. */
+    WHILE 1 = 1
+    BEGIN
+        DELETE TOP (@BatchSize)
+        FROM dbo.MissingIndexes
+        WHERE InstanceID = @InstanceID
+        OPTION (RECOMPILE)
+
+        IF @@ROWCOUNT < @BatchSize
+            BREAK
+    END
+
     WHILE 1 = 1
     BEGIN
         DELETE TOP (@BatchSize) P

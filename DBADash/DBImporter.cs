@@ -147,6 +147,16 @@ namespace DBADash
         // handle schema changes between agent versions
         private void UpgradeDS()
         {
+            // Sent as table-valued parameters, which bind by ordinal: an older collector's tables must have every column
+            if (data.Tables.Contains(QueryStatsTables.QueryStatsTableName))
+            {
+                QueryStatsTables.AddMissingColumns(data.Tables[QueryStatsTables.QueryStatsTableName]!, QueryStatsTables.GetQueryStatsSchema());
+            }
+            if (data.Tables.Contains(QueryStatsTables.CollectionTableName))
+            {
+                QueryStatsTables.AddMissingColumns(data.Tables[QueryStatsTables.CollectionTableName]!, QueryStatsTables.GetCollectionSchema());
+            }
+
             if (data.Tables.Contains("BlockingSnapshot"))
             {
                 var bss = data.Tables["BlockingSnapshot"];

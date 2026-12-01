@@ -34,5 +34,7 @@ CREATE TYPE dbo.QueryStats AS TABLE (
     StatementTemplate NVARCHAR(MAX) NULL,
     ExampleBatchText NVARCHAR(MAX) NULL,
     /* The plan of the row's plan shape, GZip compressed, where the collector fetched one - see dbo.QueryStatsPlans */
-    query_plan_compressed VARBINARY(MAX) NULL
+    query_plan_compressed VARBINARY(MAX) NULL,
+    /* What the collector read from that plan, as XML - see dbo.QueryStatsPlans_Upd */
+    PlanAnalysis NVARCHAR(MAX) NULL
 );
