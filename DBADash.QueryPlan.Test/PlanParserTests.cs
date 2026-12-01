@@ -572,6 +572,20 @@ namespace DBADash.QueryPlan.Test
         }
 
         [TestMethod]
+        public void Rows_RoundsFractionsToWholeRows()
+        {
+            // 1.046 must not read as 1,046 - the decimal point is easy to miss at plan font sizes.
+            Assert.AreEqual("1", PlanFormat.Rows(1.046));
+            Assert.AreEqual("2", PlanFormat.Rows(1.5));
+            Assert.AreEqual("9", PlanFormat.Rows(8.7));
+            Assert.AreEqual("1,046", PlanFormat.Rows(1046.4));
+            Assert.AreEqual("1,234,568", PlanFormat.Rows(1_234_567.8));
+            Assert.AreEqual("0", PlanFormat.Rows(0));
+            // A fraction that rounds to nothing is not zero rows.
+            Assert.AreEqual("<1", PlanFormat.Rows(0.3));
+        }
+
+        [TestMethod]
         public void ShortDuration_KeepsAboutThreeSignificantFigures()
         {
             Assert.AreEqual("0 ms", PlanFormat.ShortDuration(0));
