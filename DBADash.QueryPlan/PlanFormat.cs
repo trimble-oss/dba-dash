@@ -15,17 +15,22 @@ namespace DBADash.QueryPlan
     internal static class PlanFormat
     {
         /// <summary>
-        /// A row count.  Estimates are fractional and a fractional row is a real thing to see on a
-        /// plan - an estimate of 0.3 rows is the optimiser saying it expects almost none - so small
-        /// values keep a decimal place rather than rounding to a misleading 0 or 1.
+        /// A row count, rounded to whole rows.  Estimates are fractional (1.046 rows), and at the
+        /// small font size used on plans a decimal point reads as a thousands separator - 1.046
+        /// looks like 1,046 rows.  A fraction of a row is not something a reader can act on, so it is
+        /// dropped.
+        ///
+        /// A non zero value that rounds to zero shows as &lt;1 rather than 0, because "no rows" and
+        /// "less than one row expected" are different claims - the same reasoning as <see cref="Percent"/>.
         /// </summary>
         public static string Rows(double value)
         {
-            if (value < 0) return "0";
-            if (value == 0) return "0";
-            if (value < 10) return value.ToString("0.###", CultureInfo.InvariantCulture);
+            if (value <= 0) return "0";
 
-            return value.ToString("N0", CultureInfo.InvariantCulture);
+            var rounded = Math.Round(value, MidpointRounding.AwayFromZero);
+            if (rounded < 1) return "<1";
+
+            return rounded.ToString("N0", CultureInfo.InvariantCulture);
         }
 
         public static string Rows(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
