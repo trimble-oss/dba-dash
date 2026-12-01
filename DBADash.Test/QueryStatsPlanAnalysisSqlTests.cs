@@ -90,6 +90,36 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void TableRowCount_IsTheLatestTableSizeCollection_ForTheMissingIndexScript()
+        {
+            var instanceId = CreateInstance();
+            Import(instanceId, Snapshot, Statement("GetOrders", 0x15, MissingIndexPlan("[CustomerID]", 50)));
+            var databaseId = Scalar($"SELECT DatabaseID FROM dbo.Databases WHERE InstanceID = {instanceId} AND name = N'Sales'");
+            var objectId = Convert.ToInt64(Scalar($"INSERT dbo.DBObjects (DatabaseID, ObjectType, object_id, SchemaName, ObjectName, IsActive) OUTPUT INSERTED.ObjectID VALUES ({databaseId}, 'U', 101, N'dbo', N'Orders', 1)"));
+            Execute($@"INSERT dbo.TableSize (InstanceID, DatabaseID, ObjectID, SnapshotDate, row_count, reserved_pages, used_pages, data_pages)
+                      VALUES ({instanceId}, {databaseId}, {objectId}, DATEADD(DAY, -3, SYSUTCDATETIME()), 1000, 10, 10, 8),
+                             ({instanceId}, {databaseId}, {objectId}, DATEADD(DAY, -1, SYSUTCDATETIME()), 1200, 12, 12, 9),
+                             ({instanceId}, {databaseId}, {objectId}, DATEADD(DAY, -40, SYSUTCDATETIME()), 5, 1, 1, 1)");
+
+            using var cn = new SqlConnection(ConnectionString);
+            using var cmd = new SqlCommand("dbo.TableRowCount_Get", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("InstanceID", instanceId);
+            cmd.Parameters.AddWithValue("DatabaseID", databaseId);
+            cmd.Parameters.AddWithValue("SchemaName", "dbo");
+            cmd.Parameters.AddWithValue("ObjectName", "Orders");
+            cn.Open();
+            using (var reader = cmd.ExecuteReader())
+            {
+                Assert.IsTrue(reader.Read());
+                Assert.AreEqual(1200L, reader["row_count"], "the latest collection");
+            }
+
+            // A table the collection doesn't keep: no row
+            cmd.Parameters["ObjectName"].Value = "Customers";
+            using (var reader = cmd.ExecuteReader()) Assert.IsFalse(reader.Read());
+        }
+
+        [TestMethod]
         public void TwoPlansWantingTheSameIndexShareOneSuggestion()
         {
             var instanceId = CreateInstance();
@@ -249,8 +279,11 @@ namespace DBADash.Test
             Assert.AreEqual(2, Convert.ToInt32(customer["Statements"]));
             Assert.AreEqual(2, Convert.ToInt32(customer["Plans"]));
             Assert.AreEqual(1, Convert.ToInt32(customer["OtherSuggestionsOnTable"]), "The Status suggestion is on the same table");
-            StringAssert.Contains((string)customer["CreateIndex"], "USE [Sales];");
-            StringAssert.Contains((string)customer["CreateIndex"], "CREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate] ON [dbo].[Orders] ([CustomerID], [OrderDate]);");
+            // The statement for the cell, after a USE, as the grid can list several databases; the link opens it advised
+            // on.  The names apart, for the link to read the table's definition by.
+            Assert.AreEqual("USE [Sales];\r\nCREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate] ON [dbo].[Orders] ([CustomerID], [OrderDate]);", customer["CreateIndex"]);
+            Assert.AreEqual("dbo", customer["SchemaName"]);
+            Assert.AreEqual("Orders", customer["ObjectName"]);
             Assert.AreEqual("[Status]", indexes.Rows[1]["EqualityColumns"]);
 
             // How old the readings are, on both grids

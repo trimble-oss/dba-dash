@@ -170,6 +170,16 @@ namespace DBADash.Viewers.GUI.Test
         }
 
         [TestMethod]
+        public void FindsAnIndexPastACommentMarkerInAString()
+        {
+            const string script = "CREATE TABLE [dbo].[Posts]([Tag] varchar(9) DEFAULT ('/*'), [Note] varchar(9) DEFAULT ('--'))\r\nGO\r\n" +
+                                  "/* INDEX [IX_Old] */\r\n-- INDEX [IX_Older]\r\nCREATE INDEX [IX_Tag] ON [dbo].[Posts]([Tag])\r\n";
+            Assert.IsNotNull(TableScriptIndex.Find(script, "IX_Tag"));
+            Assert.IsNull(TableScriptIndex.Find(script, "IX_Old"), "in a comment");
+            Assert.IsNull(TableScriptIndex.Find(script, "IX_Older"), "in a comment");
+        }
+
+        [TestMethod]
         public void NothingForAnIndexNotThere_OrAPrefixOfOne()
         {
             Assert.IsNull(Line("IX_Posts"));
@@ -210,15 +220,17 @@ namespace DBADash.Viewers.GUI.Test
             var section = script[(TableScriptIndex.FindMissingIndexes(script)!.Value.Offset)..];
             StringAssert.StartsWith(section, TableScriptIndex.MissingIndexesHeading + "\r\n");
 
-            var lines = section.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-            foreach (var line in lines) StringAssert.StartsWith(line, "--", "everything in the section is commented out");
+            // Notes, findings and statements all in block comments: nothing in the section runs, and nothing is a -- line.
+            var code = System.Text.RegularExpressions.Regex.Replace(section, @"/\*.*?\*/", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
+            Assert.AreEqual(string.Empty, code.Trim(), "everything in the section is in a block comment");
+            Assert.IsFalse(section.Contains("\r\n--"), "block comments rather than -- lines");
 
-            var text = string.Join("\n", lines);
-            var best = text.IndexOf("-- Impact 90%", StringComparison.Ordinal);
-            var next = text.IndexOf("-- Impact 40.5%", StringComparison.Ordinal);
+            var text = section.Replace("\r\n", "\n");
+            var best = text.IndexOf("1. SO.dbo.Posts: estimated to reduce this statement's cost by 90%", StringComparison.Ordinal);
+            var next = text.IndexOf("2. SO.dbo.Posts: estimated to reduce this statement's cost by 40.5%", StringComparison.Ordinal);
             Assert.IsTrue(best >= 0 && next > best, "best first");
-            StringAssert.Contains(text, "-- CREATE NONCLUSTERED INDEX [IX_Posts_OwnerUserId]");
-            StringAssert.Contains(text, "--     INCLUDE ([Score]);");
+            StringAssert.Contains(text, "/*\nUSE [SO];\nCREATE NONCLUSTERED INDEX [IX_Posts_OwnerUserId]\n    ON [dbo].[Posts] ([OwnerUserId])\n    INCLUDE ([Score])\n" +
+                                        "    --WITH (DATA_COMPRESSION = ?) -- NONE, ROW or PAGE\n;\n*/");
         }
 
         [TestMethod]

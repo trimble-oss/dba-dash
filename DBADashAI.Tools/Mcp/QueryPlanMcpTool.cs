@@ -175,7 +175,8 @@ namespace DBADashAI.Mcp
                 Source = d.Source,
                 Ddl = d.Ddl,
                 Truncated = d.Truncated,
-                Note = d.Note
+                Note = d.Note,
+                IndexAdvice = d.IndexAdvice.ToList()
             }).ToList(),
             TableDefinitionsLeftOut = payload.TableDefinitionsLeftOut.ToList(),
             IsActualPlan = payload.IsActualPlan

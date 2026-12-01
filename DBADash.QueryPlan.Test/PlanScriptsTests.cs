@@ -23,7 +23,10 @@ namespace DBADash.QueryPlan.Test
             StringAssert.Contains(script, "/* 1. Sales.dbo.Orders: estimated to reduce this statement's cost by 92.4%");
             StringAssert.Contains(script, "   Equality: CustomerID");
             StringAssert.Contains(script, "   Read by Index Seek (node 1)");
-            StringAssert.Contains(script, statement.MissingIndexes[0].CreateStatement);
+            // The statement, with whether to compress it left to the reader: a line to uncomment, its ? to fill in.
+            StringAssert.Contains(script.Replace("\r\n", "\n"),
+                "USE [Sales];\nCREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate]\n    ON [dbo].[Orders] ([CustomerID], [OrderDate])\n" +
+                "    INCLUDE ([Total])\n    --WITH (DATA_COMPRESSION = ?) -- NONE, ROW or PAGE\n;");
 
             Assert.AreEqual(string.Empty, PlanScripts.MissingIndexes(TestPlans.Statement(TestPlans.Batch)));
         }
@@ -34,7 +37,7 @@ namespace DBADash.QueryPlan.Test
             var index = TestPlans.Statement(TestPlans.KeyLookupSeek).MissingIndexes[0];
 
             Assert.AreEqual(
-                "CREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate] ON [Sales].[dbo].[Orders] ([CustomerID], [OrderDate]) INCLUDE ([Total]);",
+                "USE [Sales]; CREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate] ON [dbo].[Orders] ([CustomerID], [OrderDate]) INCLUDE ([Total]);",
                 index.CreateStatementOneLine);
         }
 
@@ -66,8 +69,7 @@ namespace DBADash.QueryPlan.Test
 
             // Not where it is T-SQL: a delimited identifier means what it says, comment characters
             // included, so the statement still names the table the plan named.
-            StringAssert.Contains(script, statement.MissingIndexes[0].CreateStatement);
-            StringAssert.Contains(script, "ON [Sales].[dbo].[Or*/ders] ([a/*b]);");
+            StringAssert.Contains(script, "USE [Sales];\nCREATE NONCLUSTERED INDEX [IX_Or*/ders_a/*b]\n    ON [dbo].[Or*/ders] ([a/*b])\n");
         }
 
         [TestMethod]

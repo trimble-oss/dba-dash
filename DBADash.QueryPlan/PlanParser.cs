@@ -631,6 +631,7 @@ namespace DBADash.QueryPlan
                 operatorNode.Predicate = ScalarString(ChildElements(body, "Predicate").FirstOrDefault());
                 operatorNode.SeekPredicate = DescribeSeekPredicates(body);
                 operatorNode.SetPredicate = DescribeSetPredicates(body);
+                operatorNode.ColumnUses = ParseColumnUses(body, operatorNode.Kind);
             }
 
             if (operatorNode.IsPartitioned) operatorNode.Partitions = ParsePartitions(relOp, body);
@@ -685,18 +686,183 @@ namespace DBADash.QueryPlan
         {
             if (parent is null) return [];
 
-            return ChildElements(parent, "ColumnReference")
-                .Select(column => new PlanColumnReference
+            return ChildElements(parent, "ColumnReference").Select(ParseColumnReference).ToList();
+        }
+
+        private static PlanColumnReference ParseColumnReference(XElement column) => new()
+        {
+            Database = PlanObjectReference.Unquote(Attribute(column, "Database")),
+            Schema = PlanObjectReference.Unquote(Attribute(column, "Schema")),
+            Table = PlanObjectReference.Unquote(Attribute(column, "Table")),
+            Alias = PlanObjectReference.Unquote(Attribute(column, "Alias")),
+            Column = Attribute(column, "Column"),
+            ComputedColumn = Attribute(column, "ComputedColumn"),
+            ParameterCompiledValue = Attribute(column, "ParameterCompiledValue")
+        };
+
+        /// <summary>The elements whose columns are what a join joins on, whatever the join.</summary>
+        private static readonly HashSet<string> JoinColumnElements = new(StringComparer.Ordinal)
+        {
+            "HashKeysBuild", "HashKeysProbe", "ProbeResidual", "InnerSideJoinColumns", "OuterSideJoinColumns", "Residual"
+        };
+
+        /// <summary>Functions that return a value for a NULL argument, as showplan names them.  Most return NULL for one.</summary>
+        private static readonly HashSet<string> NullTolerantFunctions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "isnull", "concat", "concat_ws", "isnumeric", "isdate", "checksum", "binary_checksum", "greatest", "least"
+        };
+
+        /// <summary>
+        /// Every column the operator names in its own elements - not its children's, which are operators of their own -
+        /// with what it does with each: seeks on it, filters on it, joins on it.  From the plan's ColumnReference
+        /// elements, which say which table and alias each belongs to, where the predicate text says it only loosely.
+        /// </summary>
+        private static IReadOnlyList<PlanColumnUse> ParseColumnUses(XElement body, PlanOperatorKind kind)
+        {
+            var uses = new List<PlanColumnUse>();
+            var isRead = PlanTableIndexAccess.AccessOf(kind) is PlanTableAccess.Seek or PlanTableAccess.Scan or PlanTableAccess.Lookup;
+            var isJoin = kind is PlanOperatorKind.NestedLoops or PlanOperatorKind.HashMatchJoin or PlanOperatorKind.MergeJoin or PlanOperatorKind.AdaptiveJoin;
+            Walk(body, PlanColumnRole.Other, null, isDefinedValue: false, comparison: null, alternative: false);
+            return uses;
+
+            // alternative: under an OR or a NOT, where a comparison doesn't decide on its own whether a row is kept - so it
+            // is recorded as no comparison: neither a range that bounds a seek nor a NULL that matches nothing.
+            void Walk(XElement element, PlanColumnRole role, string? wrappedIn, bool isDefinedValue, string? comparison, bool alternative)
+            {
+                // A comparison's second operand sees it the other way round: in "@from <= col", col is GE.
+                var operand = 0;
+                var rangeColumn = 0;
+                var isCompare = element.Name.LocalName == "Compare";
+
+                foreach (var child in element.Elements())
                 {
-                    Database = PlanObjectReference.Unquote(Attribute(column, "Database")),
-                    Schema = PlanObjectReference.Unquote(Attribute(column, "Schema")),
-                    Table = PlanObjectReference.Unquote(Attribute(column, "Table")),
-                    Alias = PlanObjectReference.Unquote(Attribute(column, "Alias")),
-                    Column = Attribute(column, "Column"),
-                    ComputedColumn = Attribute(column, "ComputedColumn"),
-                    ParameterCompiledValue = Attribute(column, "ParameterCompiledValue")
-                })
-                .ToList();
+                    var name = child.Name.LocalName;
+                    if (name == "RelOp") continue;
+
+                    var childRole = role;
+                    var childWrapped = wrappedIn;
+                    var childComparison = comparison;
+                    var childAlternative = alternative;
+                    if (isCompare && name == "ScalarOperator" && operand++ == 1) childComparison = Reversed(comparison);
+
+                    switch (name)
+                    {
+                        case "RangeColumns": childRole = PlanColumnRole.SeekKey; break;
+                        case "RangeExpressions": childRole = PlanColumnRole.SeekValue; break;
+                        // A seek's ranges: equal to its prefix, from its start, to its end.
+                        case "Prefix":
+                        case "StartRange":
+                        case "EndRange":
+                            childComparison = Attribute(child, "ScanType");
+                            break;
+                        // A seek for IS NOT NULL names its column straight.
+                        case "IsNotNull":
+                            childRole = PlanColumnRole.SeekKey;
+                            childComparison = "IS NOT";
+                            break;
+                        case "OuterReferences": childRole = PlanColumnRole.OuterReference; break;
+                        case "DefinedValues": childRole = PlanColumnRole.Defined; break;
+                        case "Predicate" when element == body:
+                            childRole = isRead ? PlanColumnRole.Residual : isJoin ? PlanColumnRole.Join : PlanColumnRole.Filter;
+                            break;
+                        case "Intrinsic" when string.Equals(Attribute(child, "FunctionName"), "PROBE", StringComparison.OrdinalIgnoreCase):
+                            childRole = PlanColumnRole.Probe;
+                            break;
+                        case "Intrinsic" when string.Equals(Attribute(child, "FunctionName"), "like", StringComparison.OrdinalIgnoreCase):
+                            childWrapped ??= "LIKE";
+                            childComparison = "LIKE";
+                            break;
+                        // What ISNULL or CONCAT hands on for a NULL isn't NULL, so a NULL in it can still match.
+                        case "Intrinsic" when Attribute(child, "FunctionName") is { } function && NullTolerantFunctions.Contains(function):
+                            childWrapped ??= function.ToUpperInvariant();
+                            childComparison = null;
+                            break;
+                        case "Intrinsic":
+                            childWrapped ??= Attribute(child, "FunctionName")?.ToUpperInvariant();
+                            break;
+                        case "Convert":
+                            childWrapped ??= Bool(Attribute(child, "Implicit")) == true
+                                ? "CONVERT_IMPLICIT(" + Attribute(child, "DataType") + ")"
+                                : "CONVERT";
+                            break;
+                        case "UserDefinedFunction":
+                            childWrapped ??= PlanObjectReference.Unquote(Attribute(child, "FunctionName")) ?? "a function";
+                            childComparison = null;
+                            break;
+                        case "Arithmetic":
+                            childWrapped ??= "arithmetic";
+                            break;
+                        // CASE, IIF and COALESCE: which branch a value reaches the comparison through isn't known, and a
+                        // condition that isn't met picks another branch rather than leaving the row out.
+                        case "IF":
+                            childComparison = null;
+                            childAlternative = true;
+                            break;
+                        // A comparison's operands each start unwrapped.
+                        case "Compare":
+                            childWrapped = null;
+                            childComparison = Attribute(child, "CompareOp");
+                            break;
+                        case "Logical":
+                            childWrapped = null;
+                            childComparison = null;
+                            childAlternative |= !string.Equals(Attribute(child, "Operation"), "AND", StringComparison.OrdinalIgnoreCase);
+                            break;
+                        default:
+                            if (JoinColumnElements.Contains(name) && element == body) childRole = PlanColumnRole.Join;
+                            break;
+                    }
+
+                    // A seek for IS NULL is written as one equal to NULL.
+                    if (name == "ColumnReference" && element.Name.LocalName == "RangeColumns" && SeeksNull(element, rangeColumn++) && comparison == "EQ")
+                    {
+                        childComparison = "IS";
+                    }
+
+                    if (name == "ColumnReference")
+                    {
+                        // A DefinedValue names the column it defines first; the expression after it uses columns.
+                        var defines = role == PlanColumnRole.Defined && isDefinedValue;
+                        uses.Add(new PlanColumnUse(ParseColumnReference(child),
+                            defines ? PlanColumnRole.Defined : role == PlanColumnRole.Defined ? PlanColumnRole.Other : childRole, childWrapped,
+                            defines || childAlternative ? null : childComparison));
+
+                        // A constant expression's definition sits inside the reference that names it.
+                        Walk(child, role == PlanColumnRole.Defined ? PlanColumnRole.Other : childRole, childWrapped, isDefinedValue: false, childComparison, childAlternative);
+                        continue;
+                    }
+
+                    // Inside a DefinedValue only its first ColumnReference is the one it defines; the rest is its expression.
+                    if (name == "DefinedValue")
+                    {
+                        Walk(child, PlanColumnRole.Defined, childWrapped, isDefinedValue: true, comparison: null, alternative: false);
+                        continue;
+                    }
+
+                    if (role == PlanColumnRole.Defined && isDefinedValue && name == "ScalarOperator")
+                    {
+                        Walk(child, PlanColumnRole.Other, childWrapped, isDefinedValue: false, comparison: null, alternative: false);
+                        continue;
+                    }
+
+                    Walk(child, childRole, childWrapped, isDefinedValue: false, childComparison, childAlternative);
+                }
+            }
+
+            // Whether what a seek seeks this column for - its range expressions go with its columns by position - is the constant NULL.
+            static bool SeeksNull(XElement rangeColumns, int column) =>
+                rangeColumns.Parent is { } range && ChildElements(range, "RangeExpressions").SelectMany(e => ChildElements(e, "ScalarOperator"))
+                    .ElementAtOrDefault(column) is { } value &&
+                ChildElements(value, "Const").Any(c => PlanAccessPath.IsNull(Attribute(c, "ConstValue")));
+
+            static string? Reversed(string? comparison) => comparison switch
+            {
+                "GE" => "LE",
+                "GT" => "LT",
+                "LE" => "GE",
+                "LT" => "GT",
+                _ => comparison
+            };
         }
 
         private static PlanRuntimeCounters? ParseRuntime(XElement? runTimeInformation)

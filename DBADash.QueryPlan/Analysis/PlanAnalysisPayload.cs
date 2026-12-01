@@ -67,11 +67,13 @@ namespace DBADash.QueryPlan.Analysis
         /// Bump <see cref="Revision"/> when the content changes materially - not for wording, but for
         /// anything the answer could depend on.
         /// </summary>
-        public string Version => Revision + (PlanXmlIncluded ? "+xml" : string.Empty) + (HasTableDefinitions ? "+tables" : string.Empty);
+        public string Version => Revision + (PlanXmlIncluded ? "+xml" : string.Empty) + (HasTableDefinitions ? "+tables" : string.Empty) +
+                                 (HasIndexAdvice ? "+advice" : string.Empty);
 
         /// <summary>
         /// 1: the first shape - summary, insights, operators, and the statement's plan XML.  "+xml" and "+tables" say
-        /// whether the plan XML and the table definitions went with it.
+        /// whether the plan XML and the table definitions went with it, and "+advice" whether the viewer's advice on the
+        /// missing index suggestions went with the definitions.
         /// </summary>
         private const string Revision = "1";
 
@@ -135,6 +137,9 @@ namespace DBADash.QueryPlan.Analysis
 
         /// <summary>True when at least one definition goes - a table that couldn't be scripted is a note, not a definition.</summary>
         public bool HasTableDefinitions => PlanTableDefinition.AnyWithDdl(TableDefinitions);
+
+        /// <summary>True when a definition carries the viewer's advice on the missing index suggestions for its table.</summary>
+        public bool HasIndexAdvice => TableDefinitions.Any(d => d.HasDdl && d.IndexAdvice.Count > 0);
 
         /// <summary>
         /// The statement's plan XML, or empty when it was left out - because the reader switched it off,
@@ -540,6 +545,13 @@ namespace DBADash.QueryPlan.Analysis
                 foreach (var line in definition.Ddl.Replace("\r\n", "\n").Split('\n'))
                 {
                     preview.AppendLine("  " + line);
+                }
+
+                if (definition.IndexAdvice.Count > 0)
+                {
+                    preview.AppendLine();
+                    preview.AppendLine("  Missing index suggestions checked against these indexes:");
+                    foreach (var line in definition.IndexAdvice) preview.AppendLine("  " + line);
                 }
             }
 

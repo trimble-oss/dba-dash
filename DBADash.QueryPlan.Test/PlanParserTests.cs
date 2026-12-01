@@ -229,7 +229,7 @@ namespace DBADash.QueryPlan.Test
 
             // Equality columns lead the key, inequality columns follow, includes go in INCLUDE.
             StringAssert.Contains(create, "CREATE NONCLUSTERED INDEX [IX_Orders_CustomerID_OrderDate]");
-            StringAssert.Contains(create, "ON [Sales].[dbo].[Orders] ([CustomerID], [OrderDate])");
+            StringAssert.Contains(create, "ON [dbo].[Orders] ([CustomerID], [OrderDate])");
             StringAssert.Contains(create, "INCLUDE ([Total])");
             StringAssert.EndsWith(create, ";");
         }

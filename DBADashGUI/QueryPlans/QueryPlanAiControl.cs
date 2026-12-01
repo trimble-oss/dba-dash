@@ -396,7 +396,7 @@ namespace DBADashGUI.QueryPlans
                 try
                 {
                     var result = await source.GetAsync(table, loading.Token);
-                    return ToDefinition(table, result);
+                    return ToDefinition(statement, table, result);
                 }
                 catch (OperationCanceledException) when (loading.IsCancellationRequested)
                 {
@@ -440,7 +440,7 @@ namespace DBADashGUI.QueryPlans
         }
 
         /// <summary>A Tables tab result as it goes in the request, saying where it came from and how current it is.</summary>
-        private static PlanTableDefinition ToDefinition(PlanTable table, ObjectScriptResult result)
+        private static PlanTableDefinition ToDefinition(PlanStatement statement, PlanTable table, ObjectScriptResult result)
         {
             string source;
             if (result.Origin == ObjectScriptOrigin.Snapshot)
@@ -459,9 +459,12 @@ namespace DBADashGUI.QueryPlans
                          result.Retrieved.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             }
 
-            // The message only matters when there is no definition: alongside one it says how it was found.
+            // The message only matters when there is no definition: alongside one it says how it was found.  The advice on
+            // the table's missing index suggestions goes with a definition - it is worked out from one - numbered as the
+            // viewer's Missing Indexes tab numbers them.
+            var advice = result.Ddl is null ? null : TableDefinitionParser.Advise([statement], table, result.Ddl).ForTable(table.Key).Describe();
             return PlanTableDefinition.Create(table.Database, table.SchemaQualifiedName, result.TypeDescription, source,
-                result.Ddl, result.Ddl is null ? result.Message : null);
+                result.Ddl, result.Ddl is null ? result.Message : null, advice);
         }
 
         /// <summary>Submit is for a first analysis, which needs a service, a request, and the definitions it carries to be in.</summary>

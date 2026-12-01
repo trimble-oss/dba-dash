@@ -204,7 +204,8 @@ namespace DBADashAI.Models
 
             var definitions = TableDefinitions.Sum(d =>
                 (d?.Ddl?.Length ?? 0) + (d?.Name?.Length ?? 0) + (d?.Database?.Length ?? 0) +
-                (d?.ObjectType?.Length ?? 0) + (d?.Source?.Length ?? 0) + (d?.Note?.Length ?? 0));
+                (d?.ObjectType?.Length ?? 0) + (d?.Source?.Length ?? 0) + (d?.Note?.Length ?? 0) +
+                (d?.IndexAdvice?.Sum(line => line?.Length ?? 0) ?? 0));
             if (definitions > MaxTableDefinitionsLength)
             {
                 return $"TableDefinitions exceed {MaxTableDefinitionsLength} characters.";

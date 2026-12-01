@@ -54,6 +54,29 @@ namespace DBADash.QueryPlan.Test
         }
 
         [TestMethod]
+        public void IndexAdvice_GoesWithItsDefinition_InThePreviewAndTheVersion()
+        {
+            var advice = new[] { "Suggestion 1 (impact 80%): equality (CustomerID) include (Amount)", "  - IX_Orders_CustomerID (CustomerID) already seeks on these columns and lacks only Amount" };
+            var payload = Build(PlanTableDefinition.Create("Sales", "dbo.Orders", "Table", "snapshot", OrdersDdl, indexAdvice: advice));
+
+            StringAssert.Contains(payload.Version, "+tables+advice");
+            var preview = payload.ToPreview();
+            StringAssert.Contains(preview, "Missing index suggestions checked against these indexes:");
+            StringAssert.Contains(preview, "lacks only Amount");
+
+            Assert.IsFalse(Build(Orders()).Version.Contains("advice"), "No suggestions, no advice.");
+            Assert.IsFalse(Build(PlanTableDefinition.Create("Sales", "dbo.Orders", "Table", "snapshot", null, "None", advice)).Version.Contains("advice"),
+                "Advice is worked out from a definition: without one there is none to send.");
+        }
+
+        [TestMethod]
+        public void IndexAdvice_CountsTowardsTheTotal()
+        {
+            var definition = PlanTableDefinition.Create("Sales", "dbo.Orders", "Table", "snapshot", "x", indexAdvice: ["0123456789"]);
+            Assert.AreEqual(1 + 11, definition.Length);
+        }
+
+        [TestMethod]
         public void NoDefinitions_LeavesThePreviewAsItWas()
         {
             Assert.IsFalse(Build().ToPreview().Contains("Table definitions"));

@@ -52,6 +52,34 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void Prompt_CarriesTheIndexAdviceAfterItsDefinition()
+        {
+            var request = Request();
+            request.TableDefinitions[0].IndexAdvice = new List<string>
+            {
+                "Suggestion 1 (impact 80%): equality (Status) include (Amount)",
+                "  - IX_Orders_Status (Status) already seeks on these columns and lacks only Amount"
+            };
+
+            var prompt = new AiPlanPromptBuilder().Build(request);
+            var definition = prompt.IndexOf("CREATE NONCLUSTERED INDEX [IX_Orders_Status]", System.StringComparison.Ordinal);
+            var advice = prompt.IndexOf("Suggestion 1 (impact 80%)", System.StringComparison.Ordinal);
+            Assert.IsTrue(definition >= 0 && advice > definition, prompt);
+            StringAssert.Contains(prompt, "checked the plan's missing index suggestions for this table");
+            StringAssert.Contains(prompt, "lacks only Amount");
+
+            Assert.IsFalse(new AiPlanPromptBuilder().Build(Request()).Contains("checked the plan's missing index suggestions"));
+        }
+
+        [TestMethod]
+        public void Validate_CountsTheIndexAdviceTowardsTheCap()
+        {
+            var request = Request();
+            request.TableDefinitions[0].IndexAdvice = new List<string> { new('x', AiPlanAnalysisRequest.MaxTableDefinitionsLength), null! };
+            StringAssert.Contains(request.Validate(), "TableDefinitions");
+        }
+
+        [TestMethod]
         public void Prompt_NamesTheTablesLeftOut()
         {
             var request = Request();

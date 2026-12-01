@@ -185,6 +185,8 @@ namespace DBADash.QueryPlan.Model
                 .Select(op => PartitionEliminationInsight(op, statement))
                 .OfType<PlanInsight>());
 
+            if (CompiledForNullInsight(statement) is { } compiledForNull) insights.Add(compiledForNull);
+
             var changed = statement.Parameters.Where(p => p.CompiledValueDiffers).ToList();
             if (changed.Count > 0)
             {
@@ -530,6 +532,41 @@ namespace DBADash.QueryPlan.Model
 
             // Raised only for its times when it does not block parallelism, and only a run has times.
             return PlanInsight.Analysis(PlanWarningSeverity.Critical, "Scalar UDF", text.ToString(), dependsOnPlanKind: !blocksParallelism);
+        }
+
+        public const string CompiledForNullTitle = "Compiled for NULL";
+
+        /// <summary>
+        /// Parameters the plan was compiled for as NULL that an operator compares - "col &gt;= @from", "@flag = 1" - where
+        /// NULL matches nothing, so the optimizer planned for next to no rows there and costed the rest of the plan for that.
+        /// Commonest where a procedure's parameter defaults to NULL and is given a value inside it: the plan is compiled
+        /// before that runs.  Not a parameter that ran as NULL too - then no rows is right - nor one the catch-all pattern
+        /// tests with IS NULL, which <see cref="OptionalParametersInsight(PlanStatement)"/> covers.  Null when there is none.
+        /// </summary>
+        private static PlanInsight? CompiledForNullInsight(PlanStatement statement)
+        {
+            var optional = PlanOptionalParameters.In(statement).SelectMany(u => u.Parameters).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var found = new List<(string Parameter, List<PlanOperator> Operators)>();
+            foreach (var parameter in statement.Parameters.Where(p => PlanAccessPath.IsNull(p.CompiledValue) && !PlanAccessPath.IsNull(p.RuntimeValue) &&
+                                                                      !optional.Contains(p.Name)))
+            {
+                var operators = statement.Operators.Where(op => PlanAccessPath.ComparesWith(op, parameter.Name)).OrderBy(op => op.NodeId).ToList();
+                if (operators.Count > 0) found.Add((parameter.Name, operators));
+            }
+
+            if (found.Count == 0) return null;
+
+            var one = found.Count == 1;
+            var parameters = found.Select(f => f.Parameter).ToList();
+            var all = found.SelectMany(f => f.Operators).Distinct().OrderBy(op => op.NodeId).ToList();
+            var text = new StringBuilder()
+                .Append(PlanFormat.List(parameters, MaxNamedParameters)).Append(one ? " was" : " were")
+                .Append(" NULL when the plan was compiled, and ").Append(one ? "is" : "are")
+                .Append(" compared on ").Append(Nodes(all))
+                .Append(". A comparison with NULL matches no rows, so the optimizer planned for next to none there, and costed everything that uses those rows for that - its joins, its memory grant, any missing index's impact. ")
+                .Append("If the procedure gives ").Append(one ? "it" : "them")
+                .Append(" a value when NULL, the plan is still compiled for NULL. OPTION (RECOMPILE) on the statement, or passing the value in rather than leaving it NULL, compiles the plan for a real value.");
+            return PlanInsight.Analysis(PlanWarningSeverity.Warning, CompiledForNullTitle, text.ToString(), all);
         }
 
         /// <summary>

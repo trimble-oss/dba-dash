@@ -206,7 +206,8 @@ namespace DBADashSharedGUI
         /// What the text is when it isn't formatted - "as written in the file", "as the cell holds it" - for the Format
         /// button's tooltip.  Null for <see cref="CodeEditorForm.DefaultUnformattedLabel"/>.
         /// </param>
-        public static void ShowCodeViewer(string sql, string title = "", CodeEditor.CodeEditorModes Language = CodeEditor.CodeEditorModes.SQL,
+        /// <returns>The viewer, for a caller that has more to show in it once it's open - set its Code while it isn't disposed.</returns>
+        public static CodeViewer ShowCodeViewer(string sql, string title = "", CodeEditor.CodeEditorModes Language = CodeEditor.CodeEditorModes.SQL,
             bool? format = null, string unformattedLabel = null)
         {
             // Turn off syntax highlighting if it's likely to be problematic.  XML and JSON are left to the editor, which
@@ -230,6 +231,7 @@ namespace DBADashSharedGUI
                 frmCodeViewer.WindowState = FormWindowState.Normal;
             }
             frmCodeViewer.ShowSingleInstance();
+            return frmCodeViewer;
         }
 
         private static bool ShouldDisableSyntaxHighlighting(string txt)

@@ -107,16 +107,17 @@ namespace DBADashGUI.CustomReports
                             DisplayIndex = 7,
                             Alias = "Missing Index %",
                             FormatString = "N1",
-                            // Opens the plan the percentage is from, whose Tables tab and missing index cards have the
-                            // index itself.  Not the row's plan: another statement's compile of the same plan shape, or
-                            // another plan shape, can be the one with the suggestion.
+                            // Opens the plan the percentage is from on its Missing Indexes tab, which has the index itself.
+                            // Not the row's plan: another statement's compile of the same plan shape, or another plan shape,
+                            // can be the one with the suggestion.
                             Link = new QueryStatsPlanLinkColumnInfo
                             {
                                 StatementIDColumn = "MissingIndexStatementID",
                                 PlanHashColumn = "MissingIndexPlanHash",
-                                NoPlanMessage = null
+                                NoPlanMessage = null,
+                                OpenMissingIndexes = true
                             },
-                            Description = "The optimizer's estimate of how much cheaper the statement would be with an index it wanted, as a percentage of its estimated cost - the highest of any of the row's plans.  A ranking rather than a promise: weigh it against the row's CPU and reads, which are what it would save from.  Click to open the plan the percentage is from and see the index.  Blank when none of the row's plans wanted one, or none has been read - see Plan Warnings.  Only the plans the collection captured, or that were fetched from the grid, are read: the heaviest, not all of them.  Indexes on temp tables and table variables are left out.  As of the plan's capture - see Plan Captured: the estimate is the optimizer's when it compiled the plan, and changes as the data does."
+                            Description = "The optimizer's estimate of how much cheaper the statement would be with an index it wanted, as a percentage of its estimated cost - the highest of any of the row's plans.  A ranking rather than a promise: weigh it against the row's CPU and reads, which are what it would save from.  Click to see the index, on the Missing Indexes tab of the plan the percentage is from.  Blank when none of the row's plans wanted one, or none has been read - see Plan Warnings.  Only the plans the collection captured, or that were fetched from the grid, are read: the heaviest, not all of them.  Indexes on temp tables and table variables are left out.  As of the plan's capture - see Plan Captured: the estimate is the optimizer's when it compiled the plan, and changes as the data does."
                         },
                         ["MissingIndexStatementID"] = new ColumnMetadata { Visible = false },
                         ["MissingIndexPlanHash"] = new ColumnMetadata { Visible = false },
@@ -440,7 +441,13 @@ namespace DBADashGUI.CustomReports
                         ["DatabaseID"] = new ColumnMetadata { Visible = false },
                         ["Instance"] = new ColumnMetadata { DisplayIndex = 1 },
                         ["Database"] = new ColumnMetadata { DisplayIndex = 2 },
-                        ["TableName"] = new ColumnMetadata { DisplayIndex = 3, Alias = "Table" },
+                        ["TableName"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 3,
+                            Alias = "Table",
+                            Link = new MissingIndexScriptLinkColumnInfo { IncludeDefinition = true },
+                            Description = "Click for the table's definition - from its latest schema snapshot, or the instance - with its suggestions in this list after it, in comments, checked against its indexes: as the plan viewer's Tables tab shows a table."
+                        },
                         ["EqualityColumns"] = new ColumnMetadata
                         {
                             DisplayIndex = 4,
@@ -530,16 +537,15 @@ namespace DBADashGUI.CustomReports
                             FormatString = "N0",
                             Description = "Other suggestions in this list for the same table.  Several on one table are often met by one index - one whose key leads with the columns they share - rather than by each of them."
                         },
+                        ["SchemaName"] = new ColumnMetadata { Visible = false },
+                        ["ObjectName"] = new ColumnMetadata { Visible = false },
+                        // Built when clicked, weighed against the table's definition - see MissingIndexScriptLinkColumnInfo
                         ["CreateIndex"] = new ColumnMetadata
                         {
                             DisplayIndex = 15,
                             Alias = "Create Index",
-                            Link = new TextLinkColumnInfo
-                            {
-                                TargetColumn = "CreateIndex",
-                                TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL
-                            },
-                            Description = "A script for the index, to review rather than to run as it is: compare it with the table's existing indexes, which may only need a column added, and with the other suggestions on the table.  Click to view."
+                            Link = new MissingIndexScriptLinkColumnInfo(),
+                            Description = "A script for the index, checked against the table's existing indexes - from its latest schema snapshot, or the instance - and against the table's other suggestions in this list, as the plan viewer checks a plan's: an index that only needs a column added, a filtered index the queries can't use, suggestions one index could serve, how big it would be.  The one clicked first, ready to review and run; the others after it, commented out.  Click to view."
                         },
                         ["FirstSeen"] = new ColumnMetadata
                         {

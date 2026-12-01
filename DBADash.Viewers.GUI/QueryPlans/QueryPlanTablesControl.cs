@@ -1,3 +1,4 @@
+using DBADash.QueryPlan.Indexes;
 using DBADash.QueryPlan.Model;
 using DBADashGUI.CustomReports;
 using DBADashGUI.SchemaCompare;
@@ -9,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -127,6 +129,8 @@ namespace DBADashGUI.QueryPlans
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Database", HeaderText = "Database", Width = 120 });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Indexes", HeaderText = "Indexes Used", Width = 260,
                 ToolTipText = "The indexes the plan uses.  Hover over one to see how each is used." });
+            AddNumberColumn("EstimatedRows", "Est. Rows", typeof(double), "N0",
+                "The rows the optimizer believed the table had when it compiled the plan - in an estimated plan too.  As at compile time, so it can be out of date.");
             AddNumberColumn("Seeks", "Seeks", typeof(int), "N0", "Index seeks - lookups not included.");
             AddNumberColumn("Scans", "Scans", typeof(int), "N0", "Scans of the table or one of its indexes.");
             AddNumberColumn("Lookups", "Lookups", typeof(int), "N0", "Key and RID lookups - columns the index read didn't cover.");
@@ -142,7 +146,7 @@ namespace DBADashGUI.QueryPlans
                 Width = 80,
                 ValueType = typeof(int),
                 TrackVisitedState = false,
-                ToolTipText = "Indexes the optimizer suggested for the table.  They are listed, commented out, at the end of its script.",
+                ToolTipText = "Indexes the optimizer suggested for the table.  They are listed, commented out, at the end of its script - checked against the indexes it has, with any that could be widened instead.",
                 DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight }
             });
             AddNumberColumn("Operators", "Operators", typeof(int), "N0", null);
@@ -245,8 +249,16 @@ namespace DBADashGUI.QueryPlans
         /// Lists the tables of the statement shown, or of the whole plan with <see cref="AllStatements"/>.  The table that was
         /// selected stays selected where it is still listed.  Nothing is fetched until one is selected.
         /// </summary>
-        public void Show(IReadOnlyList<PlanTable> tables, int planTableCount)
+        /// <param name="statements">The statements the tables are from - for numbering their missing index suggestions as the rest of the viewer does.</param>
+        /// <param name="scope">
+        /// Which statements those are: a statement's place in the plan, or null for all of them.  The same for a live plan's newer
+        /// capture of the same statement, which keeps the script as it is.
+        /// </param>
+        public void Show(IReadOnlyList<PlanTable> tables, int planTableCount, IReadOnlyCollection<PlanStatement> statements, int? scope = null)
         {
+            _statements = statements ?? [];
+            var scopeChanged = scope != _scope;
+            _scope = scope;
             var allStatements = AllStatements;
             var columnsChanged = SetColumnVisible(_grid.Columns["Statements"], allStatements);
             _grid.Columns["Cost"].ToolTipText = allStatements
@@ -265,7 +277,7 @@ namespace DBADashGUI.QueryPlans
             // the script.  A live plan refreshes every few seconds.
             if (tables.Count > 0 && tables.Count == _grid.Rows.Count && tables.All(t => RowFor(t.Key) != null))
             {
-                UpdateRowsInPlace(tables, columnsChanged);
+                UpdateRowsInPlace(tables, columnsChanged, scopeChanged);
                 return;
             }
 
@@ -330,6 +342,12 @@ namespace DBADashGUI.QueryPlans
         /// <summary>True while the rows are being put in, when a change of selection isn't the reader's.</summary>
         private bool _filling;
 
+        /// <summary>The statements the listed tables are from.</summary>
+        private IReadOnlyCollection<PlanStatement> _statements = [];
+
+        /// <summary>Which statements they are - see <see cref="Show"/>.</summary>
+        private int? _scope;
+
         /// <summary>The table last selected, by name.</summary>
         private PlanTableKey? _selectedName;
 
@@ -343,9 +361,10 @@ namespace DBADashGUI.QueryPlans
         /// <summary>
         /// Newer figures for the tables already listed.  Columns are only widened, where a figure has outgrown its column -
         /// never narrowed back from a width the reader chose.  The script is left as it is unless the selected table's
-        /// missing index suggestions changed, as they are part of it.
+        /// missing index suggestions changed, as they are part of it - or they are another statement's: the same suggestion
+        /// is advised on by that statement's reads and numbered among its suggestions.
         /// </summary>
-        private void UpdateRowsInPlace(IReadOnlyList<PlanTable> tables, bool columnsChanged)
+        private void UpdateRowsInPlace(IReadOnlyList<PlanTable> tables, bool columnsChanged, bool scopeChanged)
         {
             var selectedBefore = SelectedTable;
             _tables = tables;
@@ -366,7 +385,8 @@ namespace DBADashGUI.QueryPlans
             }
 
             if (selectedBefore != null && SelectedTable is { } selectedNow && _loading == null &&
-                !SameMissingIndexes(selectedBefore.MissingIndexes, selectedNow.MissingIndexes))
+                (!SameMissingIndexes(selectedBefore.MissingIndexes, selectedNow.MissingIndexes) ||
+                 (scopeChanged && selectedNow.MissingIndexes.Count > 0)))
             {
                 if (_shown != null) ShowResult(_shown);
                 else if (_shownError != null) ShowError(selectedNow, _shownError);
@@ -387,6 +407,7 @@ namespace DBADashGUI.QueryPlans
             cells["Database"].Value = table.Database;
             cells["Indexes"].Value = table.Indexes.Count == 0 ? string.Empty : string.Join(", ", table.Indexes);
             cells["Indexes"].ToolTipText = table.DescribeAccess();
+            cells["EstimatedRows"].Value = table.EstimatedRows;
             cells["Seeks"].Value = table.Seeks;
             cells["Scans"].Value = table.Scans;
             cells["Lookups"].Value = table.Lookups;
@@ -486,7 +507,11 @@ namespace DBADashGUI.QueryPlans
                     // Kept even when another table has been selected since, for when it is selected again - unless a newer
                     // load of the same table has answered first.  SMO can't be stopped part way, so a load moved away from
                     // (A, B, then A again) or refreshed again carries on, and can finish after the one that replaced it.
-                    if (!_cache.TryGetValue((table.Key, true), out var newer) || newer.Load < load) _cache[(table.Key, true)] = (result, load);
+                    if (!_cache.TryGetValue((table.Key, true), out var newer) || newer.Load < load)
+                    {
+                        _cache[(table.Key, true)] = (result, load);
+                        DefinitionLoaded?.Invoke(this, table.Key);
+                    }
                 }
                 else
                 {
@@ -556,7 +581,12 @@ namespace DBADashGUI.QueryPlans
             {
                 var result = await _source.GetAsync(new ObjectScriptRequest(table.Database, table.Schema, table.Name), false, CancellationToken.None);
                 var cacheKey = (table.Key, result.Origin == ObjectScriptOrigin.Instance);
-                if (!_cache.TryGetValue(cacheKey, out var newer) || newer.Load < load) _cache[cacheKey] = (result, load);
+                if (!_cache.TryGetValue(cacheKey, out var newer) || newer.Load < load)
+                {
+                    _cache[cacheKey] = (result, load);
+                    DefinitionLoaded?.Invoke(this, table.Key);
+                }
+
                 return result;
             }
             finally
@@ -565,14 +595,54 @@ namespace DBADashGUI.QueryPlans
             }
         }
 
+        /// <summary>
+        /// Raised when a table's definition comes in - read for this tab, for the AI Analysis tab or for the rest of the
+        /// viewer - so the missing index advice shown elsewhere can be checked against it.  On the UI thread.
+        /// </summary>
+        public event EventHandler<PlanTableKey> DefinitionLoaded;
+
+        /// <summary>Each definition read into a table's columns and indexes, once.</summary>
+        private readonly ConditionalWeakTable<ObjectScriptResult, StrongBox<TableDefinitionModel>> _models = new();
+
+        /// <summary>
+        /// The table's columns and indexes from the definition this tab has for it - the instance's, when it was asked,
+        /// over a snapshot's - or null when it has none yet.  Reads nothing.
+        /// </summary>
+        public TableDefinitionModel CachedDefinition(PlanTable table)
+        {
+            if (table == null) return null;
+            if (!_cache.TryGetValue((table.Key, true), out var found) && !_cache.TryGetValue((table.Key, false), out found)) return null;
+            return Model(found.Result, table);
+        }
+
+        private TableDefinitionModel Model(ObjectScriptResult result, PlanTable table) =>
+            result?.Ddl == null
+                ? null
+                : _models.GetValue(result, r => new StrongBox<TableDefinitionModel>(TableDefinitionParser.TryParse(r.Ddl, table.QualifiedName))).Value;
+
+        /// <summary>The missing index section for <paramref name="table"/>, numbered and advised on as the rest of the viewer does.</summary>
+        private string WithMissingIndexes(string ddl, PlanTable table, ObjectScriptResult result)
+        {
+            ddl = PlanScripts.TableDefinition(ddl, table?.Database);
+            if (table is not { MissingIndexes.Count: > 0 }) return ddl;
+
+            var definition = Model(result, table);
+            var advice = PlanIndexAdvice.For(_statements, t => t.Key == table.Key ? definition : CachedDefinition(t));
+            var tableAdvice = advice.ForTable(table.Key);
+
+            // Advice is for the statements given; a table whose suggestions they don't hold - none given - is still listed.
+            if (tableAdvice.Suggestions.Count == 0) tableAdvice = TableIndexAdvisor.Advise(table, definition);
+
+            return TableScriptIndex.AppendMissingIndexes(ddl, tableAdvice, advice, AllStatements ? "its statement" : "this statement");
+        }
+
         private void ShowResult(ObjectScriptResult result)
         {
             _shown = result;
             _shownError = null;
 
-            // The missing index suggestions go after the definition - and are worth seeing without one.
-            var missing = SelectedTable?.MissingIndexes ?? [];
-            _script.Text = TableScriptIndex.AppendMissingIndexes(result.Ddl, missing);
+            // The missing index suggestions go after the definition, checked against its indexes - and are worth seeing without one.
+            _script.Text = WithMissingIndexes(result.Ddl, SelectedTable, result);
             _copy.Enabled = !string.IsNullOrEmpty(_script.Text);
             _fromInstance.Visible = _source.CanScriptFromInstance;
             _fromInstance.Enabled = true;
@@ -586,7 +656,7 @@ namespace DBADashGUI.QueryPlans
             {
                 ScrollToMissingIndexes();
             }
-            else if (_pendingIndex != null && result.Ddl != null && TableScriptIndex.Find(result.Ddl, _pendingIndex) is { } found)
+            else if (_pendingIndex != null && result.Ddl != null && TableScriptIndex.Find(_script.Text, _pendingIndex) is { } found)
             {
                 _script.SelectAndScrollTo(found.Offset, found.Length);
             }
@@ -607,7 +677,7 @@ namespace DBADashGUI.QueryPlans
             _pendingMissingIndexes = false;
             _shown = null;
             _shownError = message;
-            _script.Text = TableScriptIndex.AppendMissingIndexes(null, table.MissingIndexes);
+            _script.Text = WithMissingIndexes(null, table, null);
             _copy.Enabled = !string.IsNullOrEmpty(_script.Text);
             _fromInstance.Visible = _source.CanScriptFromInstance;
             _fromInstance.Enabled = true;

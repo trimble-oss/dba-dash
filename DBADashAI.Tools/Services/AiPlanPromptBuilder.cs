@@ -142,6 +142,18 @@ namespace DBADashAI.Services
 
                 if (!string.IsNullOrWhiteSpace(definition.Note)) prompt.AppendLine($"-- {definition.Note}");
                 prompt.AppendLine(definition.Ddl);
+
+                var advice = definition.IndexAdvice?.Where(line => !string.IsNullOrWhiteSpace(line)).ToList() ?? new List<string>();
+                if (advice.Count > 0)
+                {
+                    prompt.AppendLine();
+                    prompt.AppendLine(
+                        "The viewer checked the plan's missing index suggestions for this table against these indexes.  The " +
+                        "suggestions are numbered for this table, best first; the findings are worked out from the " +
+                        "definition and the plan's estimates, so build on them - confirm, qualify or overrule them, saying why - " +
+                        "rather than repeating them.  Sizes are rough, from the column types; findings marked ! are warnings.");
+                    foreach (var line in advice) prompt.AppendLine(line);
+                }
             }
 
             if (request.TableDefinitionsLeftOut.Count > 0)

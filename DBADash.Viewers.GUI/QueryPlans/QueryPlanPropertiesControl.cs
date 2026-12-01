@@ -1,4 +1,5 @@
 using DBADashGUI.Viewers;
+using DBADash.QueryPlan.Indexes;
 using DBADash.QueryPlan.Layout;
 using DBADash.QueryPlan.Model;
 using DBADashGUI.Controls;
@@ -12,6 +13,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace DBADashGUI.QueryPlans
@@ -225,6 +227,26 @@ namespace DBADashGUI.QueryPlans
         public Func<PlanObjectReference, Action> ScriptObjectLink { get; set; }
 
         /// <summary>
+        /// The advice on a statement's missing index suggestions, from the definitions the viewer has to hand - the same the
+        /// Missing Indexes and Tables tabs show.  Null for none.
+        /// </summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<PlanStatement, PlanIndexAdvice> IndexAdvice { get; set; }
+
+        /// <summary>
+        /// Reads the definition of the table a suggestion is for, where the viewer can, so its T-SQL - asked for - is
+        /// checked against the table's indexes.  Null where it can't.
+        /// </summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<PlanStatement, PlanMissingIndex, Task> LoadIndexDefinitions { get; set; }
+
+        /// <summary>
+        /// Raised with what the panel is waiting for - a table's definition being read for a suggestion's T-SQL - for the host
+        /// to show where the reader will see it, and with null when it's done.
+        /// </summary>
+        public event EventHandler<string> WorkStatusChanged;
+
+        /// <summary>
         /// Raised when a card's link asks to go to an operator - the one a warning is on, or the one
         /// reading a table that wants an index - for the host to select it in the plan.
         /// </summary>
@@ -283,7 +305,8 @@ namespace DBADashGUI.QueryPlans
                 ? _statement.MissingIndexesFor(op)
                 : _statement.MissingIndexes;
 
-            foreach (var index in missing) AddMissingIndex(index);
+            var advice = missing.Any() ? IndexAdvice?.Invoke(_statement) : null;
+            foreach (var index in missing) AddMissingIndex(index, advice);
 
             AddCombinedWarnings();
 
@@ -593,7 +616,7 @@ namespace DBADashGUI.QueryPlans
         /// A missing index as a group of rows, ending with its CREATE INDEX statement on one line -
         /// the grid shows one line a row - and double clicking that row opens it formatted.
         /// </summary>
-        private void AddMissingIndex(PlanMissingIndex index)
+        private void AddMissingIndex(PlanMissingIndex index, PlanIndexAdvice advice)
         {
             var heading = _grid.Rows.Add("Missing Index", string.Empty);
             _grid.Rows[heading].DefaultCellStyle.Font = _boldFont ??= new Font(Font, FontStyle.Bold);
@@ -604,18 +627,29 @@ namespace DBADashGUI.QueryPlans
             if (index.InequalityColumns.Count > 0) AddRow("Inequality", string.Join(", ", index.InequalityColumns));
             if (index.IncludedColumns.Count > 0) AddRow("Include", string.Join(", ", index.IncludedColumns));
 
+            // What the Missing Indexes tab's Advice column says, opening every finding.
+            if (advice?.For(index) is { } found && found.Summary.Length > 0)
+            {
+                var row = _grid.Rows.Add("    Advice", found.Summary);
+                _grid.Rows[row].Tag = new RowInfo { Title = "Missing Index - Advice", FullText = found.FullText, AlwaysLink = true };
+                if (found.Findings.Any(f => f.IsWarning)) _grid.Rows[row].Cells[ValueColumnIndex].Style.ForeColor = DashColors.Warning;
+            }
+
             // The cell holds the statement on its own, ready to run where the row is copied; the row
             // opens the annotated script - the same text the Missing Indexes tab shows, which on a temp
-            // table is where the note about declaring the index on the CREATE TABLE lives.
+            // table is where the note about declaring the index on the CREATE TABLE lives.  Opened once
+            // the table's definition is in, so it is checked against the table's indexes.
+            var statement = _statement;
             var script = _grid.Rows.Add("    T-SQL", index.CreateStatementOneLine);
             _grid.Rows[script].Tag = new RowInfo
             {
                 Title = "Missing Index",
-                FullText = PlanScripts.MissingIndex(_statement, index),
-                AlwaysLink = true
+                FullText = PlanScripts.MissingIndex(statement, index, advice),
+                AlwaysLink = true,
+                Open = () => _ = MissingIndexScriptAsync(statement, index, copy: false)
             };
             _grid.Rows[script].Cells[ValueColumnIndex].ToolTipText =
-                "Click to open the CREATE INDEX statement with the optimizer's notes.";
+                "Click to open the CREATE INDEX statement with the optimizer's notes and the advice.";
 
             void AddRow(string name, string value)
             {
@@ -697,8 +731,116 @@ namespace DBADashGUI.QueryPlans
                 CodeEditor.CodeEditorModes.SQL);
         }
 
-        private static void ShowScript(string script) =>
+        private static CodeViewer ShowScript(string script) =>
             CommonShared.ShowCodeViewer(script, "Missing Index", CodeEditor.CodeEditorModes.SQL);
+
+        /// <summary>True while a suggestion's T-SQL waits for its table's definition: a second click is the first one repeated.</summary>
+        private bool _scriptPending;
+
+        /// <summary>How long a "couldn't read" note stays in the host's status before it clears.</summary>
+        private const int WorkStatusNoteMs = 8000;
+
+        /// <summary>
+        /// A suggestion's T-SQL, shown or copied with the same advice as the Missing Indexes tab, checked against its table's
+        /// definition - read now if the viewer hasn't yet.  Without one it goes as the plan alone has it.
+        ///
+        /// Reading it can be a round trip to the instance, so when it isn't to hand the click isn't left waiting on it.
+        /// Shown, the T-SQL opens at once as the plan alone has it, under a note that the table's indexes are being read,
+        /// and is swapped for the checked T-SQL when they're in - or the note for one that they couldn't be.  Copied, it
+        /// can't be swapped once it's on the clipboard, so it waits: a wait cursor over the panel and the host told which
+        /// table is being read.  Further clicks are ignored until it's in.
+        /// </summary>
+        internal async Task MissingIndexScriptAsync(PlanStatement statement, PlanMissingIndex index, bool copy)
+        {
+            if (_scriptPending) return;
+
+            var table = string.IsNullOrEmpty(index.Schema) ? index.Table : index.Schema + "." + index.Table;
+            Task load;
+            try
+            {
+                load = LoadIndexDefinitions?.Invoke(statement, index) ?? Task.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Information(ex, "Missing index T-SQL goes without the table's definition");
+                load = Task.CompletedTask;
+            }
+
+            // To hand already, or nothing to read: as it is, now.
+            if (load.IsCompleted)
+            {
+                await Observe(load);
+                var ready = PlanScripts.MissingIndex(statement, index, IndexAdvice?.Invoke(statement));
+                if (copy) CopyScript(ready);
+                else ShowScript(ready);
+                return;
+            }
+
+            _scriptPending = true;
+            CodeViewer viewer = null;
+            var named = table?.Replace("*/", "* /").Replace("/*", "/ *"); // In a comment, which the name can't end or nest
+            try
+            {
+                if (copy)
+                {
+                    UseWaitCursor = true;
+                    WorkStatusChanged?.Invoke(this, $"Reading the definition of {table} to check the index against its indexes...");
+                }
+                else
+                {
+                    viewer = ShowScript($"/* Reading the definition of {named} to check this suggestion against its indexes - the advice\n" +
+                                        "   appears here when it's in.\n*/\n" +
+                                        PlanScripts.MissingIndex(statement, index, IndexAdvice?.Invoke(statement)));
+                }
+
+                await Observe(load);
+            }
+            finally
+            {
+                _scriptPending = false;
+                if (copy && !IsDisposed) UseWaitCursor = false;
+            }
+
+            if (IsDisposed) return;
+            var advice = IndexAdvice?.Invoke(statement);
+            var key = PlanTables.In(statement).FirstOrDefault(t => t.MissingIndexes.Contains(index))?.Key;
+            var unread = key is { } found && advice?.ForTable(found).HasDefinition != true;
+            var script = PlanScripts.MissingIndex(statement, index, advice);
+
+            if (!copy)
+            {
+                // Swapped in place, unless the reader has closed it - or opened another, which closes this one.
+                if (viewer is { IsDisposed: false })
+                {
+                    viewer.Code = unread
+                        ? $"/* Couldn't read the definition of {named}, so this isn't checked against its indexes.\n*/\n" + script
+                        : script;
+                }
+
+                return;
+            }
+
+            // Settled before the copy, so the status says what was copied.
+            var note = unread ? $"Couldn't read the definition of {table}: the T-SQL copied isn't checked against its indexes." : null;
+            WorkStatusChanged?.Invoke(this, note);
+            CopyScript(script);
+            if (note is null) return;
+
+            await Task.Delay(WorkStatusNoteMs);
+            if (!IsDisposed && !_scriptPending) WorkStatusChanged?.Invoke(this, null);
+
+            static async Task Observe(Task task)
+            {
+                try
+                {
+                    await task;
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Information(ex, "Missing index T-SQL goes without the table's definition");
+                }
+            }
+        }
 
         // ---------------------------------------------------------------- row heights and painting
 
@@ -1037,6 +1179,9 @@ namespace DBADashGUI.QueryPlans
                 ? PlanInsights.ForOperator(op, _statement)
                 : PlanInsights.ForStatement(_statement);
 
+            // The advice on the statement's suggestions, for their cards - as the Missing Indexes tab's Advice column has it.
+            var advice = insights.Any(i => i.MissingIndex is not null) ? IndexAdvice?.Invoke(_statement) : null;
+
             foreach (var insight in insights)
             {
                 var actions = new Dictionary<string, Action>();
@@ -1045,9 +1190,9 @@ namespace DBADashGUI.QueryPlans
 
                 if (insight.MissingIndex is { } index)
                 {
-                    var script = PlanScripts.MissingIndex(_statement, index);
-                    actions["view"] = () => ShowScript(script);
-                    actions["copy"] = () => CopyScript(script);
+                    var statement = _statement;
+                    actions["view"] = () => _ = MissingIndexScriptAsync(statement, index, copy: false);
+                    actions["copy"] = () => _ = MissingIndexScriptAsync(statement, index, copy: true);
                     links.Add("[View T-SQL](action:view)");
                     links.Add("[Copy T-SQL](action:copy)");
                 }
@@ -1072,6 +1217,11 @@ namespace DBADashGUI.QueryPlans
                 }
 
                 var text = LinkExpressions(insight.Text, actions, tooltips);
+                if (insight.MissingIndex is { } advised && advice?.For(advised) is { Summary.Length: > 0 } found)
+                {
+                    // A bare "\n", as below.
+                    text += "\nAdvice: " + found.Summary + ".";
+                }
 
                 // The card only has room for the first couple of a combined warning's details; the
                 // rest are otherwise only on the Warnings tab.  A link opens every one, on its node,

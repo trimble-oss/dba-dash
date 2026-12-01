@@ -51,12 +51,23 @@ namespace DBADash.QueryPlan.Analysis
         /// <summary>Why there is no definition, when there isn't.</summary>
         public string? Note { get; init; }
 
+        /// <summary>
+        /// What the viewer worked out about the plan's missing index suggestions for the table against the indexes in
+        /// <see cref="Ddl"/> - see <see cref="Indexes.TableIndexAdvice.Describe"/>.  Names, types and figures only, never a
+        /// literal, so masking has nothing in it to mask.  Empty when the plan suggested no index for the table.
+        /// </summary>
+        public IReadOnlyList<string> IndexAdvice { get; init; } = Array.Empty<string>();
+
         public bool HasDdl => Ddl.Length > 0;
+
+        /// <summary>How much of the request it takes - the definition and the advice.</summary>
+        public int Length => Ddl.Length + IndexAdvice.Sum(line => line.Length + 1);
 
         public string QualifiedName => Database + "." + Name;
 
         /// <summary>A definition cut to <see cref="MaxDdlLength"/> at a line break, saying so when it was.</summary>
-        public static PlanTableDefinition Create(string database, string name, string? objectType, string source, string? ddl, string? note = null)
+        public static PlanTableDefinition Create(string database, string name, string? objectType, string source, string? ddl, string? note = null,
+            IReadOnlyList<string>? indexAdvice = null)
         {
             ddl ??= string.Empty;
             var truncated = ddl.Length > MaxDdlLength;
@@ -74,7 +85,8 @@ namespace DBADash.QueryPlan.Analysis
                 Source = source,
                 Ddl = ddl,
                 Truncated = truncated,
-                Note = ddl.Length == 0 ? note ?? "No definition was found." : note
+                Note = ddl.Length == 0 ? note ?? "No definition was found." : note,
+                IndexAdvice = indexAdvice ?? Array.Empty<string>()
             };
         }
 
@@ -90,13 +102,13 @@ namespace DBADash.QueryPlan.Analysis
 
             foreach (var definition in definitions)
             {
-                if (total + definition.Ddl.Length > MaxTotalLength)
+                if (total + definition.Length > MaxTotalLength)
                 {
                     leftOut.Add(definition.QualifiedName);
                     continue;
                 }
 
-                total += definition.Ddl.Length;
+                total += definition.Length;
                 sent.Add(definition);
             }
 
