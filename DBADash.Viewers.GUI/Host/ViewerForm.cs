@@ -103,20 +103,21 @@ namespace DBADashGUI.Viewers
         /// Show a plan on a tab of the window, opening it if there is none.  A plan that is already open is
         /// brought to the front rather than opened a second time.
         /// </summary>
+        /// <param name="missingIndexes">True to open it on its Missing Indexes tab, where it has suggestions.</param>
         public static void OpenQueryPlan(ExecutionPlan plan, string sourceXml, string fileName = null, IViewerHost host = null,
-            ILivePlanSource live = null)
+            ILivePlanSource live = null, bool missingIndexes = false)
         {
             var window = _current is { IsDisposed: false } ? _current : null;
 
             if (window is null)
             {
                 window = _current = new ViewerForm();
-                window.AddQueryPlanTab(plan, sourceXml, fileName, host, live);
+                window.AddQueryPlanTab(plan, sourceXml, fileName, host, live, missingIndexes);
                 window.Show();
                 return;
             }
 
-            window.AddQueryPlanTab(plan, sourceXml, fileName, host, live);
+            window.AddQueryPlanTab(plan, sourceXml, fileName, host, live, missingIndexes);
 
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
             window.Activate();
@@ -574,7 +575,8 @@ namespace DBADashGUI.Viewers
             }
         }
 
-        private void AddQueryPlanTab(ExecutionPlan plan, string sourceXml, string fileName, IViewerHost host, ILivePlanSource live = null)
+        private void AddQueryPlanTab(ExecutionPlan plan, string sourceXml, string fileName, IViewerHost host, ILivePlanSource live = null,
+            bool missingIndexes = false)
         {
             // A live plan is the request, not the XML. The same XML can be a static capture or another session, and a
             // refresh changes the XML, so neither is a reason to reuse a tab that is not following this request.
@@ -601,11 +603,13 @@ namespace DBADashGUI.Viewers
                 if (open is not null)
                 {
                     _documents.SelectedTab = open;
+                    if (missingIndexes) ((QueryPlanViewerControl)open.Controls[0]).OpenMissingIndexes();
                     return;
                 }
             }
 
             var control = new QueryPlanViewerControl(plan, sourceXml, fileName, host, live) { Dock = DockStyle.Fill };
+            if (missingIndexes) control.OpenMissingIndexes();
             AddTab(control, control.Title, control.TabToolTip);
         }
 

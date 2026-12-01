@@ -725,6 +725,10 @@ SELECT TOP (@Top)
        I.InstanceDisplayName AS Instance,
        D.name AS [Database],
        TableName = MI.SchemaName + N'.' + MI.TableName,
+       /*  The names apart, unquoted, for the Create Index link: it reads the table's definition, and its other
+           suggestions, by them - a name can hold a dot */
+       MI.SchemaName,
+       ObjectName = MI.TableName,
        MI.EqualityColumns,
        MI.InequalityColumns,
        MI.IncludedColumns,
@@ -742,10 +746,11 @@ SELECT TOP (@Top)
        /*  Other suggestions for the same table in this result, before the top: several on one table are often best
            met by one index rather than each of them */
        OtherSuggestionsOnTable = COUNT(*) OVER (PARTITION BY M.InstanceID, MI.DatabaseID, MI.SchemaName, MI.TableName) - 1,
-       /*  A starting point to review, not to run as it is: equality columns then inequality columns as the key, as the
-           optimizer gives them, and the rest included.  Named after the table and its key columns. */
-       CreateIndex = CONCAT(N'/* Missing index suggestion: review against the table''s existing indexes before creating it */', NCHAR(13), NCHAR(10),
-                            N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
+       /*  The statement, for the cell and an export: equality columns then inequality columns as the key, as
+           the optimizer gives them, and the rest included, named after the table and its key columns.  USE comes first, on
+           a line of its own, as the grid can list several databases.  The link opens it checked against the
+           table's indexes and its other suggestions - see MissingIndexScriptLinkColumnInfo. */
+       CreateIndex = CONCAT(N'USE ' + QUOTENAME(D.name) + N';' + NCHAR(13) + NCHAR(10),
                             N'CREATE NONCLUSTERED INDEX ',
                             QUOTENAME(LEFT(N'IX_' + MI.TableName + N'_' + REPLACE(REPLACE(REPLACE(K.KeyColumns, N'[', N''), N']', N''), N', ', N'_'), 128)),
                             N' ON ', QUOTENAME(MI.SchemaName), N'.', QUOTENAME(MI.TableName), N' (', K.KeyColumns, N')',

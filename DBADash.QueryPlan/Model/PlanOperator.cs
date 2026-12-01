@@ -177,6 +177,12 @@ namespace DBADash.QueryPlan.Model
         public string? Predicate { get; internal set; }
 
         /// <summary>
+        /// Every column the operator names in its own predicates, join keys, outer references and expressions, with what
+        /// it does with each - see <see cref="PlanColumnUse"/>.  Not its output list, which is <see cref="OutputList"/>.
+        /// </summary>
+        public IReadOnlyList<PlanColumnUse> ColumnUses { get; internal set; } = [];
+
+        /// <summary>
         /// The seek predicate, which is the part that actually navigated the index.  Distinct from
         /// <see cref="Predicate"/> because the difference between the two is the difference between
         /// an index doing its job and an index being read end to end.

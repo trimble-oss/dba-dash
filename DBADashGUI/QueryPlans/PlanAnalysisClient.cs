@@ -112,7 +112,8 @@ namespace DBADashGUI.QueryPlans
                         source = d.Source,
                         ddl = d.Ddl,
                         truncated = d.Truncated,
-                        note = d.Note
+                        note = d.Note,
+                        indexAdvice = d.IndexAdvice
                     }),
                     tableDefinitionsLeftOut = payload.TableDefinitionsLeftOut,
                     isActualPlan = payload.IsActualPlan,

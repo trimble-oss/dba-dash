@@ -26,5 +26,13 @@ namespace DBADashAI.Models
         public bool Truncated { get; set; }
 
         public string? Note { get; set; }
+
+        /// <summary>
+        /// What the viewer worked out about the plan's missing index suggestions for the table, against the indexes in
+        /// <see cref="Ddl"/>: one already there, one to widen instead, suggestions that can be one index, wide or
+        /// large-object included columns, a rough size, and how much of the table the predicate keeps.  One line per
+        /// suggestion, its findings after it.
+        /// </summary>
+        public List<string>? IndexAdvice { get; set; }
     }
 }

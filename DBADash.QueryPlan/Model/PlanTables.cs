@@ -83,6 +83,12 @@ namespace DBADash.QueryPlan.Model
         /// <summary>LOB pages its operators read, which STATISTICS IO lists apart.</summary>
         public long? LobLogicalReads { get; private set; }
 
+        /// <summary>
+        /// The rows the optimizer believed the table had when it compiled the plan - the largest TableCardinality of its
+        /// operators - or null when none says.  As at compile time, so it can be out of date; in an estimated plan too.
+        /// </summary>
+        public double? EstimatedRows { get; private set; }
+
         /// <summary>How each index is used: one entry per index and access - a seek and a scan of the same index are two.</summary>
         public IReadOnlyList<PlanTableIndexAccess> IndexAccess => _access;
 
@@ -132,6 +138,7 @@ namespace DBADash.QueryPlan.Model
                 }
 
                 EstimatedCost += op.OperatorCost;
+                if (op.TableCardinality is { } cardinality && cardinality > (EstimatedRows ?? -1)) EstimatedRows = cardinality;
 
                 // An operator maintaining several indexes lists each of them - its figures go to the first.
                 var index = op.Objects.FirstOrDefault(Matches)?.Index;
@@ -232,7 +239,9 @@ namespace DBADash.QueryPlan.Model
 
         internal static bool Reads(PlanTableAccess access) => access is PlanTableAccess.Seek or PlanTableAccess.Scan or PlanTableAccess.Lookup;
 
-        internal static PlanTableAccess AccessOf(PlanOperator op) => op.Kind switch
+        internal static PlanTableAccess AccessOf(PlanOperator op) => AccessOf(op.Kind);
+
+        internal static PlanTableAccess AccessOf(PlanOperatorKind kind) => kind switch
         {
             PlanOperatorKind.ClusteredIndexSeek or PlanOperatorKind.NonClusteredIndexSeek => PlanTableAccess.Seek,
             PlanOperatorKind.TableScan or PlanOperatorKind.ClusteredIndexScan or PlanOperatorKind.NonClusteredIndexScan

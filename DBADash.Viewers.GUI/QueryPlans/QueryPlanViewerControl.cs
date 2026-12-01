@@ -1,6 +1,7 @@
 using DBADashGUI.Viewers;
 using DBADash.QueryPlan;
 using DBADash.QueryPlan.Live;
+using DBADash.QueryPlan.Indexes;
 using DBADash.QueryPlan.Layout;
 using DBADash.QueryPlan.Model;
 using DBADashGUI.CustomReports;
@@ -184,6 +185,9 @@ namespace DBADashGUI.QueryPlans
         private readonly ToolStripStatusLabel _summary = new();
         private readonly ToolStripStatusLabel _findStatus = new();
 
+        /// <summary>What the viewer is waiting for on the reader's behalf - a table's definition read for a suggestion's T-SQL.</summary>
+        private readonly ToolStripStatusLabel _workStatus = new() { Visible = false };
+
         // The status bar's sliders - see BuildStatusBar - and the labels saying where each one is.
         private readonly TrackBar _zoomSlider = NewSlider(120, ZoomSliderSteps);
         private readonly TrackBar _widthSlider = NewSlider(90, OperatorWidths.Length - 1);
@@ -341,6 +345,7 @@ namespace DBADashGUI.QueryPlans
                 if (e.Column.Name != "Detail") FitInsightDetail();
             };
             _missingIndexGrid.CellDoubleClick += MissingIndexGrid_CellDoubleClick;
+            WireIndexAdvice();
             _expressionsGrid.CellDoubleClick += ExpressionsGrid_CellDoubleClick;
             _expressionsGrid.CellContentClick += ExpressionsGrid_CellContentClick;
             _waitsGrid.CellContentClick += WaitsGrid_CellContentClick;
@@ -377,6 +382,9 @@ namespace DBADashGUI.QueryPlans
                 {
                     PlaceSplitter();
                     if (_graphControl.SelectedNode is null) SetPropertiesOpen(HasOverview(_current), keepView: false);
+
+                    // Last, once the Plan tab has been laid out at its real size.
+                    if (_missingIndexesOnLoad) OpenMissingIndexes();
                 });
             };
         }
@@ -1229,9 +1237,9 @@ namespace DBADashGUI.QueryPlans
             menu.DropDownItems.Add(new ToolStripMenuItem("Copy Properties", null, (_, _) => CopyText(_properties.ToText())));
             menu.DropDownItems.Add(new ToolStripSeparator());
 
-            var indexes = new ToolStripMenuItem("Copy Missing Index T-SQL", null, (_, _) => CopyText(PlanScripts.MissingIndexes(_current)))
+            var indexes = new ToolStripMenuItem("Copy Missing Index T-SQL", null, (_, _) => _ = CopyMissingIndexesAsync(_current))
             {
-                ToolTipText = "CREATE INDEX statements for the statement's missing indexes, with the optimizer's estimates."
+                ToolTipText = "CREATE INDEX statements for the statement's missing indexes, with the optimizer's estimates, checked against the tables' indexes."
             };
             menu.DropDownItems.Add(indexes);
             var (runtime, compiled) = AddParameterCopyItems(menu.DropDownItems, int.MaxValue, "Copy Parameters as DECLARE");
@@ -1477,6 +1485,7 @@ namespace DBADashGUI.QueryPlans
             _summary.TextAlign = ContentAlignment.MiddleLeft;
             status.Items.Add(_summary);
             status.Items.Add(_findStatus);
+            status.Items.Add(_workStatus);
 
             // The wheel and the keyboard zoom too, so the slider follows the view rather than only
             // driving it.
@@ -1645,6 +1654,7 @@ namespace DBADashGUI.QueryPlans
             ShowOperators(statement);
             ShowInsights(statement);
             ShowMissingIndexes(statement);
+            if (_tabs.SelectedTab == _missingIndexTab) _ = LoadIndexDefinitionsAsync(statement, null);
             ShowTables(statement);
             ShowExpressions(statement);
             ShowParameters(statement);
@@ -2134,23 +2144,32 @@ namespace DBADashGUI.QueryPlans
             _missingIndexGrid.Columns.Add("Equality", "Equality");
             _missingIndexGrid.Columns.Add("Inequality", "Inequality");
             _missingIndexGrid.Columns.Add("Include", "Include");
+            _missingIndexGrid.Columns.Add("Advice", "Advice");
             _missingIndexGrid.Columns.Add("Script", "T-SQL");
+            _missingIndexGrid.Columns["Advice"].ToolTipText =
+                "What checking the suggestion against the table's indexes and the plan's figures found.  Hover for the detail; it is in the T-SQL too.";
 
+            // The same advice as everywhere else a suggestion is shown, from the definitions read so far.
+            var advice = IndexAdviceFor(statement);
             foreach (var missing in statement.MissingIndexes)
             {
                 // On one line in the cell, where Ctrl+C copies it ready to run; the row keeps the
-                // laid out statement for the code viewer a double click opens.
+                // suggestion, for the laid out statement a double click opens.
+                var found = advice.For(missing);
                 var index = _missingIndexGrid.Rows.Add(
                     missing.Impact.ToString("0.#", CultureInfo.InvariantCulture),
                     missing.QualifiedTableName,
                     string.Join(", ", missing.EqualityColumns),
                     string.Join(", ", missing.InequalityColumns),
                     string.Join(", ", missing.IncludedColumns),
+                    found?.Summary ?? string.Empty,
                     missing.CreateStatementOneLine);
 
-                _missingIndexGrid.Rows[index].Tag = PlanScripts.MissingIndex(statement, missing);
-                _missingIndexGrid.Rows[index].Cells["Script"].ToolTipText =
-                    "Double click to open the CREATE INDEX statement with the optimizer's notes.";
+                var row = _missingIndexGrid.Rows[index];
+                row.Tag = missing;
+                row.Cells["Advice"].ToolTipText = found?.FullText.WrapToolTip() ?? string.Empty;
+                if (found?.Findings.Any(f => f.IsWarning) == true) row.Cells["Advice"].Style.ForeColor = DashColors.Warning;
+                row.Cells["Script"].ToolTipText = "Double click to open the CREATE INDEX statement with the optimizer's notes and the advice.";
             }
 
             _missingIndexTab.Text = statement.MissingIndexes.Count == 0
@@ -2158,7 +2177,7 @@ namespace DBADashGUI.QueryPlans
                 : "Missing Indexes (" + statement.MissingIndexes.Count.ToString(CultureInfo.InvariantCulture) + ")";
             SetTabVisible(_missingIndexTab, statement.MissingIndexes.Count > 0);
 
-            ShowScript(_missingIndexScript, _missingIndexScriptSplit, PlanScripts.MissingIndexes(statement));
+            ShowScript(_missingIndexScript, _missingIndexScriptSplit, PlanScripts.MissingIndexes(statement, advice));
         }
 
         // The column naming the operator that works an expression out, which a double click on it
@@ -2534,16 +2553,16 @@ namespace DBADashGUI.QueryPlans
 
         /// <summary>
         /// Double clicking a missing index shows the CREATE statement, which is the one thing anybody
-        /// does with a recommendation.
+        /// does with a recommendation.  As the properties panel shows it: at once, then checked against
+        /// the table's definition when that is in.
         /// </summary>
         private void MissingIndexGrid_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0) return;
 
-            var script = _missingIndexGrid.Rows[e.RowIndex].Tag as string;
-            if (string.IsNullOrEmpty(script)) return;
+            if (_current == null || _missingIndexGrid.Rows[e.RowIndex].Tag is not PlanMissingIndex missing) return;
 
-            CommonShared.ShowCodeViewer(script, "Missing Index", CodeEditor.CodeEditorModes.SQL);
+            _ = _properties.MissingIndexScriptAsync(_current, missing, copy: false);
         }
 
         // ---------------------------------------------------------------- copy, save, hand off

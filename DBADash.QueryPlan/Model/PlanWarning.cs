@@ -174,6 +174,72 @@ namespace DBADash.QueryPlan.Model
         /// <summary>True when the recommendation is about a temp table rather than a permanent one.</summary>
         public bool IsTempTable => Table is not null && Table.StartsWith('#');
 
+        /// <summary>
+        /// A suggestion as sys.dm_db_missing_index_details - and DBA Dash's dbo.MissingIndexes, which keeps them in its
+        /// form - gives it: the names unquoted, each column list as "[a], [b]" in column id order, a ] inside a name
+        /// doubled.  For suggestions read from somewhere other than a plan, to be advised on like a plan's.
+        /// </summary>
+        /// <param name="impact">The optimizer's estimate of how much cheaper a statement would be, as a percentage.</param>
+        public static PlanMissingIndex FromDmv(string? database, string? schema, string table, string? equality, string? inequality,
+            string? included, double impact) => new()
+        {
+            Impact = impact,
+            Database = database,
+            Schema = schema,
+            Table = table,
+            EqualityColumns = DmvColumns(equality),
+            InequalityColumns = DmvColumns(inequality),
+            IncludedColumns = DmvColumns(included)
+        };
+
+        /// <summary>
+        /// "[a], [b]" as its names - a ]] in a name as one ], and any spaces in it kept.  A name that isn't bracketed is
+        /// taken up to the next comma, trimmed, so a list written by hand still reads.
+        /// </summary>
+        internal static IReadOnlyList<string> DmvColumns(string? list)
+        {
+            var columns = new List<string>();
+            if (string.IsNullOrWhiteSpace(list)) return columns;
+
+            var name = new System.Text.StringBuilder();
+            for (var i = 0; i < list.Length; i++)
+            {
+                var c = list[i];
+                if (c == ',' || char.IsWhiteSpace(c)) continue;
+
+                name.Clear();
+                var bracketed = c == '[';
+                if (bracketed)
+                {
+                    for (i++; i < list.Length; i++)
+                    {
+                        if (list[i] != ']')
+                        {
+                            name.Append(list[i]);
+                        }
+                        else if (i + 1 < list.Length && list[i + 1] == ']')
+                        {
+                            name.Append(']');
+                            i++;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    for (; i < list.Length && list[i] != ','; i++) name.Append(list[i]);
+                }
+
+                var column = bracketed ? name.ToString() : name.ToString().Trim();
+                if (column.Length > 0) columns.Add(column);
+            }
+
+            return columns;
+        }
+
         /// <summary>The fully qualified table, for matching against the operator that reads it.</summary>
         public string QualifiedTableName
         {
@@ -195,6 +261,8 @@ namespace DBADash.QueryPlan.Model
         /// where mistakes come from.  The name is descriptive rather than clever - it has to be
         /// changed to suit local conventions anyway, and a name that says what the index is for is
         /// easier to edit than one that says nothing.
+        ///
+        /// Under a USE for its database - see <see cref="InDatabase"/>.
         /// </summary>
         public string CreateStatement
         {
@@ -203,7 +271,7 @@ namespace DBADash.QueryPlan.Model
                 var keys = KeyColumns();
                 var name = IndexName();
 
-                var statement = "CREATE NONCLUSTERED INDEX [" + name + "]\n    ON " + Bracketed() +
+                var statement = "CREATE NONCLUSTERED INDEX " + PlanObjectReference.Quote(name) + "\n    ON " + StatementTableName +
                                 " (" + string.Join(", ", Quote(keys)) + ")";
 
                 if (IncludedColumns.Count > 0)
@@ -211,7 +279,7 @@ namespace DBADash.QueryPlan.Model
                     statement += "\n    INCLUDE (" + string.Join(", ", Quote(IncludedColumns)) + ")";
                 }
 
-                return statement + ";";
+                return InDatabase(statement + ";");
             }
         }
 
@@ -229,7 +297,7 @@ namespace DBADash.QueryPlan.Model
         {
             get
             {
-                var definition = "INDEX [" + IndexName() + "] NONCLUSTERED (" +
+                var definition = "INDEX " + PlanObjectReference.Quote(IndexName()) + " NONCLUSTERED (" +
                                  string.Join(", ", Quote(KeyColumns())) + ")";
 
                 return IncludedColumns.Count > 0
@@ -247,7 +315,8 @@ namespace DBADash.QueryPlan.Model
             return keys;
         }
 
-        private string IndexName()
+        /// <summary>The name <see cref="CreateStatement"/> gives the index: IX_, the table, and its key columns.</summary>
+        public string IndexName()
         {
             var name = "IX_" + (Table ?? "Table");
             foreach (var column in KeyColumns()) name += "_" + column;
@@ -264,23 +333,33 @@ namespace DBADash.QueryPlan.Model
         public string CreateStatementOneLine =>
             string.Join(" ", CreateStatement.Split('\n').Select(line => line.Trim()));
 
-        private string Bracketed()
+        /// <summary>
+        /// The table as a statement under <see cref="InDatabase"/> names it: its schema and name, without the database.
+        /// </summary>
+        internal string StatementTableName
         {
-            // A temp table is qualified tempdb.dbo on the plan, but the index has to be created from
-            // the session that owns the table and by the name that session knows it by, so the
-            // qualifier would only stop the script running where it has to run.
-            if (IsTempTable) return "[" + Table + "]";
+            get
+            {
+                // A temp table is qualified tempdb.dbo on the plan, but the index has to be created from
+                // the session that owns the table and by the name that session knows it by.
+                if (IsTempTable) return PlanObjectReference.Quote(Table!);
 
-            var parts = new List<string>(3);
-            if (!string.IsNullOrEmpty(Database)) parts.Add("[" + Database + "]");
-            if (!string.IsNullOrEmpty(Schema)) parts.Add("[" + Schema + "]");
-            if (!string.IsNullOrEmpty(Table)) parts.Add("[" + Table + "]");
-            return string.Join('.', parts);
+                var table = PlanObjectReference.Quote(Table ?? "Table");
+                return string.IsNullOrEmpty(Schema) ? table : PlanObjectReference.Quote(Schema) + "." + table;
+            }
         }
+
+        /// <summary>
+        /// <paramref name="statement"/> under a USE for the table's database, where it's known.  Directly above each
+        /// statement rather than once at the top of a script, so that one copied on its own still runs in the right
+        /// place.  Not for a temp table, which belongs to the session whichever database it's in.
+        /// </summary>
+        internal string InDatabase(string statement) =>
+            IsTempTable || string.IsNullOrEmpty(Database) ? statement : "USE " + PlanObjectReference.Quote(Database) + ";\n" + statement;
 
         private static IEnumerable<string> Quote(IEnumerable<string> columns)
         {
-            foreach (var column in columns) yield return "[" + column + "]";
+            foreach (var column in columns) yield return PlanObjectReference.Quote(column);
         }
     }
 

@@ -1,3 +1,4 @@
+using DBADash.QueryPlan.Indexes;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -26,83 +27,223 @@ namespace DBADash.QueryPlan.Model
         /// Every missing index for the statement as a CREATE INDEX statement, best first, each with
         /// what the optimiser expected of it.  Empty when there are none.
         /// </summary>
-        public static string MissingIndexes(PlanStatement statement)
+        public static string MissingIndexes(PlanStatement statement, PlanIndexAdvice? advice = null)
         {
             if (statement.MissingIndexes.Count == 0) return string.Empty;
 
             var script = new StringBuilder();
-            AppendPreamble(script, one: false);
+            AppendPreamble(script, one: false, advice?.HasDefinitions == true);
 
             var number = 0;
             foreach (var index in statement.MissingIndexes.OrderByDescending(i => i.Impact))
             {
-                AppendMissingIndex(script, statement, index, ++number);
+                AppendMissingIndex(script, index, ++number, ReaderOf(statement, index), advice?.For(index), commentOut: false, access: advice?.AccessOf(index));
             }
 
             return script.ToString();
         }
 
         /// <summary>
-        /// One missing index written the way the Missing Indexes tab writes it - the same notes above
+        /// One missing index written the way the Missing Indexes tab writes it - the same notes, the same findings and
         /// the same CREATE INDEX.
         ///
         /// What a grid row's link and an insight card's View T-SQL open, rather than the bare
         /// statement: the notes are the part that says what the index would cost and, on a temp table,
         /// that creating it this way costs the table its caching, and a reader who reached the script
-        /// from a card has seen none of that.
+        /// from a card has seen none of that.  Numbered as the tab numbers it when the statement has
+        /// others, as a finding can refer to another by its number.
         /// </summary>
-        public static string MissingIndex(PlanStatement statement, PlanMissingIndex index)
+        public static string MissingIndex(PlanStatement statement, PlanMissingIndex index, PlanIndexAdvice? advice = null)
         {
             var script = new StringBuilder();
-            AppendPreamble(script, one: true);
-            AppendMissingIndex(script, statement, index, null);
+            var found = advice?.For(index);
+            AppendPreamble(script, one: true, found is not null && advice!.HasDefinitions);
+            AppendMissingIndex(script, index, statement.MissingIndexes.Count > 1 ? found?.Number : null, ReaderOf(statement, index), found, commentOut: false,
+                access: advice?.AccessOf(index));
             return script.ToString();
         }
+
+        /// <summary>
+        /// One table's missing index suggestions from a workload - the plans of a window of query stats rather than one
+        /// plan - written as the plan viewer writes a suggestion (<see cref="AppendMissingIndex"/>), with what
+        /// <see cref="TableIndexAdvisor"/> found weighing them against the table's indexes and each other.  The first is
+        /// the one asked about, its CREATE INDEX ready to run; the table's others follow in block comments, for the
+        /// findings to refer to - "suggestions 1 and 3 can be one index".  No plan's reads: the suggestions come from many.
+        ///
+        /// With <paramref name="definition"/>, the table's script with the suggestions after it, as the plan viewer's
+        /// Tables tab shows a table: every one of them in block comments, so the script still runs as it is.
+        /// </summary>
+        /// <param name="advice">The advice on the table's suggestions, the one asked about first.</param>
+        /// <param name="source">
+        /// Where the table's definition came from - "the schema snapshot taken 2026-12-01 06:00" - or, without one, why there
+        /// is none.  Said in the heading, so the reader knows what the suggestions were checked against.
+        /// </param>
+        /// <param name="rowsAsOf">When the table had <see cref="TableIndexAdvice.EstimatedRows"/> rows, where it's known.</param>
+        /// <param name="definition">
+        /// The table's script, to put first - empty when it isn't to hand.  Null for the suggestions alone, as a script to run.
+        /// </param>
+        public static string WorkloadMissingIndexes(TableIndexAdvice advice, string? source, string? rowsAsOf = null, string? definition = null)
+        {
+            ArgumentNullException.ThrowIfNull(advice);
+            if (advice.Suggestions.Count == 0) return string.Empty;
+
+            var table = advice.Suggestions[0].Index.QualifiedTableName;
+            var others = advice.Suggestions.Count - 1;
+            var afterDefinition = definition is not null;
+            var paragraphs = new List<string>
+            {
+                "Missing indexes the plans in this window wanted on " + table +
+                (others == 0 || afterDefinition ? "." : others == 1 ? ": the one chosen first, then the table's other one." : $": the one chosen first, then the table's {others.ToString(CultureInfo.InvariantCulture)} others.") +
+                "  Each impact is the highest a plan that wanted it gave - for that plan's statement alone, as of its capture - so " +
+                "Est. Benefit in the grid, which weighs it by the work, ranks them rather than impact.",
+                advice.HasDefinition
+                    ? $"Checked against the {(afterDefinition ? "indexes above" : "table's indexes")}{(string.IsNullOrEmpty(source) ? string.Empty : ", from " + source)} - ! marks a warning.  " +
+                      "Weigh the cost of maintaining another index too."
+                    : "Not checked against the table's indexes: review against those, and the cost of maintaining another index, before " +
+                      "creating one.  ! marks a warning." +
+                      (string.IsNullOrEmpty(source) ? string.Empty : "  " + char.ToUpperInvariant(source[0]) + source[1..].TrimEnd('.') + "."),
+                "Equality columns are listed in table order, not by selectivity: any order of them seeks as well, so order them to " +
+                "suit other queries, or to match an index the table already has."
+            };
+            if (advice.EstimatedRows is { } rows)
+            {
+                paragraphs.Add($"The table had about {rows.ToString("N0", CultureInfo.InvariantCulture)} rows" +
+                               (string.IsNullOrEmpty(rowsAsOf) ? "." : " " + rowsAsOf + "."));
+            }
+
+            var script = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(definition))
+            {
+                script.AppendLine(TableDefinition(definition, advice.Suggestions[0].Index.Database).TrimEnd()).AppendLine();
+            }
+
+            var first = true;
+            foreach (var paragraph in paragraphs)
+            {
+                var lineStart = true;
+                foreach (var line in Wrap(Commented(paragraph), FindingWidth))
+                {
+                    // The heading the Tables tab's section has, so the two read alike.
+                    var opening = afterDefinition ? "/* Missing Indexes\n   " : "/* ";
+                    script.Append(first ? opening : lineStart ? "\n   " : "   ").AppendLine(line);
+                    first = false;
+                    lineStart = false;
+                }
+            }
+
+            script.AppendLine("*/");
+
+            foreach (var suggestion in advice.Suggestions)
+            {
+                AppendMissingIndex(script, suggestion.Index, advice.Suggestions.Count > 1 ? suggestion.Number : null, null, suggestion,
+                    commentOut: afterDefinition || suggestion != advice.Suggestions[0], ofStatement: "a statement");
+            }
+
+            return script.ToString().Replace("\r\n", "\n");
+        }
+
+        /// <summary>
+        /// A table's script under a USE for its database, as SSMS scripts one - in a batch of its own, as the script may
+        /// start with a statement that has to be the first in its batch.  Empty when there is no script.
+        /// </summary>
+        public static string TableDefinition(string? definition, string? database)
+        {
+            if (string.IsNullOrWhiteSpace(definition) || string.IsNullOrEmpty(database)) return definition ?? string.Empty;
+
+            var newLine = definition.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            return "USE " + PlanObjectReference.Quote(database) + ";" + newLine + "GO" + newLine + definition;
+        }
+
+        private static PlanOperator? ReaderOf(PlanStatement statement, PlanMissingIndex index) =>
+            statement.Operators.FirstOrDefault(op => statement.MissingIndexesFor(op).Contains(index));
 
         /// <summary>
         /// The suggestions are the optimiser's view of one statement, made without looking at the
         /// indexes the table already has or what another index costs to maintain - worth saying above
         /// a script that is one keypress from being run.
         /// </summary>
-        private static void AppendPreamble(StringBuilder script, bool one)
+        private static void AppendPreamble(StringBuilder script, bool one, bool checkedAgainstTable)
         {
-            if (one)
-            {
-                script.AppendLine("/* A missing index the optimizer suggested for this statement.  The estimate is for this")
-                    .AppendLine("   statement alone. Review it against the table's existing indexes and the cost of")
-                    .AppendLine("   maintaining another index before creating it. Key columns are listed equality columns")
-                    .AppendLine("   first, then inequality columns; their order within each group is not tuned.")
-                    .AppendLine("*/");
-                return;
-            }
-
-            script.AppendLine("/* Missing indexes the optimizer suggested for this statement, highest estimated impact first.")
-                .AppendLine("   Each estimate is for this statement alone. Review them against the table's existing indexes")
-                .AppendLine("   and the cost of maintaining another index before creating any. Key columns are listed")
-                .AppendLine("   equality columns first, then inequality columns; their order within each group is not tuned.")
+            // What the reader is asked to do before running one: weighed against the table's indexes here already, where
+            // its definition was to hand, and otherwise left to them.
+            script.AppendLine(one
+                    ? "/* A missing index the optimizer suggested for this statement.  Its impact is for this statement alone."
+                    : "/* Missing indexes the optimizer suggested for this statement, best first.  Each impact is for this statement alone.")
+                .AppendLine(checkedAgainstTable
+                    ? "   Checked below against the table's indexes and the plan's reads - ! marks a warning.  Weigh the cost of"
+                    : "   Checked below against the plan's reads - ! marks a warning - but not the table's indexes.  Review against")
+                .AppendLine(checkedAgainstTable
+                    ? "   maintaining another index too.  Equality columns are listed in table order, not by selectivity: for"
+                    : "   those, and the cost of maintaining another index.  Equality columns are listed in table order, not by")
+                .AppendLine(checkedAgainstTable
+                    ? "   this query any order of them seeks as well."
+                    : "   selectivity: for this query any order of them seeks as well.")
                 .AppendLine("*/");
         }
 
         /// <summary>
-        /// One recommendation: what the optimiser expected of it, where it would be read, and the
-        /// statement that creates it.  Numbered only where there is more than one to tell apart.
+        /// One recommendation, as every place that shows one writes it: what the optimiser expected of it, where it would
+        /// be read, what <see cref="TableIndexAdvisor"/> found when it was weighed against the table's indexes and the
+        /// plan's figures, the statement that creates it, and the statements to run instead where there are any.
+        /// Numbered only where there is more than one to tell apart.
         /// </summary>
-        private static void AppendMissingIndex(StringBuilder script, PlanStatement statement, PlanMissingIndex index, int? number)
+        /// <param name="commentOut">
+        /// True to put the CREATE INDEX in a block comment too - for a section added to the end of a table's script, which
+        /// has to run as it is.  The statements to run instead are always in block comments: they are alternatives to it.
+        /// </param>
+        /// <param name="ofStatement">The statement the impact is for, as the reader knows it - "this statement" by default.</param>
+        /// <param name="access">
+        /// The reads the suggestion would replace, where the plan says - listed with their predicates in place of
+        /// <paramref name="reader"/>, the first operator to read the table.
+        /// </param>
+        public static void AppendMissingIndex(StringBuilder script, PlanMissingIndex index, int? number, PlanOperator? reader,
+            MissingIndexAdvice? advice, bool commentOut, string ofStatement = "this statement", PlanAccessMatch? access = null)
         {
+            ArgumentNullException.ThrowIfNull(script);
+            ArgumentNullException.ThrowIfNull(index);
+
             // Built on its own and wrapped afterwards, so that everything the plan supplied passes
             // through Commented on its way into the comment - see there for why that matters.
             var notes = new StringBuilder();
             if (number is { } position) notes.Append(position.ToString(CultureInfo.InvariantCulture)).Append(". ");
 
             notes.Append(index.QualifiedTableName)
-                .Append(": estimated to reduce this statement's cost by ")
+                .Append(": estimated to reduce ").Append(ofStatement).Append("'s cost by ")
                 .Append(index.Impact.ToString("0.#", CultureInfo.InvariantCulture)).AppendLine("%");
 
             AppendColumns(notes, "Equality", index.EqualityColumns);
             AppendColumns(notes, "Inequality", index.InequalityColumns);
             AppendColumns(notes, "Include", index.IncludedColumns);
 
-            if (statement.Operators.FirstOrDefault(op => statement.MissingIndexesFor(op).Contains(index)) is { } reader)
+            if (access?.Path is { } path)
+            {
+                // The reads it would replace, each with its predicates - the plan's own text, values and all, as this
+                // script stays on the reader's machine.
+                var replaced = path.Intersection is { } intersection ? path.Reads.Append(intersection) : path.Reads;
+                notes.Append("   Would replace: ").AppendLine(string.Join(", ", replaced.OrderBy(op => op.NodeId).Select(PlanAccessPath.Describe)));
+                foreach (var read in path.Reads)
+                {
+                    var node = read.NodeId.ToString(CultureInfo.InvariantCulture);
+
+                    // A lookup's seek is on the row locator it was handed - the same every time, and nothing to read.
+                    if (!string.IsNullOrWhiteSpace(read.SeekPredicate) && !path.Lookups.Contains(read))
+                    {
+                        notes.Append("     node ").Append(node).Append(" seek: ")
+                            .AppendLine(PlanFormat.SingleLine(ShortNames(read.SeekPredicate!, path.Instance), MaxPredicateLength));
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(read.Predicate))
+                    {
+                        notes.Append("     node ").Append(node).Append(" predicate: ")
+                            .AppendLine(PlanFormat.SingleLine(ShortNames(read.Predicate!, path.Instance), MaxPredicateLength));
+                    }
+                }
+            }
+            else if (access is { IsAmbiguous: true } ambiguous)
+            {
+                notes.Append("   Read by one of: ").AppendLine(string.Join(", ", ambiguous.Candidates.Select(p => PlanAccessPath.Describe(p.Driver))));
+            }
+            else if (reader is not null)
             {
                 notes.Append("   Read by ").Append(reader.DisplayName).Append(" (node ")
                     .Append(reader.NodeId.ToString(CultureInfo.InvariantCulture)).AppendLine(")");
@@ -110,8 +251,93 @@ namespace DBADash.QueryPlan.Model
 
             AppendTempTableNote(notes, index);
 
-            script.AppendLine().Append("/* ").Append(Commented(notes.ToString())).AppendLine("*/")
-                .AppendLine(index.CreateStatement);
+            // The reads it would replace are listed above with their predicates, so not again among the findings.
+            var findings = advice?.Findings.Where(f => !(f.Kind == IndexAdviceKind.Replaces && access?.Path is not null)).ToList() ?? [];
+            if (findings.Count > 0)
+            {
+                notes.AppendLine();
+                foreach (var finding in findings)
+                {
+                    var first = true;
+                    foreach (var line in Wrap(finding.Line, FindingWidth))
+                    {
+                        notes.Append(first ? "   " : "     ").AppendLine(line);
+                        first = false;
+                    }
+                }
+            }
+
+            script.AppendLine().Append("/* ").Append(Commented(notes.ToString())).AppendLine("*/");
+            AppendStatement(script, index.CreateStatement, commentOut);
+
+            foreach (var finding in advice?.Findings.Where(f => f.Script is not null) ?? [])
+            {
+                AppendStatement(script, finding.Script!, commentOut: true, finding.ScriptHeading);
+            }
+        }
+
+        /// <summary>
+        /// A statement as it is, or in a block comment of its own under <paramref name="heading"/> - an alternative to the
+        /// suggestion, or the suggestion itself at the end of a table's script, which has to run as it is.
+        /// </summary>
+        private static void AppendStatement(StringBuilder script, string statement, bool commentOut, string? heading = null)
+        {
+            statement = WithCompressionChoice(statement);
+            if (!commentOut)
+            {
+                script.AppendLine(statement);
+                return;
+            }
+
+            script.AppendLine(heading is null ? "/*" : "/* " + Commented(heading));
+            foreach (var line in Commented(statement).Replace("\r\n", "\n").Split('\n')) script.AppendLine(line);
+            script.AppendLine("*/");
+        }
+
+        /// <summary>The compression line a new index's script carries, for the reader to choose - the ? won't run until they do.</summary>
+        internal const string CompressionChoice = "    --WITH (DATA_COMPRESSION = ?) -- NONE, ROW or PAGE";
+
+        /// <summary>
+        /// A new index's CREATE INDEX with a commented-out compression line before its semicolon: whether to compress is the
+        /// reader's call, but one worth making when the index is created rather than found later.  Line comments, so one
+        /// keystroke in SSMS uncomments it, and so it reads the same inside an alternative's block comment.  Not a re-created
+        /// index's, whose WITH keeps the compression it has, nor a temp table's, which lives too briefly to be worth it.
+        /// </summary>
+        internal static string WithCompressionChoice(string statement)
+        {
+            var trimmed = statement.TrimEnd();
+            var create = trimmed.StartsWith("USE [", StringComparison.Ordinal) ? trimmed.IndexOf('\n') + 1 : 0; // See PlanMissingIndex.InDatabase
+            if (!trimmed.AsSpan(create).StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase) || !trimmed.EndsWith(';') ||
+                trimmed.Contains("\n    WITH (", StringComparison.Ordinal) || trimmed.Contains("\n    ON [#", StringComparison.Ordinal))
+            {
+                return statement;
+            }
+
+            return trimmed[..^1] + "\n" + CompressionChoice + "\n;";
+        }
+
+        /// <summary>A predicate past this is cut - an IN list can run to kilobytes, and the node has it in full.</summary>
+        private const int MaxPredicateLength = 300;
+
+        /// <summary>How wide a finding's lines run in a script's notes.</summary>
+        private const int FindingWidth = 110;
+
+        private static IEnumerable<string> Wrap(string paragraph, int width)
+        {
+            var line = new StringBuilder();
+            foreach (var word in paragraph.Split(' '))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > width)
+                {
+                    yield return line.ToString().TrimEnd();
+                    line.Clear();
+                }
+
+                if (line.Length > 0) line.Append(' ');
+                line.Append(word);
+            }
+
+            if (line.Length > 0) yield return line.ToString().TrimEnd();
         }
 
         /// <summary>
@@ -380,7 +606,19 @@ namespace DBADash.QueryPlan.Model
         private static void AppendColumns(StringBuilder script, string usage, System.Collections.Generic.IReadOnlyList<string> columns)
         {
             if (columns.Count == 0) return;
-            script.Append("   ").Append(usage).Append(": ").AppendLine(string.Join(", ", columns));
+            script.Append("   ").Append(usage).Append(": ").AppendLine(TableIndexAdvisor.ColumnList(columns));
+        }
+
+        /// <summary>
+        /// A predicate's column names without what the reader knows already: [db].[dbo].[Orders].[Status] as [o].[Status] is
+        /// [o].[Status], one of the table's own is [Status], and another table's is [Customers].[CustomerID].
+        /// </summary>
+        internal static string ShortNames(string predicate, PlanTableInstance instance)
+        {
+            const string part = @"\[(?:[^\]]|\]\])+\]";
+            var text = System.Text.RegularExpressions.Regex.Replace(predicate, $@"(?:{part}\.){{3}}{part} as ({part}\.{part})", "$1");
+            text = text.Replace(PlanObjectReference.Quote(instance.Database) + "." + PlanObjectReference.Quote(instance.Schema) + "." + PlanObjectReference.Quote(instance.Table) + ".", string.Empty, StringComparison.Ordinal);
+            return System.Text.RegularExpressions.Regex.Replace(text, $@"(?:{part}\.){{2}}({part}\.{part})", "$1");
         }
 
         /// <summary>

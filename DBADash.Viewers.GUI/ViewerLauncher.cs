@@ -46,7 +46,9 @@ namespace DBADashGUI.Viewers
 
         /// </summary>
 
-        public static void ShowQueryPlan(string plan, string fileName = null, IViewerHost host = null, ILivePlanSource live = null)
+        /// <param name="missingIndexes">True to open it on its Missing Indexes tab, where it has suggestions.</param>
+        public static void ShowQueryPlan(string plan, string fileName = null, IViewerHost host = null, ILivePlanSource live = null,
+            bool missingIndexes = false)
 
         {
 
@@ -73,7 +75,7 @@ namespace DBADashGUI.Viewers
             // On a tab of the plan window already open, if there is one, so plans can be compared.
 
             host ??= DefaultHost;
-            OnUIThread(() => ViewerForm.OpenQueryPlan(parsed, plan, fileName, host, live));
+            OnUIThread(() => ViewerForm.OpenQueryPlan(parsed, plan, fileName, host, live, missingIndexes));
 
         }
 

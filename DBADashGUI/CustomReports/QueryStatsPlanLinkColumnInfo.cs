@@ -38,6 +38,9 @@ namespace DBADashGUI.CustomReports
         public string NoPlanMessage { get; set; } =
             "This row ran under more than one plan shape, so there is no one plan to open.  Click the Plans count to list them, and open each from there.";
 
+        /// <summary>True to open the plan on its Missing Indexes tab, for a column that is about the suggestion.</summary>
+        public bool OpenMissingIndexes { get; set; }
+
         /// <summary>What dbo.QueryStatsPlan_Get says about the statement, and its plan where one was captured.</summary>
         private sealed class StatementPlan
         {
@@ -157,7 +160,7 @@ namespace DBADashGUI.CustomReports
             });
         }
 
-        private static Task ProcessReply(ResponseMessage reply, MessagingHelper.SetStatusDelegate setStatus,
+        private Task ProcessReply(ResponseMessage reply, MessagingHelper.SetStatusDelegate setStatus,
             long statementId, byte[] planHash, string planHashText, StatementPlan statement, DBADashContext context)
         {
             if (reply.Type != ResponseMessage.ResponseTypes.Success)
@@ -215,8 +218,8 @@ namespace DBADashGUI.CustomReports
         /// A shape's plan opens titled as an example, because its own title would be its statement text - one
         /// variant's, with that variant's literal values.
         /// </summary>
-        private static void ShowPlan(string plan, StatementPlan statement, string planHashText, DBADashContext context) =>
-            Common.ShowQueryPlan(plan, statement.IsExample ? $"Example plan {planHashText}.sqlplan" : null, context);
+        private void ShowPlan(string plan, StatementPlan statement, string planHashText, DBADashContext context) =>
+            Common.ShowQueryPlan(plan, statement.IsExample ? $"Example plan {planHashText}.sqlplan" : null, context, missingIndexes: OpenMissingIndexes);
 
         private static StatementPlan FetchStatementPlan(long statementId, byte[] planHash)
         {

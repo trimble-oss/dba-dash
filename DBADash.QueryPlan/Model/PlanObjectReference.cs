@@ -72,10 +72,10 @@ namespace DBADash.QueryPlan.Model
             {
                 if (string.IsNullOrEmpty(part)) continue;
                 if (text.Length > 0) text.Append('.');
-                text.Append('[').Append(part).Append(']');
+                text.Append(Quote(part));
             }
 
-            if (!string.IsNullOrEmpty(Alias)) text.Append(" AS [").Append(Alias).Append(']');
+            if (!string.IsNullOrEmpty(Alias)) text.Append(" AS ").Append(Quote(Alias));
             return text.ToString();
         }
 
@@ -93,17 +93,20 @@ namespace DBADash.QueryPlan.Model
         }
 
         /// <summary>
-        /// Strip the brackets showplan quotes a name part with.  Only a matched pair is removed, so a
-        /// name that genuinely contains a bracket is left alone.
+        /// Strip the brackets showplan quotes a name part with, and take any ]] in it as the ] it stands
+        /// for.  Only a matched pair is removed, so a name written without them is left alone.
         /// </summary>
         internal static string? Unquote(string? value)
         {
             if (string.IsNullOrEmpty(value)) return value;
 
             return value.Length >= 2 && value[0] == '[' && value[^1] == ']'
-                ? value[1..^1]
+                ? value[1..^1].Replace("]]", "]", StringComparison.Ordinal)
                 : value;
         }
+
+        /// <summary>A name part in brackets, with any ] in it doubled: what <see cref="Unquote"/> takes off.</summary>
+        internal static string Quote(string name) => "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
 
         /// <summary>
         /// True when <paramref name="stored"/> is the name tempdb holds the temp table

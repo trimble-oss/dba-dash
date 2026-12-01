@@ -59,6 +59,7 @@ namespace DBADashGUI.QueryPlans
             _tablesControl = new QueryPlanTablesControl(source) { Dock = DockStyle.Fill, ShowScopeChoice = HasStatementChoice };
             _tablesControl.OperatorRequested += (_, op) => RevealOperatorInPlan(op);
             _tablesControl.ScopeChanged += (_, _) => ShowTables(_current, force: true);
+            _tablesControl.DefinitionLoaded += TablesControl_DefinitionLoaded;
             _tablesTab = NewPage("Tables", _tablesControl);
             _tablesTab.ToolTipText = "The tables the statement reads and writes, how it gets at them, and the definition of each - its columns, indexes, constraints and triggers.";
 
@@ -83,7 +84,8 @@ namespace DBADashGUI.QueryPlans
 
             var tables = all ? _planTables : PlanTables.In(statement);
             _tablesShownForAll = all;
-            _tablesControl.Show(tables, _planTables.Count);
+            _tablesControl.Show(tables, _planTables.Count, all ? _plan.Statements : [statement],
+                all ? null : _plan.Statements.TakeWhile(s => !ReferenceEquals(s, statement)).Count());
             _tablesTab.Text = tables.Count == 0 ? "Tables" : "Tables (" + tables.Count.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
