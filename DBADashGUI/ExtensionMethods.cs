@@ -620,7 +620,7 @@ namespace DBADashGUI
                 column.Name = dataColumn.ColumnName;
                 column.HeaderText = string.IsNullOrEmpty(colInfo?.Alias) ? dataColumn.Caption : colInfo.Alias;
                 column.ValueType = dataColumn.DataType;
-                column.ToolTipText = colInfo?.Description;
+                column.ToolTipText = colInfo?.Description.WrapToolTip();
                 column.SortMode = DataGridViewColumnSortMode.Automatic;
                 dgv.Columns.Add(column);
             }
@@ -632,7 +632,7 @@ namespace DBADashGUI
                 {
                     Name = colName,
                     HeaderText = string.IsNullOrEmpty(colInfo.Alias) ? colName : colInfo.Alias,
-                    ToolTipText = colInfo.Description,
+                    ToolTipText = colInfo.Description.WrapToolTip(),
                     UseColumnTextForLinkValue = true,
                     Text = string.IsNullOrEmpty(colInfo.Alias) ? colName : colInfo.Alias,
                     SortMode = DataGridViewColumnSortMode.NotSortable,
