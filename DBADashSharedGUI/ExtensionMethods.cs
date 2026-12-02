@@ -454,5 +454,39 @@ namespace DBADashSharedGUI
 
             return firstNonNullValue?.GetType() ?? typeof(string);
         }
+
+        /// <summary>The longest line a wrapped tooltip has, in characters: about what a reader takes in at a glance.</summary>
+        public const int ToolTipLineLength = 90;
+
+        /// <summary>
+        /// Word wraps a tooltip.  A Windows tooltip doesn't wrap by itself - WinForms lets it grow to the width of the screen -
+        /// so a long description shows as one line across it.  Wrapped between words, at <paramref name="maxLineLength"/>
+        /// characters or the first space after a word longer than that; line breaks already in the text are kept, and so is the
+        /// spacing within a line.  Text that fits on one line, or is null, comes back as it is.
+        /// </summary>
+        public static string WrapToolTip(this string text, int maxLineLength = ToolTipLineLength)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxLineLength) return text;
+
+            var sb = new StringBuilder(text.Length + text.Length / maxLineLength * 2);
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (i > 0) sb.Append(Environment.NewLine);
+                var line = lines[i];
+                while (line.Length > maxLineLength)
+                {
+                    // The last space that keeps the line within the limit, or else the first one after it
+                    var breakAt = line.LastIndexOf(' ', maxLineLength);
+                    if (breakAt <= 0) breakAt = line.IndexOf(' ', maxLineLength);
+                    if (breakAt <= 0) break;
+                    sb.Append(line.AsSpan(0, breakAt).TrimEnd(' ')).Append(Environment.NewLine);
+                    // The spaces the line broke at go with the break: two between sentences are no indent
+                    line = line[breakAt..].TrimStart(' ');
+                }
+                sb.Append(line);
+            }
+            return sb.ToString();
+        }
     }
 }

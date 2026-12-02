@@ -1177,10 +1177,13 @@ namespace DBADashGUI.CustomReports
             if (dgv.ClickedColumnIndex < 0) return;
             // Show a dialog for renaming
             var columnName = dgv.Columns[dgv.ClickedColumnIndex].DataPropertyName;
-            var description = dgv.Columns[dgv.ClickedColumnIndex].ToolTipText;
+            // The description as saved rather than the tooltip, which is wrapped for display - see WrapToolTip
+            var description = Report.CustomReportResults[dgv.ResultSetID].Columns?.TryGetValue(columnName, out var saved) == true && saved?.Description != null
+                ? saved.Description
+                : dgv.Columns[dgv.ClickedColumnIndex].ToolTipText;
             if (CommonShared.ShowInputDialog(ref description, "Enter Tooltip:") != DialogResult.OK) return;
 
-            dgv.Columns[dgv.ClickedColumnIndex].ToolTipText = description;
+            dgv.Columns[dgv.ClickedColumnIndex].ToolTipText = description.WrapToolTip();
             try
             {
                 var colInfo = GetColumnMetadata(Report.CustomReportResults[dgv.ResultSetID], columnName);
@@ -1526,7 +1529,7 @@ namespace DBADashGUI.CustomReports
             {
                 lblDescription.Text = message;
                 lblDescription.ForeColor = color;
-                lblDescription.ToolTipText = tooltip;
+                lblDescription.ToolTipText = tooltip.WrapToolTip();
                 lblDescription.Visible = true;
                 statusStrip1.Visible = true;
             });
@@ -3506,8 +3509,8 @@ namespace DBADashGUI.CustomReports
                     };
                     if (picker.MenuBar)
                     {
-                        var lbl = new ToolStripLabel(picker.Name + ":") { Tag = pickerTag, ToolTipText = picker.Description };
-                        txtItem.ToolTipText = picker.Description;
+                        var lbl = new ToolStripLabel(picker.Name + ":") { Tag = pickerTag, ToolTipText = picker.Description.WrapToolTip() };
+                        txtItem.ToolTipText = picker.Description.WrapToolTip();
                         if (picker.Image != null)
                         {
                             lbl.Image = picker.Image;
@@ -3525,7 +3528,7 @@ namespace DBADashGUI.CustomReports
                 }
                 else if (picker.MultiSelect)
                 {
-                    var pickerMenu = new ToolStripDropDownButton(picker.Name) { Tag = pickerTag, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = picker.Description };
+                    var pickerMenu = new ToolStripDropDownButton(picker.Name) { Tag = pickerTag, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = picker.Description.WrapToolTip() };
                     if (picker.Image != null)
                     {
                         pickerMenu.Image = picker.Image;
@@ -3562,7 +3565,7 @@ namespace DBADashGUI.CustomReports
                 }
                 else
                 {
-                    var pickerMenu = new ToolStripMenuItem(picker.Name) { Tag = pickerTag, ToolTipText = picker.Description };
+                    var pickerMenu = new ToolStripMenuItem(picker.Name) { Tag = pickerTag, ToolTipText = picker.Description.WrapToolTip() };
                     if (picker.Image != null)
                     {
                         pickerMenu.Image = picker.Image;
