@@ -35,10 +35,10 @@ namespace DBADashGUI.Performance
                 if (!BaselineSources.Pick(FindForm(), InstanceID) || selected) return;
                 TsSetOffset_Click(ts4WeekBaseline, EventArgs.Empty);
             };
-            // The median baseline says where it comes from, which depends on the instance
+            // The baseline says where it comes from, which depends on the instance
             tsCompare.DropDownOpening += (_, _) =>
             {
-                ts4WeekBaseline.Text = BaselineSources.MedianMenuText(InstanceID);
+                ts4WeekBaseline.Text = BaselineSources.CompareMenuText(InstanceID);
                 tsBaselineSource.Enabled = InstanceID > 0;
             };
             BaselineSources.OnChanged(this, instanceId =>
@@ -57,7 +57,7 @@ namespace DBADashGUI.Performance
         /// <summary>The baseline now comes from somewhere else, but the control hasn't been shown since</summary>
         private bool baselineSourceChanged;
 
-        private readonly ToolStripMenuItem tsBaselineSource = new("Median from Another Server or Date...");
+        private readonly ToolStripMenuItem tsBaselineSource = new("Another Server or Date...");
 
         /// <summary>Where the median baseline comes from.  Only for one instance - the source is an instance's</summary>
         private BaselineSource BaselineSource => InstanceID > 0 ? BaselineSources.For(InstanceID) : BaselineSource.Default;
@@ -265,11 +265,11 @@ namespace DBADashGUI.Performance
             baselineSourceChanged = false;
             if (CompareBaseline)
             {
-                ts4WeekBaseline.Text = BaselineSources.MedianMenuText(InstanceID);
+                ts4WeekBaseline.Text = BaselineSources.CompareMenuText(InstanceID);
                 tsCompare.Text = "Baseline: " + ts4WeekBaseline.Text;
             }
             var status = FromUTC.ToAppTimeZone() + " - " + ToUTC.ToAppTimeZone() + (HasCompare ? ", baseline: " + CompareFrom.ToAppTimeZone() + " - " + CompareTo.ToAppTimeZone()
-                : CompareBaseline ? ", baseline: median of the " + BaselineSource.Describe(ComparePeriods.BaselineWeeks, DateHelper.AppTimeZone, ToUTC) : "");
+                : CompareBaseline ? ", baseline: " + BaselineSource.DescribeBaseline(ComparePeriods.BaselineWeeks, DateHelper.AppTimeZone, ToUTC) : "");
             lblStatus.ForeColor = Color.Black;
             lblStatus.Text = "Refreshing Data...";
             Cursor = Cursors.WaitCursor;
@@ -336,7 +336,7 @@ namespace DBADashGUI.Performance
         /// The compare columns for the median baseline.  The summary is read for each of the baseline weeks, and each
         /// compare_ value is the median of the weeks' values for that object (where the object had activity in the week).
         /// The diff columns are then worked out from those medians, as the summary does for a single compare period.
-        /// The weeks can be another instance's, where an object is the one with the same database, schema, name and type.
+        /// The weeks can be one day instead, where the median is just its value, and can be another instance's, where an object is the one with the same database, schema, name and type.
         /// </summary>
         private void AddBaselineCompare(DataTable dt)
         {

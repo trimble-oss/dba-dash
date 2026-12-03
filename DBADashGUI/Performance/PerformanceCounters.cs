@@ -46,7 +46,7 @@ namespace DBADashGUI.Performance
             {
                 if (BaselineSources.Pick(FindForm(), InstanceID)) SelectCompare(ComparePeriods.Baseline);
             };
-            // The median baseline says where it comes from, which depends on the instance
+            // The baseline says where it comes from, which depends on the instance
             tsCompare.DropDownOpening += (_, _) =>
             {
                 UpdateCompareMenuChecked();
@@ -67,7 +67,7 @@ namespace DBADashGUI.Performance
         }
 
         private readonly ToolStripDropDownButton tsCompare = new() { Image = Properties.Resources.Baseline_16x, ImageTransparentColor = System.Drawing.Color.Magenta, DisplayStyle = ToolStripItemDisplayStyle.Image };
-        private readonly ToolStripMenuItem tsBaselineSource = new("Median from Another Server or Date...");
+        private readonly ToolStripMenuItem tsBaselineSource = new("Another Server or Date...");
         private readonly ToolStripMenuItem tsCompareAverage = new("Show Baseline as Average") { CheckOnClick = true };
 
         /// <summary>The Compare To selection, kept with the chart's metric so it's saved with the view - see <see cref="CreateCompareMenu"/></summary>
@@ -80,7 +80,7 @@ namespace DBADashGUI.Performance
             foreach (var item in tsCompare.DropDownItems.OfType<ToolStripMenuItem>().Where(m => m != tsCompareAverage && m != tsBaselineSource))
             {
                 item.Checked = (string)item.Tag == compareSelection;
-                if ((string)item.Tag == ComparePeriods.Baseline) item.Text = BaselineSources.MedianMenuText(InstanceID);
+                if ((string)item.Tag == ComparePeriods.Baseline) item.Text = BaselineSources.CompareMenuText(InstanceID);
             }
             tsCompare.Text = compareSelection == ComparePeriods.None ? "Baseline" : "Baseline: " + tsCompare.DropDownItems.OfType<ToolStripMenuItem>().FirstOrDefault(m => m.Checked)?.Text;
             tsCompareAverage.Checked = Metric.CompareAverage;
@@ -445,7 +445,7 @@ namespace DBADashGUI.Performance
             }
             var from = EffectiveFrom;
             var to = EffectiveTo;
-            // The median baseline can come from another instance or an earlier date.  The other periods are always this instance's
+            // The median baseline can come from another instance or an earlier date, or be one day instead.  The other periods are always this instance's
             var source = compareSelection == ComparePeriods.Baseline ? BaselineSources.For(InstanceID) : BaselineSource.Default;
             var viewedInstanceId = InstanceID;
             var windows = ComparePeriods.Windows(compareSelection, from, to, source);

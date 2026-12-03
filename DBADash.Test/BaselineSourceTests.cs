@@ -2,6 +2,7 @@ using DBADash.DailyReport;
 using DBADash.PerformanceInsights;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace DBADash.Test
@@ -54,6 +55,51 @@ namespace DBADash.Test
             Assert.AreEqual(-4 * 168 - 1, shifts[4]);
             // 5 weeks before is 26 Oct, the day after the clocks went back
             Assert.AreEqual(-4 * 168, shifts[1]);
+        }
+
+        private static BaselineSource OnDay(int month, int day, int instanceId = 0) => new(instanceId, instanceId > 0 ? "OLDSQL" : null, null, new DateOnly(2026, month, day));
+
+        private static TimeZoneInfo UK => TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "GMT Standard Time" : "Europe/London");
+
+        [TestMethod]
+        public void Day_LinesUpWithTheFirstLocalDayOfThePeriod()
+        {
+            Assert.AreEqual(0, BaselineSource.Default.DaysBack(End, TimeZoneInfo.Utc));
+            Assert.AreEqual(6, OnDay(11, 24).DaysBack(End, TimeZoneInfo.Utc));
+            Assert.AreEqual(-1, OnDay(12, 1).DaysBack(End, TimeZoneInfo.Utc), "A later day");
+            // 23:30 UTC on 30 June is already 1 July in the UK
+            Assert.AreEqual(1, OnDay(6, 30).DaysBack(new DateTime(2026, 6, 30, 23, 30, 0, DateTimeKind.Utc), UK));
+        }
+
+        [TestMethod]
+        public void DayShift_ReadsTheSameLocalHoursOnTheDay()
+        {
+            // Period 1 is a week before the window, moved by the shift
+            DateTime Start(int daysBack, TimeZoneInfo tz) => End.AddHours(-2).AddDays(-7).AddHours(PerformanceData.DayShift(End, 2, daysBack, tz).GetValueOrDefault(1));
+
+            Assert.AreEqual(0, PerformanceData.DayShift(End, 2, 7, UK).Count);
+            Assert.AreEqual(new DateTime(2026, 11, 29, 7, 0, 0), Start(1, UK));
+            Assert.AreEqual(new DateTime(2026, 11, 30, 7, 0, 0), Start(0, UK), "The same day - on another server");
+            Assert.AreEqual(new DateTime(2026, 10, 20, 6, 0, 0), Start(41, UK), "07:00 local is 06:00 UTC before the clocks went back");
+        }
+
+        [TestMethod]
+        public void Day_IsDescribedAsTheDayAndNotAMedian()
+        {
+            Assert.IsFalse(OnDay(11, 24).IsDefault);
+            Assert.AreEqual("Tue 24 Nov 2026", OnDay(11, 24).DescribeBaseline(4, TimeZoneInfo.Utc, End));
+            Assert.AreEqual("Tue 24 Nov 2026 on OLDSQL", OnDay(11, 24, 2).DescribeBaseline(4, TimeZoneInfo.Utc, End));
+            Assert.AreEqual("median of the previous 4 weeks", BaselineSource.Default.DescribeBaseline(4, TimeZoneInfo.Utc, End));
+        }
+
+        [TestMethod]
+        public void ForMedian_OneDay_UsesTheWeeksInstead()
+        {
+            var before = Before(End, 2);
+            Assert.AreSame(before, before.ForMedian(UK));
+            Assert.AreEqual(BaselineSource.Default, OnDay(11, 24).ForMedian(UK));
+            // Up to the end of the day, in local time
+            Assert.AreEqual(new BaselineSource(2, "OLDSQL", new DateTime(2026, 6, 30, 23, 0, 0)), OnDay(6, 30, 2).ForMedian(UK));
         }
     }
 }

@@ -58,7 +58,10 @@ namespace DBADash.PerformanceInsights
         public InsightWindow Window { get; init; }
         /// <summary>Hourly figures for the window and its baseline weeks.  Null when they weren't read (too long a window, or an error)</summary>
         public PerformanceData Performance { get; init; }
-        /// <summary>Where the baseline weeks in <see cref="Performance"/> came from - said in the cards</summary>
+        /// <summary>
+        /// Where the instance's baseline comes from - said in the cards.  The baseline weeks in <see cref="Performance"/> are from its
+        /// ForMedian: with one day picked, only the charts' lines use that day
+        /// </summary>
         public BaselineSource BaselineSource { get; init; } = BaselineSource.Default;
         public PerformanceInsightsContext Context { get; init; }
         public List<InsightCounter> Counters { get; init; }
@@ -244,7 +247,8 @@ namespace DBADash.PerformanceInsights
 
             // What the figures were compared with - last, as a note
             string note;
-            var baselinePeriod = input.BaselineSource.Describe(window.BaselineWeeks, input.TimeZone, window.EndUtc);
+            var source = input.BaselineSource.ForMedian(input.TimeZone);
+            var baselinePeriod = source.Describe(window.BaselineWeeks, input.TimeZone, window.EndUtc);
             // About these insights - the charts' dashed lines are the same median, drawn hour by hour
             if (!window.IsCompared)
             {
@@ -254,14 +258,17 @@ namespace DBADash.PerformanceInsights
             {
                 note = baselineWeeks == 0
                     ? $"These insights are checked against the Performance Summary thresholds only - there's no data for the same hours in the {baselinePeriod} to compare with."
-                    : $"These insights are checked against the Performance Summary thresholds only - only {Plural(baselineWeeks, "week")} of data for the same hours in the {baselinePeriod}, so there's no baseline to compare with{(input.BaselineSource.IsDefault ? " yet" : string.Empty)}.";
-                if (input.BaselineSource.IsDefault) note += " If this server replaced another, the Baseline menu can compare it with that one.";
+                    : $"These insights are checked against the Performance Summary thresholds only - only {Plural(baselineWeeks, "week")} of data for the same hours in the {baselinePeriod}, so there's no baseline to compare with{(source.IsDefault ? " yet" : string.Empty)}.";
+                if (source.IsDefault) note += " If this server replaced another, the Baseline menu can compare it with that one.";
             }
             else
             {
                 note = $"These insights compare the date range with its baseline: the median of the same time and day of the week in the {baselinePeriod}"
                     + (baselineWeeks < window.BaselineWeeks ? $" ({baselineWeeks} with data)" : string.Empty)
-                    + ", each hour weighted by how much of the range it covers. The dashed Baseline lines on the charts are the same median, hour by hour.";
+                    + ", each hour weighted by how much of the range it covers. The dashed Baseline lines on the charts are "
+                    + (input.BaselineSource.Day == null
+                        ? "the same median, hour by hour."
+                        : $"{input.BaselineSource.Describe(window.BaselineWeeks, input.TimeZone)}, hour by hour - one day doesn't show what's normal, so the insights don't use it.");
             }
             if (shown == 0)
             {

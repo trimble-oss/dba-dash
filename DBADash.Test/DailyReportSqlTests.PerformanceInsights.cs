@@ -108,6 +108,21 @@ INSERT INTO dbo.Deadlocks(InstanceID,EventTime,DeadlockHash) VALUES({oldServer},
         }
 
         [TestMethod]
+        public void PerformanceGet_BaselineDay_ReadsTheSameHoursOnThatDay()
+        {
+            var id = AddInsightInstance("PerfDay");
+            AddCpuHour(id, InsightFrom, 30);
+            AddCpuHour(id, InsightFrom.AddDays(-7), 31);
+            // Later than the week before that the shift is counted from
+            AddCpuHour(id, InsightFrom.AddDays(-3).AddHours(1), 40);
+            AddCpuHour(id, InsightFrom.AddDays(-3).AddHours(3), 99); // After the window's 3 hours
+            var source = new BaselineSource(0, null, null, DateOnly.FromDateTime(InsightFrom.AddDays(-3)));
+            var shifts = PerformanceData.DayShift(InsightTo, 3, source.DaysBack(InsightFrom, TimeZoneInfo.Utc), TimeZoneInfo.Utc);
+            var data = PerformanceDataRepository.Get(ConnectionString, id.ToString(), InsightTo, 3, 1, null, periodShiftHours: shifts);
+            CollectionAssert.AreEquivalent(new[] { (0, 0, 30.0), (1, 1, 40.0) }, data.Instances.Single().Hours.Select(h => (h.Period, h.HourOffset, h.AvgCPU!.Value)).ToList());
+        }
+
+        [TestMethod]
         public void PerformanceGet_AzureDBBaselineForAnInstance_CountsItsCPUSamplesAtTheInstancesRate()
         {
             var server = AddInsightInstance("PerfFromAzure");

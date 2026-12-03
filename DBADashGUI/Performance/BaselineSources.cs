@@ -9,8 +9,8 @@ using System.Windows.Forms;
 namespace DBADashGUI.Performance
 {
     /// <summary>
-    /// Where each instance's baseline comes from - see <see cref="BaselineSource"/>.  One choice per instance, used by every median baseline: the
-    /// Performance tab's charts and insights, the Metrics charts and Object Execution.  Kept until the app is closed.
+    /// Where each instance's baseline comes from - see <see cref="BaselineSource"/>.  One choice per instance, used by every baseline that's a median
+    /// by default: the Performance tab's charts and insights, the Metrics charts and Object Execution.  Kept until the app is closed.
     /// </summary>
     internal static class BaselineSources
     {
@@ -54,7 +54,7 @@ namespace DBADashGUI.Performance
             return true;
         }
 
-        /// <summary>The baseline weeks for a menu, e.g. "Previous 4 weeks" or "4 weeks before 20 Nov 2026 21:00 on SQL01"</summary>
+        /// <summary>The baseline weeks or day for a menu, e.g. "Previous 4 weeks" or "4 weeks before 20 Nov 2026 21:00 on SQL01"</summary>
         public static string MenuText(BaselineSource source)
         {
             var text = source.Describe(InsightWindow.DefaultBaselineWeeks, DateHelper.AppTimeZone);
@@ -62,13 +62,13 @@ namespace DBADashGUI.Performance
             return (char.ToUpperInvariant(text[0]) + text[1..]).Replace("&", "&&");
         }
 
-        /// <summary>The median baseline's item in a menu of periods to compare to</summary>
-        public static string MedianMenuText(int instanceId)
+        /// <summary>The baseline's item in a menu of periods to compare to - the median, unless a day was picked</summary>
+        public static string CompareMenuText(int instanceId)
         {
             var source = For(instanceId);
-            return source.IsDefault
-                ? "Median of last 4 weeks (same time)"
-                : $"Median of {source.Describe(InsightWindow.DefaultBaselineWeeks, DateHelper.AppTimeZone)} (same time)".Replace("&", "&&");
+            if (source.IsDefault) return "Median of last 4 weeks (same time)";
+            var median = source.Day == null ? "Median of " : string.Empty;
+            return $"{median}{source.Describe(InsightWindow.DefaultBaselineWeeks, DateHelper.AppTimeZone)} (same time)".Replace("&", "&&");
         }
     }
 
@@ -127,7 +127,9 @@ namespace DBADashGUI.Performance
             if (IsDisposed) return;
             var source = BaselineSources.For(getInstanceId());
             Text = source.IsDefault ? "Baseline" : "Baseline: " + BaselineSources.MenuText(source);
-            ToolTipText = $"Baseline: a dashed line at the median of the same hours (same time and day of the week) in the {source.Describe(InsightWindow.DefaultBaselineWeeks, DateHelper.AppTimeZone)}.\nDate ranges of up to a week only.  The arrow has where the baseline comes from."
+            var period = source.Describe(InsightWindow.DefaultBaselineWeeks, DateHelper.AppTimeZone);
+            var line = source.Day == null ? $"the median of the same hours (same time and day of the week) in the {period}" : $"the figures for the same hours on {period}";
+            ToolTipText = $"Baseline: a dashed line at {line}.\nDate ranges of up to a week only.  The arrow has where the baseline comes from."
                           + (string.IsNullOrEmpty(notes) ? string.Empty : "\n" + notes);
         }
 

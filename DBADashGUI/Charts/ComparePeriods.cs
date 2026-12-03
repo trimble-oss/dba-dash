@@ -35,7 +35,8 @@ namespace DBADashGUI.Charts
         /// The periods compared to, as (from, to) in UTC, for the period from <paramref name="from"/> to <paramref name="to"/>.
         /// Empty for None, or for an unrecognised key.  The median baseline is one period per week, at the same local time.
         /// </summary>
-        /// <param name="source">For the median baseline, where it comes from - the weeks are before its date, if it has one.  The caller reads them from its instance</param>
+        /// <param name="source">For the median baseline, where it comes from - the weeks are before its date, if it has one, or it's a day instead of the
+        /// weeks.  The caller reads them from its instance</param>
         public static List<(DateTime From, DateTime To)> Windows(string key, DateTime from, DateTime to, BaselineSource source = null)
         {
             var windows = new List<(DateTime From, DateTime To)>();
@@ -47,8 +48,12 @@ namespace DBADashGUI.Charts
                 case Baseline:
                     // An hour's move for a clock change only lines up where the chart groups by an hour or less, as it does for up to a week
                     var timeZone = to - from <= TimeSpan.FromDays(7) ? DateHelper.AppTimeZone : TimeZoneInfo.Utc;
-                    var shifts = PerformanceData.PeriodShifts(from, 0, BaselineWeeks, timeZone, (source ?? BaselineSource.Default).WeeksBack(to));
-                    for (var week = 1; week <= BaselineWeeks; week++)
+                    source ??= BaselineSource.Default;
+                    var weeks = source.Day == null ? BaselineWeeks : 1;
+                    var shifts = source.Day == null
+                        ? PerformanceData.PeriodShifts(from, 0, BaselineWeeks, timeZone, source.WeeksBack(to))
+                        : PerformanceData.DayShift(from, 0, source.DaysBack(from, DateHelper.AppTimeZone), timeZone);
+                    for (var week = 1; week <= weeks; week++)
                     {
                         var start = from.AddDays(-7 * week).AddHours(shifts.GetValueOrDefault(week));
                         windows.Add((start, start + (to - from)));
