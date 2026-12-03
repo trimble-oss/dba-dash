@@ -22,20 +22,21 @@ namespace DBADashGUI.Performance
 
         private static readonly ConcurrentDictionary<string, (DateTime Created, Lazy<Task<PerformanceData>> Data)> Cache = new();
 
-        /// <summary>The hours read for the global date range, and where their baseline comes from - see <see cref="CurrentWindow"/></summary>
+        /// <summary>The hours read for a date range, and where their baseline comes from - see <see cref="WindowFor"/></summary>
         internal sealed record BaselineWindow(InsightWindow Window, HashSet<(int Period, int HourOffset)> IncludedHours, Dictionary<int, int> PeriodShiftHours, BaselineSource Source);
 
         /// <summary>
-        /// The window for the global date range, with the hours its time of day and day of week filters keep (null: all), and each baseline
+        /// The window for a date range, with the hours the global time of day and day of week filters keep (null: all), and each baseline
         /// week's shift for a clock change in the app's time zone, so it covers the same local hours - and further back, where the instance's
         /// baseline is from before a date
         /// </summary>
+        /// <param name="range">The dates the data it's shown with was loaded for - the global range may have moved on since</param>
         /// <param name="medianOnly">For what needs the median of the weeks - the insights - even where the charts' lines are from one day</param>
-        public static BaselineWindow CurrentWindow(int instanceId, bool medianOnly = false)
+        public static BaselineWindow WindowFor(int instanceId, (DateTime FromUtc, DateTime ToUtc) range, bool medianOnly = false)
         {
             var source = BaselineSources.For(instanceId);
             if (medianOnly) source = source.ForMedian(DateHelper.AppTimeZone);
-            var window = InsightWindow.For(DateRange.FromUTC, DateRange.ToUTC, source.Day == null ? InsightWindow.DefaultBaselineWeeks : 1);
+            var window = InsightWindow.For(range.FromUtc, range.ToUtc, source.Day == null ? InsightWindow.DefaultBaselineWeeks : 1);
             var shifts = source.Day == null
                 ? PerformanceData.PeriodShifts(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone, source.WeeksBack(window.StartUtc, window.EndUtc, DateHelper.AppTimeZone))
                 : PerformanceData.DayShift(window.EndUtc, window.Hours, source.DaysBack(window.FromUtc, DateHelper.AppTimeZone), DateHelper.AppTimeZone);
@@ -174,10 +175,10 @@ namespace DBADashGUI.Performance
             return button;
         }
 
-        /// <summary>The baseline line for an instance and the global date range, or null when it's not compared or can't be read</summary>
-        public static async Task<ChartOverlayData> BaselineOverlayAsync(int instanceId, Func<PerformanceHour, double?> value)
+        /// <summary>The baseline line for an instance and date range, or null when it's not compared or can't be read</summary>
+        public static async Task<ChartOverlayData> BaselineOverlayAsync(int instanceId, (DateTime FromUtc, DateTime ToUtc) range, Func<PerformanceHour, double?> value)
         {
-            var w = CurrentWindow(instanceId);
+            var w = WindowFor(instanceId, range);
             if (!w.Window.IsCompared || instanceId <= 0) return null;
             try
             {
@@ -196,11 +197,11 @@ namespace DBADashGUI.Performance
     /// <summary>The Performance tab's insight cards - see <see cref="PerformanceInsightBuilder"/></summary>
     internal static class PerformanceInsightsProvider
     {
-        public static async Task<List<Insight>> GetAsync(DBADashContext context, CancellationToken ct)
+        public static async Task<List<Insight>> GetAsync(DBADashContext context, (DateTime FromUtc, DateTime ToUtc) range, CancellationToken ct)
         {
             var instanceId = context?.InstanceID ?? 0;
             if (instanceId <= 0) return null;
-            var w = PerformanceBaselineCache.CurrentWindow(instanceId, medianOnly: true);
+            var w = PerformanceBaselineCache.WindowFor(instanceId, range, medianOnly: true);
             var source = BaselineSources.For(instanceId);
             var window = w.Window;
             var connectionString = Common.ConnectionString;
@@ -292,6 +293,13 @@ namespace DBADashGUI.Performance
         private readonly Dictionary<string, ChartOverlayData> overlays = new();
         private int refresh;
         private int instanceId;
+        private (DateTime FromUtc, DateTime ToUtc)? loadedRange;
+
+        /// <summary>
+        /// The dates the chart's data was loaded for, which its lines are read for and its axis should show.  Not the global date range, as a
+        /// relative one moves on while the chart keeps the data it has.
+        /// </summary>
+        public (DateTime FromUtc, DateTime ToUtc) LoadedRange => loadedRange ?? DateRange.Current;
 
         /// <summary>For a change made elsewhere - the lines turned on or off, or the baseline's source</summary>
         private readonly RefreshWhenShown refreshWhenShown;
@@ -318,13 +326,19 @@ namespace DBADashGUI.Performance
         /// <summary>Call when the chart starts loading new data: the lines for the old data are dropped and any still loading ignored</summary>
         public void Reset()
         {
-            refresh++;
-            overlays.Clear();
+            DropLines();
+            loadedRange = DateRange.Current;
             linesOutOfDate = false;
             refreshWhenShown.Refreshed();
         }
 
-        /// <summary>Read the lines for the instance and the global date range, and redraw the chart when they're ready</summary>
+        private void DropLines()
+        {
+            refresh++;
+            overlays.Clear();
+        }
+
+        /// <summary>Read the lines for the instance and the dates the chart's data is for, and redraw the chart when they're ready</summary>
         public async void Load(int instance) => await LoadAsync(instance, renderWithoutLines: false);
 
         /// <param name="renderWithoutLines">Redraw the chart even where there are no lines to add - it's showing ones that no longer apply</param>
@@ -340,7 +354,7 @@ namespace DBADashGUI.Performance
             var loaded = new Dictionary<string, ChartOverlayData>();
             foreach (var (key, value) in lines)
             {
-                var overlay = await PerformanceBaselineCache.BaselineOverlayAsync(instance, value);
+                var overlay = await PerformanceBaselineCache.BaselineOverlayAsync(instance, LoadedRange, value);
                 if (current != refresh || owner.IsDisposed) return;
                 if (overlay != null) loaded[key] = overlay;
             }
@@ -366,7 +380,8 @@ namespace DBADashGUI.Performance
         private void SourceChanged(int instance)
         {
             if (owner.IsDisposed || instance != instanceId) return;
-            Reset();
+            // Leaves a redraw that's waiting for the chart to be shown - the lines being turned off, say
+            DropLines();
             linesOutOfDate = true;
             if (Button.Checked && applies()) refreshWhenShown.Request();
         }

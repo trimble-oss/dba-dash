@@ -250,6 +250,9 @@ namespace DBADashGUI.CustomReports
         /// <summary>The run of <see cref="CustomReport.InsightsProvider"/> in progress - cancelled when another starts</summary>
         private CancellationTokenSource insightsCts;
 
+        /// <summary>The dates the report was last refreshed for, so cards loaded again on their own match the charts</summary>
+        private (DateTime FromUtc, DateTime ToUtc) insightsRange;
+
         /// <summary>
         /// Run the report's <see cref="CustomReport.InsightsProvider"/>, if it has one, and show its cards when they're ready.  Started with the
         /// refresh, on the UI thread, so whatever the provider starts before its first await - the Performance tab's detailed read - is under
@@ -273,7 +276,7 @@ namespace DBADashGUI.CustomReports
             List<Insight> insights;
             try
             {
-                insights = await provider(ctx, cts.Token);
+                insights = await provider(ctx, insightsRange, cts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -1322,6 +1325,7 @@ namespace DBADashGUI.CustomReports
                 }
                 IsMessageInProgress = true;
                 // Before the report's own load, so anything the provider reads that the charts also need is already under way
+                insightsRange = Performance.DateRange.Current;
                 LoadProviderInsights();
                 // Pass the CTS instance so the repository runner can dispose the exact CTS it used when it completes
                 Task.Run(() => { _ = RefreshDataRepository(newCts); });

@@ -247,9 +247,13 @@ namespace DBADashGUI.Performance
 
         public void SetContext(DBADashContext context) => SetContext(context, false);
 
+        /// <summary>The instances the data is for.  Show Hidden changes them for the same context.</summary>
+        private HashSet<int> loadedInstanceIDs;
+
         public void SetContext(DBADashContext context, bool forceRefresh)
         {
-            if (!forceRefresh && context == CurrentContext) return; // Going back to the tab keeps the data, scroll position and selection
+            // Going back to the tab keeps the data, scroll position and selection
+            if (!forceRefresh && context == CurrentContext && loadedInstanceIDs?.SetEquals(context.InstanceIDs) == true) return;
             CurrentContext = context;
             // Hide menu items that are not applicable when an individual object is selected
             lblSearch.Visible = ObjectID <= 0;
@@ -262,6 +266,7 @@ namespace DBADashGUI.Performance
         public void RefreshData()
         {
             baselineRefresh.Refreshed();
+            loadedInstanceIDs = CurrentContext?.InstanceIDs;
             if (CompareBaseline)
             {
                 ts4WeekBaseline.Text = BaselineSources.CompareMenuText(InstanceID);
