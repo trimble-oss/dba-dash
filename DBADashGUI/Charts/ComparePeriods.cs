@@ -1,3 +1,5 @@
+using DBADash.DailyReport;
+using DBADash.PerformanceInsights;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,9 +33,10 @@ namespace DBADashGUI.Charts
 
         /// <summary>
         /// The periods compared to, as (from, to) in UTC, for the period from <paramref name="from"/> to <paramref name="to"/>.
-        /// Empty for None, or for an unrecognised key.  The median baseline is one period per week.
+        /// Empty for None, or for an unrecognised key.  The median baseline is one period per week, at the same local time.
         /// </summary>
-        public static List<(DateTime From, DateTime To)> Windows(string key, DateTime from, DateTime to)
+        /// <param name="source">For the median baseline, where it comes from - the weeks are before its date, if it has one.  The caller reads them from its instance</param>
+        public static List<(DateTime From, DateTime To)> Windows(string key, DateTime from, DateTime to, BaselineSource source = null)
         {
             var windows = new List<(DateTime From, DateTime To)>();
             switch (key)
@@ -42,9 +45,13 @@ namespace DBADashGUI.Charts
                     windows.Add((from - (to - from), from));
                     break;
                 case Baseline:
+                    // An hour's move for a clock change only lines up where the chart groups by an hour or less, as it does for up to a week
+                    var timeZone = to - from <= TimeSpan.FromDays(7) ? DateHelper.AppTimeZone : TimeZoneInfo.Utc;
+                    var shifts = PerformanceData.PeriodShifts(from, 0, BaselineWeeks, timeZone, (source ?? BaselineSource.Default).WeeksBack(to));
                     for (var week = 1; week <= BaselineWeeks; week++)
                     {
-                        windows.Add((from.AddDays(-7 * week), to.AddDays(-7 * week)));
+                        var start = from.AddDays(-7 * week).AddHours(shifts.GetValueOrDefault(week));
+                        windows.Add((start, start + (to - from)));
                     }
                     break;
                 default:

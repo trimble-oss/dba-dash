@@ -5,11 +5,15 @@ CREATE PROC dbo.DailyReport_Performance_Get(
 	@Hours VARCHAR(MAX)=NULL, /* "period:hour offset,..." - the hours the report counts (e.g. 09:00-17:00 local).  NULL: all of them */
 	@WindowHours SMALLINT=24, /* Whole hours before @ToDate.  At most 168 (a week) with baseline weeks - a longer window would overlap the week before it */
 	/*	"period:minutes,..." - moves a baseline period by whole hours from exactly 7 days per week, so it covers the same local hours as the
-		window when a clock change falls between them (e.g. "1:60,2:60").  Worked out by the caller, which knows the time zone.  NULL: none */
+		window when a clock change falls between them (e.g. "1:60,2:60"), or is further back, for a baseline from before a date.  Worked out by
+		the caller, which knows the time zone.  NULL: none */
 	@PeriodShiftMins VARCHAR(MAX)=NULL,
 	/*	0 reads only what the charts' baseline lines need - CPU, IO and total waits by hour - and returns the wait types result set empty and
 		no blocking, deadlocks or slow queries in the hours */
-	@Detail BIT=1
+	@Detail BIT=1,
+	/*	Read the baseline periods from this instance instead - the server a new one replaced, say.  The rows are still returned as the instance
+		they're the baseline for.  NULL: each instance's own history */
+	@BaselineInstanceID INT=NULL
 )
 AS
 /*
@@ -111,6 +115,38 @@ WHERE CHARINDEX(':', value) > 1
 AND TRY_CAST(LEFT(value, CHARINDEX(':', value) - 1) AS TINYINT) IS NOT NULL
 AND TRY_CAST(SUBSTRING(value, CHARINDEX(':', value) + 1, 10) AS INT) IS NOT NULL
 
+/* What to read for each instance and period: the window from the instance itself, and the baseline from @BaselineInstanceID if there is one */
+CREATE TABLE #Reads(
+	InstanceID INT NOT NULL, /* The instance the figures are returned for */
+	Period TINYINT NOT NULL,
+	SourceInstanceID INT NOT NULL, /* The instance they're read from */
+	IsAzureDB BIT NOT NULL, /* The source */
+	/*	Azure DB has a CPU sample every 15 seconds and other instances one a minute.  A source of the other kind has its samples counted at the
+		instance's rate, as the caller takes a full hour's samples to be the same throughout */
+	SampleMultiplier TINYINT NOT NULL,
+	SampleDivisor TINYINT NOT NULL,
+	FromDate DATETIME2(3) NOT NULL,
+	ToDate DATETIME2(3) NOT NULL,
+	FromDate2 DATETIME2(2) NOT NULL,
+	ToDate2 DATETIME2(2) NOT NULL,
+	PRIMARY KEY(InstanceID, Period)
+)
+INSERT INTO #Reads(InstanceID,Period,SourceInstanceID,IsAzureDB,SampleMultiplier,SampleDivisor,FromDate,ToDate,FromDate2,ToDate2)
+SELECT T.InstanceID,
+	P.Period,
+	S.InstanceID,
+	A.IsAzureDB,
+	CASE WHEN T.IsAzureDB = 1 AND A.IsAzureDB = 0 THEN 4 ELSE 1 END,
+	CASE WHEN T.IsAzureDB = 0 AND A.IsAzureDB = 1 THEN 4 ELSE 1 END,
+	P.FromDate,
+	P.ToDate,
+	P.FromDate2,
+	P.ToDate2
+FROM #Instances T
+CROSS JOIN #Periods P
+JOIN dbo.Instances S ON S.InstanceID = CASE WHEN P.Period = 0 THEN T.InstanceID ELSE ISNULL(@BaselineInstanceID,T.InstanceID) END
+CROSS APPLY (SELECT CAST(CASE WHEN S.EngineEdition = 5 THEN 1 ELSE 0 END AS BIT) AS IsAzureDB) A
+
 SELECT T.InstanceID,
 	I.InstanceDisplayName,
 	T.IsAzureDB
@@ -149,38 +185,36 @@ CREATE TABLE #Hourly(
 )
 
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,AvgCPU,MaxCPU,HighCPUSamples,CPUSamples)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,C.EventTime),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,C.EventTime),
 	SUM(C.SumTotalCPU)*1.0 / NULLIF(SUM(C.SampleCount),0),
 	MAX(C.MaxTotalCPU),
 	/* Samples at 80% or more (the histogram buckets are 10% wide, CPU90 is 80-90%) and all samples, so the caller can work out time at high CPU */
-	SUM(ISNULL(C.CPU90,0)+ISNULL(C.CPU100,0)),
-	SUM(C.SampleCount)
-FROM #Instances T
-CROSS JOIN #Periods P
+	SUM(ISNULL(C.CPU90,0)+ISNULL(C.CPU100,0)) * MAX(T.SampleMultiplier),
+	SUM(C.SampleCount) * MAX(T.SampleMultiplier)
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.CPU_60MIN C WITH (FORCESEEK(PK_CPU_60MIN(InstanceID,EventTime)))
-			WHERE C.InstanceID = T.InstanceID AND C.EventTime >= P.FromDate AND C.EventTime < P.ToDate) C
+			WHERE C.InstanceID = T.SourceInstanceID AND C.EventTime >= T.FromDate AND C.EventTime < T.ToDate) C
 WHERE T.IsAzureDB = 0
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,C.EventTime)
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,C.EventTime)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 /* Azure DB CPU comes from the resource stats rollup as dbo.CPU isn't collected for it */
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,AvgCPU,MaxCPU,HighCPUSamples,CPUSamples)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,A.end_time),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,A.end_time),
 	AVG(A.avg_cpu_percent*1.0),
 	MAX(A.max_cpu_percent),
-	SUM(A.CPU90+A.CPU100),
-	SUM(A.CPU10+A.CPU20+A.CPU30+A.CPU40+A.CPU50+A.CPU60+A.CPU70+A.CPU80+A.CPU90+A.CPU100)
-FROM #Instances T
-CROSS JOIN #Periods P
+	SUM(A.CPU90+A.CPU100) / MAX(T.SampleDivisor),
+	SUM(A.CPU10+A.CPU20+A.CPU30+A.CPU40+A.CPU50+A.CPU60+A.CPU70+A.CPU80+A.CPU90+A.CPU100) / MAX(T.SampleDivisor)
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.AzureDBResourceStats_60MIN A WITH (FORCESEEK(PK_AzureDBResourceStats_60MIN(InstanceID,end_time)))
-			WHERE A.InstanceID = T.InstanceID AND A.end_time >= P.FromDate AND A.end_time < P.ToDate) A
+			WHERE A.InstanceID = T.SourceInstanceID AND A.end_time >= T.FromDate AND A.end_time < T.ToDate) A
 WHERE T.IsAzureDB = 1
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,A.end_time)
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,A.end_time)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 /* Instance totals are the rows for database, file and drive -1, -1, '*' */
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,Reads,Writes,ReadStallMs,WriteStallMs,ReadBytes,WriteBytes,IOSampleMs)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate2,S.SnapshotDate),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate2,S.SnapshotDate),
 	SUM(S.num_of_reads),
 	SUM(S.num_of_writes),
 	SUM(S.io_stall_read_ms),
@@ -188,64 +222,59 @@ SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate2,S.SnapshotDate),
 	SUM(S.num_of_bytes_read),
 	SUM(S.num_of_bytes_written),
 	SUM(S.sample_ms_diff)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.DBIOStats_60MIN S WITH (FORCESEEK(PK_IOStats_60MIN(InstanceID,DatabaseID,FileID,Drive,SnapshotDate)))
-			WHERE S.InstanceID = T.InstanceID AND S.DatabaseID = -1 AND S.FileID = -1 AND S.Drive = '*'
-			AND S.SnapshotDate >= P.FromDate2 AND S.SnapshotDate < P.ToDate2) S
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate2,S.SnapshotDate)
+			WHERE S.InstanceID = T.SourceInstanceID AND S.DatabaseID = -1 AND S.FileID = -1 AND S.Drive = '*'
+			AND S.SnapshotDate >= T.FromDate2 AND S.SnapshotDate < T.ToDate2) S
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate2,S.SnapshotDate)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,WaitMs,CriticalWaitMs,LockWaitMs,WaitSampleMs)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate2,W.SnapshotDate),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate2,W.SnapshotDate),
 	SUM(CASE WHEN WT.IsExcluded = 0 THEN W.wait_time_ms ELSE 0 END),
 	SUM(CASE WHEN WT.IsCriticalWait = 1 THEN W.wait_time_ms ELSE 0 END),
 	SUM(CASE WHEN WT.WaitType LIKE 'LCK%' THEN W.wait_time_ms ELSE 0 END),
 	/* Every wait type in an hour has the hour's sample time */
 	MAX(W.sample_ms_diff)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.Waits_60MIN W WITH (FORCESEEK(PK_Waits_60MIN(InstanceID,SnapshotDate)))
-			WHERE W.InstanceID = T.InstanceID AND W.SnapshotDate >= P.FromDate2 AND W.SnapshotDate < P.ToDate2) W
+			WHERE W.InstanceID = T.SourceInstanceID AND W.SnapshotDate >= T.FromDate2 AND W.SnapshotDate < T.ToDate2) W
 JOIN dbo.WaitType WT ON WT.WaitTypeID = W.WaitTypeID
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate2,W.SnapshotDate)
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate2,W.SnapshotDate)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 IF @Detail = 1
 BEGIN
 
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,BlockingSnapshots,MaxBlockedSessions,MaxBlockedWaitMs)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,B.SnapshotDateUTC),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,B.SnapshotDateUTC),
 	COUNT(*),
 	MAX(B.BlockedSessionCount),
 	MAX(B.BlockedWaitTime)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.BlockingSnapshotSummary B WITH (FORCESEEK(IX_BlockingSnapshotSummary_InstanceID_SnapshotDate(InstanceID,SnapshotDateUTC)))
-			WHERE B.InstanceID = T.InstanceID AND B.SnapshotDateUTC >= P.FromDate AND B.SnapshotDateUTC < P.ToDate) B
+			WHERE B.InstanceID = T.SourceInstanceID AND B.SnapshotDateUTC >= T.FromDate AND B.SnapshotDateUTC < T.ToDate) B
 WHERE B.BlockedSessionCount > 0
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,B.SnapshotDateUTC)
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,B.SnapshotDateUTC)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,Deadlocks)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,D.EventTime),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,D.EventTime),
 	COUNT(*)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.Deadlocks D WITH (FORCESEEK(PK_Deadlocks(InstanceID,EventTime)))
-			WHERE D.InstanceID = T.InstanceID AND D.EventTime >= P.FromDate AND D.EventTime < P.ToDate) D
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,D.EventTime)
+			WHERE D.InstanceID = T.SourceInstanceID AND D.EventTime >= T.FromDate AND D.EventTime < T.ToDate) D
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,D.EventTime)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 INSERT INTO #Hourly(InstanceID,Period,HourOffset,SlowQueries,FailedSlowQueries)
-SELECT T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,Q.timestamp),
+SELECT T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,Q.timestamp),
 	COUNT(*),
 	SUM(CASE WHEN Q.result <> '0 - OK' THEN 1 ELSE 0 END)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.SlowQueries Q WITH (FORCESEEK(PK_SlowQueries(InstanceID,timestamp)))
-			WHERE Q.InstanceID = T.InstanceID AND Q.timestamp >= P.FromDate AND Q.timestamp < P.ToDate) Q
-GROUP BY T.InstanceID, P.Period, DATEDIFF(hh,P.FromDate,Q.timestamp)
+			WHERE Q.InstanceID = T.SourceInstanceID AND Q.timestamp >= T.FromDate AND Q.timestamp < T.ToDate) Q
+GROUP BY T.InstanceID, T.Period, DATEDIFF(hh,T.FromDate,Q.timestamp)
 OPTION(NO_PERFORMANCE_SPOOL)
 
 END
@@ -289,15 +318,14 @@ CREATE TABLE #WaitTypes(
 )
 IF @Detail = 1
 INSERT INTO #WaitTypes(InstanceID,Period,WaitTypeID,WaitMs)
-SELECT T.InstanceID, P.Period, W.WaitTypeID,
+SELECT T.InstanceID, T.Period, W.WaitTypeID,
 	SUM(W.wait_time_ms)
-FROM #Instances T
-CROSS JOIN #Periods P
+FROM #Reads T
 CROSS APPLY (SELECT TOP (2147483647) * FROM dbo.Waits_60MIN W WITH (FORCESEEK(PK_Waits_60MIN(InstanceID,SnapshotDate)))
-			WHERE W.InstanceID = T.InstanceID AND W.SnapshotDate >= P.FromDate2 AND W.SnapshotDate < P.ToDate2) W
+			WHERE W.InstanceID = T.SourceInstanceID AND W.SnapshotDate >= T.FromDate2 AND W.SnapshotDate < T.ToDate2) W
 /* Applied after the seek, so it doesn't change how the rows are read */
-WHERE (@Hours IS NULL OR EXISTS(SELECT 1 FROM #IncludedHours H WHERE H.Period = P.Period AND H.HourOffset = DATEDIFF(hh, P.FromDate2, W.SnapshotDate)))
-GROUP BY T.InstanceID, P.Period, W.WaitTypeID
+WHERE (@Hours IS NULL OR EXISTS(SELECT 1 FROM #IncludedHours H WHERE H.Period = T.Period AND H.HourOffset = DATEDIFF(hh, T.FromDate2, W.SnapshotDate)))
+GROUP BY T.InstanceID, T.Period, W.WaitTypeID
 OPTION(NO_PERFORMANCE_SPOOL)
 
 ;WITH ranked AS (

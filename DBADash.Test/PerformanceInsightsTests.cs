@@ -114,6 +114,24 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void BaselineFromAnotherServer_IsNamedInTheSummary()
+        {
+            var w = InsightWindow.For(From, To);
+            List<PerformanceInsightItem> Cards(int weeks, BaselineSource source) => PerformanceInsightBuilder.Build(new PerformanceInsightsInput
+            {
+                InstanceID = InstanceID,
+                Window = w,
+                Performance = Data(w, weeks),
+                BaselineSource = source,
+                NowUtc = Now
+            });
+            var old = new BaselineSource(2, "OLDSQL", From.AddDays(-10));
+            StringAssert.Contains(Cards(4, old).Single().Text, "in the 4 weeks before 30 Oct 2026 09:00 on OLDSQL");
+            StringAssert.Contains(Cards(0, BaselineSource.Default).Single().Text, "Baseline menu", "A new server is pointed to it");
+            Assert.IsFalse(Cards(0, old).Single().Text.Contains("Baseline menu"));
+        }
+
+        [TestMethod]
         public void CPUAboveBaseline_IsAWarningWithAZoomToTheWorstHour()
         {
             var w = InsightWindow.For(From, To);

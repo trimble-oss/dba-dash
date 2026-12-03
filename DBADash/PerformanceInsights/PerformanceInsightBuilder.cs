@@ -58,6 +58,8 @@ namespace DBADash.PerformanceInsights
         public InsightWindow Window { get; init; }
         /// <summary>Hourly figures for the window and its baseline weeks.  Null when they weren't read (too long a window, or an error)</summary>
         public PerformanceData Performance { get; init; }
+        /// <summary>Where the baseline weeks in <see cref="Performance"/> came from - said in the cards</summary>
+        public BaselineSource BaselineSource { get; init; } = BaselineSource.Default;
         public PerformanceInsightsContext Context { get; init; }
         public List<InsightCounter> Counters { get; init; }
         public DateTime NowUtc { get; init; } = DateTime.UtcNow;
@@ -242,6 +244,7 @@ namespace DBADash.PerformanceInsights
 
             // What the figures were compared with - last, as a note
             string note;
+            var baselinePeriod = input.BaselineSource.Describe(window.BaselineWeeks, input.TimeZone, window.EndUtc);
             // About these insights - the charts' dashed lines are the same median, drawn hour by hour
             if (!window.IsCompared)
             {
@@ -250,12 +253,13 @@ namespace DBADash.PerformanceInsights
             else if (!enoughBaseline)
             {
                 note = baselineWeeks == 0
-                    ? $"These insights are checked against the Performance Summary thresholds only - there's no data for the same hours in the previous {Plural(window.BaselineWeeks, "week")} to compare with."
-                    : $"These insights are checked against the Performance Summary thresholds only - only {Plural(baselineWeeks, "week")} of data for the same hours in the previous {Plural(window.BaselineWeeks, "week")}, so there's no baseline to compare with yet.";
+                    ? $"These insights are checked against the Performance Summary thresholds only - there's no data for the same hours in the {baselinePeriod} to compare with."
+                    : $"These insights are checked against the Performance Summary thresholds only - only {Plural(baselineWeeks, "week")} of data for the same hours in the {baselinePeriod}, so there's no baseline to compare with{(input.BaselineSource.IsDefault ? " yet" : string.Empty)}.";
+                if (input.BaselineSource.IsDefault) note += " If this server replaced another, the Baseline menu can compare it with that one.";
             }
             else
             {
-                note = $"These insights compare the date range with its baseline: the median of the same time and day of the week in the previous {Plural(window.BaselineWeeks, "week")}"
+                note = $"These insights compare the date range with its baseline: the median of the same time and day of the week in the {baselinePeriod}"
                     + (baselineWeeks < window.BaselineWeeks ? $" ({baselineWeeks} with data)" : string.Empty)
                     + ", each hour weighted by how much of the range it covers. The dashed Baseline lines on the charts are the same median, hour by hour.";
             }

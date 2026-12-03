@@ -77,7 +77,13 @@ namespace DBADashGUI.CustomReports
             insightsPanel.VisibleChanged += (_, _) => UpdateMinimumChartHeight();
             tsInsights.Click += (_, _) => ToggleInsightsCollapsed();
             // The charts follow the shared setting themselves, so there's nothing more to do here when it changes
-            tsBaseline = PerformanceBaselineCache.CreateBaselineButton(() => { });
+            tsBaseline = PerformanceBaselineCache.CreateBaselineButton(() => context?.InstanceID ?? 0, () => { });
+            // The charts follow a change of baseline source too, but the insights are this view's.  Before the charts, as they were created after
+            // this, so the insights' detailed read is under way when they ask for theirs
+            BaselineSources.OnChanged(tsBaseline, instanceId =>
+            {
+                if (!IsDisposed && Report?.ShowBaselineToggle == true && context?.InstanceID == instanceId) LoadProviderInsights();
+            });
             tsBaseline.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
             tsBaseline.Margin = new Padding(8, 1, 0, 2);
             tsBaseline.Visible = false;
@@ -104,7 +110,7 @@ namespace DBADashGUI.CustomReports
         };
 
         /// <summary>Baseline lines on or off for all the report's charts - see <see cref="CustomReport.ShowBaselineToggle"/></summary>
-        private ToolStripButton tsBaseline;
+        private BaselineButton tsBaseline;
 
         /// <summary>The insights shown, kept so Show can put the cards back without running anything</summary>
         private List<Insight> currentInsights;
@@ -1287,6 +1293,7 @@ namespace DBADashGUI.CustomReports
             // Called for every refresh path, including the initial auto-load from SetContext.
             ApplyStatusFilterParams();
             tsBaseline.Visible = Report?.ShowBaselineToggle == true;
+            tsBaseline.UpdateSource();
             OnBeforeRefresh();
             BeforeRefresh?.Invoke(this, EventArgs.Empty);
 

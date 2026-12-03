@@ -1,4 +1,5 @@
-﻿using DBADashGUI.Charts;
+﻿using DBADash.PerformanceInsights;
+using DBADashGUI.Charts;
 using DBADashGUI.Theme;
 using System.Collections.Generic;
 using LiveChartsCore;
@@ -40,6 +41,23 @@ namespace DBADashGUI.Performance
                 item.Click += TsCompare_Click;
                 tsCompare.DropDownItems.Add(item);
             }
+            tsCompare.DropDownItems.Add(tsBaselineSource);
+            tsBaselineSource.Click += (_, _) =>
+            {
+                if (BaselineSources.Pick(FindForm(), InstanceID)) SelectCompare(ComparePeriods.Baseline);
+            };
+            // The median baseline says where it comes from, which depends on the instance
+            tsCompare.DropDownOpening += (_, _) =>
+            {
+                UpdateCompareMenuChecked();
+                tsBaselineSource.Enabled = InstanceID > 0;
+            };
+            BaselineSources.OnChanged(this, instanceId =>
+            {
+                if (IsDisposed || instanceId != InstanceID || compareSelection != ComparePeriods.Baseline) return;
+                UpdateCompareMenuChecked();
+                RefreshData();
+            });
             tsCompare.DropDownItems.Add(new ToolStripSeparator());
             tsCompareAverage.Click += TsCompareAverage_Click;
             tsCompare.DropDownItems.Add(tsCompareAverage);
@@ -49,6 +67,7 @@ namespace DBADashGUI.Performance
         }
 
         private readonly ToolStripDropDownButton tsCompare = new() { Image = Properties.Resources.Baseline_16x, ImageTransparentColor = System.Drawing.Color.Magenta, DisplayStyle = ToolStripItemDisplayStyle.Image };
+        private readonly ToolStripMenuItem tsBaselineSource = new("Median from Another Server or Date...");
         private readonly ToolStripMenuItem tsCompareAverage = new("Show Baseline as Average") { CheckOnClick = true };
 
         /// <summary>The Compare To selection, kept with the chart's metric so it's saved with the view - see <see cref="CreateCompareMenu"/></summary>
@@ -58,9 +77,10 @@ namespace DBADashGUI.Performance
         private void UpdateCompareMenuChecked()
         {
             if (tsCompare == null || tsCompareAverage == null) return;
-            foreach (var item in tsCompare.DropDownItems.OfType<ToolStripMenuItem>().Where(m => m != tsCompareAverage))
+            foreach (var item in tsCompare.DropDownItems.OfType<ToolStripMenuItem>().Where(m => m != tsCompareAverage && m != tsBaselineSource))
             {
                 item.Checked = (string)item.Tag == compareSelection;
+                if ((string)item.Tag == ComparePeriods.Baseline) item.Text = BaselineSources.MedianMenuText(InstanceID);
             }
             tsCompare.Text = compareSelection == ComparePeriods.None ? "Baseline" : "Baseline: " + tsCompare.DropDownItems.OfType<ToolStripMenuItem>().FirstOrDefault(m => m.Checked)?.Text;
             tsCompareAverage.Checked = Metric.CompareAverage;
@@ -71,9 +91,11 @@ namespace DBADashGUI.Performance
 
         private TimeSpan defaultAnimationSpeed;
 
-        private void TsCompare_Click(object sender, EventArgs e)
+        private void TsCompare_Click(object sender, EventArgs e) => SelectCompare((string)((ToolStripMenuItem)sender).Tag);
+
+        private void SelectCompare(string selection)
         {
-            Metric.CompareSelection = (string)((ToolStripMenuItem)sender).Tag;
+            Metric.CompareSelection = selection;
             UpdateCompareMenuChecked();
             RefreshData();
         }
@@ -423,22 +445,25 @@ namespace DBADashGUI.Performance
             }
             var from = EffectiveFrom;
             var to = EffectiveTo;
-            var windows = ComparePeriods.Windows(compareSelection, from, to);
-            var windowFetches = windows.Select(w => Task.Run(() => FetchCounters(counterIds, w.From, w.To))).ToArray();
-            var viewedFetch = Task.Run(() => FetchCounters(counterIds, from, to));
+            // The median baseline can come from another instance or an earlier date.  The other periods are always this instance's
+            var source = compareSelection == ComparePeriods.Baseline ? BaselineSources.For(InstanceID) : BaselineSource.Default;
+            var viewedInstanceId = InstanceID;
+            var windows = ComparePeriods.Windows(compareSelection, from, to, source);
+            var windowFetches = windows.Select(w => Task.Run(() => FetchCounters(source.InstanceFor(viewedInstanceId), counterIds, w.From, w.To))).ToArray();
+            var viewedFetch = Task.Run(() => FetchCounters(viewedInstanceId, counterIds, from, to));
 
             var windowTables = await Task.WhenAll(windowFetches);
             var periods = windows.Zip(windowTables, (w, table) => (table, from - w.From)).ToList();
             return (await viewedFetch, periods);
         }
 
-        private DataTable FetchCounters(DataTable counterIds, DateTime from, DateTime to)
+        private DataTable FetchCounters(int instanceId, DataTable counterIds, DateTime from, DateTime to)
         {
             using var cn = new SqlConnection(Common.ConnectionString);
             cn.Open();
             DataTable dt = new();
             using var cmd = new SqlCommand("dbo.PerformanceCounter_Get", cn) { CommandType = CommandType.StoredProcedure };
-            cmd.Parameters.AddWithValue("InstanceID", InstanceID);
+            cmd.Parameters.AddWithValue("InstanceID", instanceId);
             cmd.Parameters.AddWithValue("FromDate", from);
             cmd.Parameters.AddWithValue("ToDate", to);
             cmd.Parameters.AddWithValue("CounterIDs", counterIds);

@@ -19,7 +19,8 @@
 	@DaysOfWeek IDs READONLY, /* e.g. 1=Monday. exclude weekends:  1,2,3,4,5.  Filter applied in local timezone (@UTCOffset) */
 	@Hours IDs READONLY, /* e.g. 9 to 5 :  9,10,11,12,13,14,15,16. Filter applied in local timezone (@UTCOffset)*/
 	@Top INT=10,
-	@IncludeOther BIT=1
+	@IncludeOther BIT=1,
+	@IncludeInactiveDatabases BIT=0 /* Dropped databases too - for a baseline from before a database was moved to another server */
 )
 AS
 SET NOCOUNT ON
@@ -172,7 +173,7 @@ BEGIN
 		FROM #Scope T
 		JOIN dbo.Databases D ON D.InstanceID = T.InstanceID
 		JOIN dbo.DBObjects O ON O.DatabaseID = D.DatabaseID
-		WHERE D.IsActive = 1
+		WHERE (D.IsActive = 1 OR @IncludeInactiveDatabases = 1)
 		AND (@DatabaseID IS NULL OR D.DatabaseID = @DatabaseID)
 		AND (@ObjectName IS NULL OR O.ObjectName = @ObjectName)
 		AND (@ObjectID IS NULL OR O.ObjectID = @ObjectID)
@@ -224,7 +225,7 @@ BEGIN
 	GROUP BY DG.DateGroup, F.ObjectID
 	OPTION (RECOMPILE);
 
-	IF @FilterObjects = 0
+	IF @FilterObjects = 0 AND @IncludeInactiveDatabases = 0
 	BEGIN
 		/* Objects in inactive databases.  Checked once per object rather than once per row */
 		DELETE A

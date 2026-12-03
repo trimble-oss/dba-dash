@@ -73,6 +73,86 @@ VALUES({id},{Sql(InsightFrom.AddDays(-7).AddHours(-1))},1200,4800,60,30,5,35)");
             Assert.AreEqual(-1, shifted.PeriodShiftHours[1]);
         }
 
+        private static void AddCpuHour(int instanceId, DateTime hour, int cpu) =>
+            Exec($@"INSERT INTO dbo.CPU_60MIN(InstanceID,EventTime,SumSQLProcessCPU,SumSystemIdleCPU,SampleCount,MaxSQLProcessCPU,MaxOtherProcessCPU,MaxTotalCPU)
+VALUES({instanceId},{Sql(hour)},{cpu * 60},{(100 - cpu) * 60},60,{cpu},0,{cpu})");
+
+        [TestMethod]
+        public void PerformanceGet_BaselineInstance_ReadsTheBaselineWeeksFromIt()
+        {
+            var newServer = AddInsightInstance("PerfNewServer");
+            var oldServer = AddInsightInstance("PerfOldServer");
+            Exec($"UPDATE dbo.Instances SET IsActive = 0 WHERE InstanceID = {oldServer}");
+            var waitTypeId = Scalar("IF NOT EXISTS(SELECT 1 FROM dbo.WaitType WHERE WaitType = N'TEST_INSIGHTS_WAIT') INSERT INTO dbo.WaitType(WaitType) VALUES(N'TEST_INSIGHTS_WAIT'); SELECT WaitTypeID FROM dbo.WaitType WHERE WaitType = N'TEST_INSIGHTS_WAIT'");
+            AddCpuHour(newServer, InsightFrom, 30);
+            AddCpuHour(newServer, InsightFrom.AddDays(-7), 31); // Its own history isn't used
+            AddCpuHour(oldServer, InsightFrom, 60); // Nor is the old server's for the window
+            // Migrated 10 days before, so the weeks before that: 2 and 3 weeks before the window
+            AddCpuHour(oldServer, InsightFrom.AddDays(-7), 1);
+            AddCpuHour(oldServer, InsightFrom.AddDays(-14), 62);
+            AddCpuHour(oldServer, InsightFrom.AddDays(-21), 63);
+            Exec($@"INSERT INTO dbo.Waits_60MIN(InstanceID,SnapshotDate,WaitTypeID,waiting_tasks_count,wait_time_ms,signal_wait_time_ms,sample_ms_diff)
+VALUES({oldServer},{Sql(InsightFrom.AddDays(-14))},{waitTypeId},10,5000,0,3600000)
+INSERT INTO dbo.Deadlocks(InstanceID,EventTime,DeadlockHash) VALUES({oldServer},{Sql(InsightFrom.AddDays(-14).AddMinutes(5))},0x01)");
+
+            var source = new BaselineSource(oldServer, "PerfOldServer", InsightFrom.AddDays(-10));
+            var shifts = PerformanceData.PeriodShifts(InsightTo, 3, 2, TimeZoneInfo.Utc, source.WeeksBack(InsightTo));
+            var data = PerformanceDataRepository.Get(ConnectionString, newServer.ToString(), InsightTo, 3, 2, null, periodShiftHours: shifts, baselineInstanceId: oldServer);
+
+            var instance = data.Instances.Single();
+            Assert.AreEqual(newServer, instance.InstanceID);
+            CollectionAssert.AreEquivalent(new[] { (0, 30.0), (1, 62.0), (2, 63.0) }, instance.Hours.Select(h => (h.Period, h.AvgCPU!.Value)).ToList());
+            Assert.AreEqual(1, instance.Hours.Single(h => h.Period == 1).Deadlocks);
+            var wait = instance.WaitTypes.Single();
+            Assert.AreEqual((1, 5000L), (wait.Period, wait.WaitMs));
+        }
+
+        [TestMethod]
+        public void PerformanceGet_AzureDBBaselineForAnInstance_CountsItsCPUSamplesAtTheInstancesRate()
+        {
+            var server = AddInsightInstance("PerfFromAzure");
+            var azure = AddInsightInstance("PerfAzure");
+            Exec($"UPDATE dbo.Instances SET EngineEdition = 5 WHERE InstanceID = {azure}");
+            AddCpuHour(azure, InsightFrom.AddDays(-7), 90); // Not where an Azure DB's CPU is read from
+            AddCpuHour(server, InsightFrom, 90);
+            var data = PerformanceDataRepository.Get(ConnectionString, server.ToString(), InsightTo, 3, 1, null, baselineInstanceId: azure);
+            Assert.AreEqual(0, data.Instances.Single().Hours.Single().Period);
+
+            // And the other way: 60 samples an hour count as the 240 an Azure DB has
+            data = PerformanceDataRepository.Get(ConnectionString, azure.ToString(), InsightTo.AddDays(7), 3, 1, null, baselineInstanceId: server);
+            Assert.AreEqual(240, data.Instances.Single().Hours.Single().CPUSamples);
+        }
+
+        [TestMethod]
+        public void ObjectExecutionStats_BaselineFromAnotherInstance_FindsTheDatabaseByNameEvenIfDropped()
+        {
+            var id = AddInsightInstance("ObjOldServer");
+            var db = Scalar($@"INSERT INTO dbo.Databases(InstanceID,name,database_id,create_date,compatibility_level,is_auto_close_on,is_master_key_encrypted_by_server,is_published,is_subscribed,is_merge_published,is_distributor,is_sync_with_backup,is_broker_enabled,is_date_correlation_on,IsActive)
+VALUES({id},N'Sales',5,'20200101',150,0,0,0,0,0,0,0,0,0,0),({id},N'Other',6,'20200101',150,0,0,0,0,0,0,0,0,0,1);
+SELECT DatabaseID FROM dbo.Databases WHERE InstanceID = {id} AND name = N'Sales'");
+            var obj = Scalar($@"INSERT INTO dbo.DBObjects(DatabaseID,ObjectType,object_id,SchemaName,ObjectName,IsActive)
+SELECT DatabaseID,'P',1,N'dbo',N'GetOrders',1 FROM dbo.Databases WHERE InstanceID = {id};
+SELECT CAST(ObjectID AS INT) FROM dbo.DBObjects WHERE DatabaseID = {db}");
+            Exec($@"INSERT INTO dbo.ObjectExecutionStats_60MIN(InstanceID,ObjectID,SnapshotDate,PeriodTime,total_worker_time,total_elapsed_time,total_logical_reads,total_logical_writes,total_physical_reads,execution_count,IsCompile,MaxExecutionsPerMin)
+SELECT {id},O.ObjectID,{Sql(InsightFrom)},3600000000,1000000,2000000,10,0,0,10,0,1 FROM dbo.DBObjects O JOIN dbo.Databases D ON D.DatabaseID = O.DatabaseID WHERE D.InstanceID = {id}");
+
+            int Rows(string sql)
+            {
+                using var cn = new SqlConnection(ConnectionString);
+                using var da = new SqlDataAdapter(sql, cn);
+                var dt = new System.Data.DataTable();
+                da.Fill(dt);
+                return dt.Rows.Count;
+            }
+            var range = $"@InstanceID={id},@FromDate={Sql(InsightFrom)},@ToDate={Sql(InsightTo)}";
+            Assert.AreEqual(2, Rows($"EXEC dbo.ObjectExecutionStatsSummary_Get {range}"));
+            Assert.AreEqual(1, Rows($"EXEC dbo.ObjectExecutionStatsSummary_Get {range},@DatabaseName=N'Sales'"));
+
+            var chart = $"EXEC dbo.ObjectExecutionStats_Get @InstanceID={id},@ObjectID={obj},@DateGroupingMin=60,@Measure='AvgDuration',@ZeroFill=0,@FromDateUTC={Sql(InsightFrom)},@ToDateUTC={Sql(InsightTo)}";
+            Assert.AreEqual(0, Rows(chart), "Dropped databases are left out of the charts");
+            Assert.AreEqual(1, Rows(chart + ",@IncludeInactiveDatabases=1"));
+        }
+
         [TestMethod]
         public void PerformanceGet_WithoutDetail_LeavesOutDeadlocksAndWaitTypes()
         {
