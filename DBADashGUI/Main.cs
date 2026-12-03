@@ -3043,6 +3043,12 @@ namespace DBADashGUI
             DateRangeChanged();
         }
 
+        /// <summary>The selected tab is being refreshed for the date range and time zone now selected, so it needn't be when you go back to it</summary>
+        private void SelectedTabRefreshed()
+        {
+            if (tabs.SelectedTab is { } tab && tabsLoaded.TryGetValue(tab, out var loaded)) tabsLoaded[tab] = (loaded.Context, DateRange.SelectionKey);
+        }
+
         private void DateRangeChanged()
         {
             if (tsDateRange.SelectedDateTo != null && tsDateRange.SelectedDateFrom != null)
@@ -3060,10 +3066,7 @@ namespace DBADashGUI
 
             UpdateTimeFilterVisibility();
 
-            if (tabsLoaded.TryGetValue(tabs.SelectedTab!, out var loaded))
-            {
-                tabsLoaded[tabs.SelectedTab] = (loaded.Context, DateRange.SelectionKey);
-            }
+            SelectedTabRefreshed();
             foreach (var ctrl in tabs.SelectedTab!.Controls.OfType<IRefreshData>())
             {
                 ctrl.RefreshData();
@@ -3445,6 +3448,7 @@ namespace DBADashGUI
             if (!IsLoadingTimeZones)
             {
                 DateHelper.AppTimeZone = cboTimeZone.SelectedItem as TimeZoneInfo;
+                SelectedTabRefreshed();
                 tabs.SelectedTab?.Controls.OfType<IRefreshData>().ToList().ForEach(c => c.RefreshData());
             }
         }

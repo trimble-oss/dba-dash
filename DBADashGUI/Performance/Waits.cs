@@ -239,8 +239,8 @@ namespace DBADashGUI.Performance
                 SeriesColumn = "WaitType",  // Group data by WaitType - each becomes a series
                 ChartType = ChartTypes.StackedColumn,
                 LegendPosition = legendPosition,
-                XAxisMin = DateRange.FromUTC.ToAppTimeZone(),
-                XAxisMax = DateRange.ToUTC.ToAppTimeZone(),
+                XAxisMin = baseline.LoadedRange.FromUtc.ToAppTimeZone(),
+                XAxisMax = baseline.LoadedRange.ToUtc.ToAppTimeZone(),
                 YAxisLabel = Units,
                 YAxisFormat = "0.0",
                 YAxisMin = 0,

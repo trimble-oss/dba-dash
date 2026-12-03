@@ -21,10 +21,10 @@ namespace DBADashGUI.Performance
         public static TimeSpan? SelectedTimeSpan => _selectedTimeSpan;
 
         /// <summary>
-        /// What's selected, with the time filters, to tell whether it has changed since data was loaded.  A relative range (the last hour, say) is
-        /// the same selection as time passes.
+        /// What's selected, with the time filters and the time zone it's shown in, to tell whether it has changed since data was loaded.  A relative
+        /// range (the last hour, say) is the same selection as time passes.
         /// </summary>
-        public static string SelectionKey => $"{_selectedTimeSpan}|{customFrom.Ticks}|{customTo.Ticks}|{string.Join(",", timeOfDay)}|{string.Join(",", dayOfWeek)}";
+        public static string SelectionKey => $"{_selectedTimeSpan}|{customFrom.Ticks}|{customTo.Ticks}|{string.Join(",", timeOfDay)}|{string.Join(",", dayOfWeek)}|{DateHelper.AppTimeZone?.Id}";
 
         public static void SetTimeSpan(TimeSpan ts)
         {
@@ -132,6 +132,9 @@ namespace DBADashGUI.Performance
         }
 
         public static DateTime ToUTC => _selectedTimeSpan.HasValue || customTo == DateTime.MaxValue ? DateTime.UtcNow : customTo;
+
+        /// <summary>The dates now, to keep with data loaded for them - a relative range moves on as time passes</summary>
+        public static (DateTime FromUtc, DateTime ToUtc) Current => (FromUTC, ToUTC);
 
         public static int DurationMins => Convert.ToInt32(TimeSpan.TotalMinutes);
 

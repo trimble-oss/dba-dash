@@ -500,8 +500,9 @@ namespace DBADashGUI.Performance
                 var nameFontSize = DBADashUser.ChartAxisNameFontSize;
 
                 // Configure axes first (even if no data) to show proper date labels
-                var fromDate = DateRange.FromUTC.ToAppTimeZone();
-                var toDate = DateHelper.AppNow < DateRange.ToUTC.ToAppTimeZone() ? DateHelper.AppNow : DateRange.ToUTC.ToAppTimeZone();
+                var (fromUtc, toUtc) = baseline.LoadedRange;
+                var fromDate = fromUtc.ToAppTimeZone();
+                var toDate = DateHelper.AppNow < toUtc.ToAppTimeZone() ? DateHelper.AppNow : toUtc.ToAppTimeZone();
                 var duration = toDate - fromDate;
                 var xStepMinutes = Math.Max(1, DateHelper.DateGrouping((int)duration.TotalMinutes, 200, 1));
                 var xUnit = TimeSpan.FromMinutes(xStepMinutes);
