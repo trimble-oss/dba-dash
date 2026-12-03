@@ -130,16 +130,22 @@ namespace DBADashGUI.Performance
                 {
                     windows.Add((CompareFrom, CompareTo));
                 }
-                var otherInstance = HasBaseline && BaselineSource.IsOtherInstance;
-                var fetches = windows.Select(w => otherInstance
-                    ? CommonData.ObjectExecutionStatsAsync(BaselineSource.InstanceID, -1, BaselineObjectID, dateGrouping, "AvgDuration", w.From, w.To, token: cts.Token, includeInactiveDatabases: true)
-                    : CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", w.From, w.To, Instance, token: cts.Token)).ToList();
+                var isBaseline = HasBaseline;
+                var fromDate = FromDate;
+                var fetches = windows.Select(w =>
+                {
+                    var utcOffset = ComparePeriods.FilterUtcOffset(isBaseline ? ComparePeriods.Baseline : ComparePeriods.None, fromDate, w.From);
+                    return isBaseline && BaselineSource.IsOtherInstance
+                        ? CommonData.ObjectExecutionStatsAsync(BaselineSource.InstanceID, -1, BaselineObjectID, dateGrouping, "AvgDuration", w.From, w.To, token: cts.Token, includeInactiveDatabases: true, utcOffset: utcOffset)
+                        : CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", w.From, w.To, Instance, token: cts.Token, utcOffset: utcOffset);
+                }).ToList();
                 var fetchTask = Task.WhenAll(fetches);
 
                 dt = await CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", FromDate, ToDate, Instance, token: cts.Token);
                 var windowTables = await fetchTask;
                 // The shift is the elapsed time between the periods, so every period's buckets fall on the same grid as this period's
-                comparePeriods = windows.Zip(windowTables, (w, table) => (table, FromDate - w.From)).ToList();
+                // The baseline's times are already this period's, as the offset they're returned with includes the time between them
+                comparePeriods = windows.Zip(windowTables, (w, table) => (table, isBaseline ? TimeSpan.Zero : fromDate - w.From)).ToList();
                 if (cts.IsCancellationRequested || IsDisposed) return;
             }
             catch (Exception) when (cts.IsCancellationRequested)

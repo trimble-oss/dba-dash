@@ -219,7 +219,7 @@ namespace DBADash.DailyReport
         }
 
         /// <summary>Hours from exactly <paramref name="period"/> weeks before the start to the same local time <paramref name="daysBack"/> days before it</summary>
-        private static int PeriodShift(DateTime windowStartUtc, int period, int daysBack, TimeZoneInfo tz)
+        internal static int PeriodShift(DateTime windowStartUtc, int period, int daysBack, TimeZoneInfo tz)
         {
             var startUtc = DateTime.SpecifyKind(windowStartUtc, DateTimeKind.Utc);
             var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(startUtc, tz).AddDays(-daysBack), DateTimeKind.Unspecified);

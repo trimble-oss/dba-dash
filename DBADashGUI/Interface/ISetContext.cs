@@ -15,5 +15,11 @@
         /// </summary>
         public void SetContext(DBADashContext _context, bool forceRefresh) => SetContext(_context);
 
+        /// <summary>
+        /// Sets the context the control already had when its tab was last selected, where the date range has changed since.  The default reloads the
+        /// data.  Controls where that also resets the user's filters should refresh instead, as if the date range was changed on the tab.
+        /// </summary>
+        public void SetContextForNewDateRange(DBADashContext _context) => SetContext(_context, true);
+
     }
 }

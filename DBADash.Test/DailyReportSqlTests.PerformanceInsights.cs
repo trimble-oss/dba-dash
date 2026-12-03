@@ -96,7 +96,7 @@ VALUES({oldServer},{Sql(InsightFrom.AddDays(-14))},{waitTypeId},10,5000,0,360000
 INSERT INTO dbo.Deadlocks(InstanceID,EventTime,DeadlockHash) VALUES({oldServer},{Sql(InsightFrom.AddDays(-14).AddMinutes(5))},0x01)");
 
             var source = new BaselineSource(oldServer, "PerfOldServer", InsightFrom.AddDays(-10));
-            var shifts = PerformanceData.PeriodShifts(InsightTo, 3, 2, TimeZoneInfo.Utc, source.WeeksBack(InsightTo));
+            var shifts = PerformanceData.PeriodShifts(InsightTo, 3, 2, TimeZoneInfo.Utc, source.WeeksBack(InsightFrom, InsightTo, TimeZoneInfo.Utc));
             var data = PerformanceDataRepository.Get(ConnectionString, newServer.ToString(), InsightTo, 3, 2, null, periodShiftHours: shifts, baselineInstanceId: oldServer);
 
             var instance = data.Instances.Single();
@@ -151,14 +151,15 @@ SELECT CAST(ObjectID AS INT) FROM dbo.DBObjects WHERE DatabaseID = {db}");
             Exec($@"INSERT INTO dbo.ObjectExecutionStats_60MIN(InstanceID,ObjectID,SnapshotDate,PeriodTime,total_worker_time,total_elapsed_time,total_logical_reads,total_logical_writes,total_physical_reads,execution_count,IsCompile,MaxExecutionsPerMin)
 SELECT {id},O.ObjectID,{Sql(InsightFrom)},3600000000,1000000,2000000,10,0,0,10,0,1 FROM dbo.DBObjects O JOIN dbo.Databases D ON D.DatabaseID = O.DatabaseID WHERE D.InstanceID = {id}");
 
-            int Rows(string sql)
+            System.Data.DataTable Read(string sql)
             {
                 using var cn = new SqlConnection(ConnectionString);
                 using var da = new SqlDataAdapter(sql, cn);
                 var dt = new System.Data.DataTable();
                 da.Fill(dt);
-                return dt.Rows.Count;
+                return dt;
             }
+            int Rows(string sql) => Read(sql).Rows.Count;
             var range = $"@InstanceID={id},@FromDate={Sql(InsightFrom)},@ToDate={Sql(InsightTo)}";
             Assert.AreEqual(2, Rows($"EXEC dbo.ObjectExecutionStatsSummary_Get {range}"));
             Assert.AreEqual(1, Rows($"EXEC dbo.ObjectExecutionStatsSummary_Get {range},@DatabaseName=N'Sales'"));
@@ -166,6 +167,12 @@ SELECT {id},O.ObjectID,{Sql(InsightFrom)},3600000000,1000000,2000000,10,0,0,10,0
             var chart = $"EXEC dbo.ObjectExecutionStats_Get @InstanceID={id},@ObjectID={obj},@DateGroupingMin=60,@Measure='AvgDuration',@ZeroFill=0,@FromDateUTC={Sql(InsightFrom)},@ToDateUTC={Sql(InsightTo)}";
             Assert.AreEqual(0, Rows(chart), "Dropped databases are left out of the charts");
             Assert.AreEqual(1, Rows(chart + ",@IncludeInactiveDatabases=1"));
+
+            // As the baseline for the day after, with a filter for that day (Tuesday).  The offset takes in the time between them
+            chart = "DECLARE @Days dbo.IDs; INSERT INTO @Days(ID) VALUES(2); " + chart + ",@IncludeInactiveDatabases=1,@DaysOfWeek=@Days";
+            Assert.AreEqual(0, Rows(chart), "The baseline's own day is Monday");
+            var shifted = Read(chart + ",@UTCOffset=1440").Rows.Cast<System.Data.DataRow>().Single();
+            Assert.AreEqual(InsightFrom.AddDays(1), (DateTime)shifted["SnapshotDate"], "Returned at the time it lines up with");
         }
 
         [TestMethod]

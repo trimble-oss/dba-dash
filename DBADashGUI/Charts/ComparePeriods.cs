@@ -51,7 +51,7 @@ namespace DBADashGUI.Charts
                     source ??= BaselineSource.Default;
                     var weeks = source.Day == null ? BaselineWeeks : 1;
                     var shifts = source.Day == null
-                        ? PerformanceData.PeriodShifts(from, 0, BaselineWeeks, timeZone, source.WeeksBack(to))
+                        ? PerformanceData.PeriodShifts(from, 0, BaselineWeeks, timeZone, source.WeeksBack(from, to, timeZone))
                         : PerformanceData.DayShift(from, 0, source.DaysBack(from, DateHelper.AppTimeZone), timeZone);
                     for (var week = 1; week <= weeks; week++)
                     {
@@ -68,6 +68,16 @@ namespace DBADashGUI.Charts
             }
             return windows;
         }
+
+        /// <summary>
+        /// The UTC offset for a period's time of day and day of week filters.  The baseline's includes the time between the two periods, so it keeps
+        /// the hours that line up with the ones the filters keep in the period viewed - whatever day it's on, and across a clock change.
+        /// </summary>
+        /// <param name="key">What the period viewed is compared to</param>
+        /// <param name="from">The start of the period viewed</param>
+        /// <param name="compareFrom">The start of the period compared to</param>
+        public static int FilterUtcOffset(string key, DateTime from, DateTime compareFrom) =>
+            DateHelper.UtcOffset + (key == Baseline ? (int)Math.Round((from - compareFrom).TotalMinutes) : 0);
 
         /// <summary>The median of the values.  Used for the baseline, where it is less affected by a single unusual week than the average.</summary>
         public static double Median(List<double> values)

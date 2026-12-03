@@ -1,3 +1,4 @@
+using DBADash.DailyReport;
 using System;
 using System.Globalization;
 
@@ -30,12 +31,16 @@ namespace DBADash.PerformanceInsights
         /// <see cref="BeforeUtc"/>.  Whole weeks, which keeps the day of the week and the time of day.  0 when the period's own previous
         /// weeks are before the date anyway.
         /// </summary>
-        /// <param name="endUtc">The end of the period viewed</param>
-        public int WeeksBack(DateTime endUtc)
+        /// <param name="timeZone">The weeks cover the same local time in this, so a clock change moves when they end</param>
+        public int WeeksBack(DateTime fromUtc, DateTime toUtc, TimeZoneInfo timeZone)
         {
             if (BeforeUtc == null) return 0;
-            var latestBaselineEnd = endUtc.AddDays(-7);
-            return latestBaselineEnd <= BeforeUtc.Value ? 0 : (int)Math.Ceiling((latestBaselineEnd - BeforeUtc.Value).TotalDays / 7);
+            DateTime EndOf(int week) => toUtc.AddDays(-7 * week).AddHours(PerformanceData.PeriodShift(fromUtc, week, 7 * week, timeZone ?? TimeZoneInfo.Utc));
+
+            // A clock change moves it by an hour, so the answer is within a week of the one without
+            var weeksBack = Math.Max(0, (int)Math.Ceiling((toUtc.AddDays(-7) - BeforeUtc.Value).TotalDays / 7) - 1);
+            while (EndOf(weeksBack + 1) > BeforeUtc.Value) weeksBack++;
+            return weeksBack;
         }
 
         /// <summary>How many days before the period viewed <see cref="Day"/> is, in <paramref name="timeZone"/>.  Negative for a later day</summary>
@@ -59,19 +64,19 @@ namespace DBADash.PerformanceInsights
         }
 
         /// <summary>What the baseline is: "median of the previous 4 weeks", or "Tue 24 Nov 2026" - see <see cref="Describe"/></summary>
-        public string DescribeBaseline(int weeks, TimeZoneInfo timeZone, DateTime? endUtc = null) =>
-            (Day == null ? "median of the " : string.Empty) + Describe(weeks, timeZone, endUtc);
+        public string DescribeBaseline(int weeks, TimeZoneInfo timeZone, (DateTime FromUtc, DateTime ToUtc)? viewed = null) =>
+            (Day == null ? "median of the " : string.Empty) + Describe(weeks, timeZone, viewed);
 
         /// <summary>
         /// The baseline weeks as they read after "in the" or "median of the": "previous 4 weeks", "4 weeks before 20 Nov 2026 21:00", "previous
         /// 4 weeks on SQL01".  Or the day: "Tue 24 Nov 2026 on SQL01".
         /// </summary>
-        /// <param name="endUtc">The end of the period viewed - a date its previous weeks are all before makes no difference, so isn't named.  Null: always name it</param>
-        public string Describe(int weeks, TimeZoneInfo timeZone, DateTime? endUtc = null)
+        /// <param name="viewed">The period viewed - a date its previous weeks are all before makes no difference, so isn't named.  Null: always name it</param>
+        public string Describe(int weeks, TimeZoneInfo timeZone, (DateTime FromUtc, DateTime ToUtc)? viewed = null)
         {
             var count = weeks == 1 ? "week" : $"{weeks} weeks";
             var when = Day != null ? Day.Value.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture)
-                : BeforeUtc == null || (endUtc != null && WeeksBack(endUtc.Value) == 0)
+                : BeforeUtc == null || (viewed is { } v && WeeksBack(v.FromUtc, v.ToUtc, timeZone) == 0)
                 ? $"previous {count}"
                 : $"{count} before {FormatDate(BeforeUtc.Value, timeZone)}";
             return IsOtherInstance ? $"{when} on {InstanceName}" : when;
