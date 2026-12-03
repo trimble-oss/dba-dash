@@ -454,6 +454,38 @@ namespace DBADashGUI.CustomReports
             toolStrip1.Items.Insert(0, tsBack);
         }
 
+        private ToolStripButton tsEmail;
+
+        private void AddEmailButton()
+        {
+            tsEmail = new ToolStripButton("Email this report", Properties.Resources.SendEmail_16x)
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                ToolTipText = "Email this report on a schedule",
+                Visible = false
+            };
+            tsEmail.Click += (_, _) => EmailReport();
+            toolStrip1.Items.Insert(toolStrip1.Items.IndexOf(tsExcel) + 1, tsEmail);
+        }
+
+        private void EmailReport()
+        {
+            try
+            {
+                var period = tsDateRange != null ? tsDateRange.DateToUtc - tsDateRange.DateFromUtc : DateRange.ToUTC - DateRange.FromUTC;
+                var config = ScheduledReport.Create(Report, context, customParams, period);
+                using var frm = new DBADashAlerts.DailyReports.DailyReportEditForm(config, Common.ConnectionString);
+                if (frm.ShowDialog(this) == DialogResult.OK)
+                {
+                    SetStatus("Report scheduled. Change it, or send it now, from Daily Reports on the Alerts tab.", null, DashColors.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                CommonShared.ShowExceptionDialog(ex, "Error scheduling the report");
+            }
+        }
+
         private ToolStripButton tsSwitchReport;
 
         /// <summary>
@@ -711,6 +743,7 @@ namespace DBADashGUI.CustomReports
             AddInsightsPanel();
             AddBackButton();
             AddSwitchReportButton();
+            AddEmailButton();
             // Re-flow stacked result sets when the available area changes (window resize / splitter move).
             splitTablesCharts.Panel1.SizeChanged += (_, _) => { if (Grids.Count > 0) ResizeResultPanels(); };
             splitTablesCharts.Panel2.SizeChanged += (_, _) => { if (Grids.Count > 0) ResizeResultPanels(); };
@@ -3115,6 +3148,7 @@ namespace DBADashGUI.CustomReports
                 AddPickers();
                 SetTriggerCollectionVisibility();
                 UpdateSwitchReportButton();
+                tsEmail.Visible = ScheduledReport.CanSchedule(Report);
                 CheckChartLocation();
                 SetTablePanelCollapsed(!Report.TableVisible);
                 if (AutoLoad)

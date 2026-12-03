@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Windows.Forms;
-using static DBADashGUI.CustomReports.CellHighlightingRule;
+using static DBADash.Reports.HighlightingCondition;
 using static DBADashGUI.DBADashStatus;
 
 namespace DBADashGUI.HA

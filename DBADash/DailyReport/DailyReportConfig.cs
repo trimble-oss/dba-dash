@@ -96,6 +96,11 @@ namespace DBADash.DailyReport
         /// <summary>Addresses the report is sent to, separated by ; , or new lines.  Each recipient gets their own copy</summary>
         public string Recipients { get; set; }
 
+        /// <summary>The procedure of a report from the app, and how the app shows its results (DBADash.Reports.ReportLayout).  Null for a health report</summary>
+        public string ReportSchemaName { get; set; }
+        public string ReportProcedureName { get; set; }
+        public string ReportLayout { get; set; }
+
         public List<string> RecipientList => EmailRecipients.Parse(Recipients);
     }
 
@@ -104,7 +109,9 @@ namespace DBADash.DailyReport
         /// <summary>Everything in scope: checks, performance, resolved issues</summary>
         Full = 0,
         /// <summary>Only what changed since the last send - new, worse, better and resolved issues.  Nothing is sent when nothing changed</summary>
-        Changes = 1
+        Changes = 1,
+        /// <summary>A report from the app: a user report or a system report (DBADash.Reports.ScheduledReportRunner)</summary>
+        Report = 2
     }
 
     /// <summary>Reads and writes daily reports in the repository database.</summary>
@@ -145,7 +152,10 @@ namespace DBADash.DailyReport
                     Settings = DailyReportSettings.FromJson(r.IsDBNull(r.GetOrdinal("Settings")) ? null : r.GetString(r.GetOrdinal("Settings"))),
                     EmailServerID = r.IsDBNull(r.GetOrdinal("EmailServerID")) ? null : r.GetInt32(r.GetOrdinal("EmailServerID")),
                     EmailServerName = r.IsDBNull(r.GetOrdinal("EmailServerName")) ? null : r.GetString(r.GetOrdinal("EmailServerName")),
-                    Recipients = r.IsDBNull(r.GetOrdinal("Recipients")) ? null : r.GetString(r.GetOrdinal("Recipients"))
+                    Recipients = r.IsDBNull(r.GetOrdinal("Recipients")) ? null : r.GetString(r.GetOrdinal("Recipients")),
+                    ReportSchemaName = r["ReportSchemaName"] as string,
+                    ReportProcedureName = r["ReportProcedureName"] as string,
+                    ReportLayout = r["ReportLayout"] as string
                 });
             }
             return reports;
@@ -175,9 +185,24 @@ namespace DBADash.DailyReport
             cmd.Parameters.AddWithValue("@Settings", (config.Settings ?? new DailyReportSettings()).ToJson());
             cmd.Parameters.AddWithValue("@EmailServerID", (object)config.EmailServerID ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@Recipients", (object)EmailRecipients.Normalize(config.Recipients) ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@ReportSchemaName", (object)config.ReportSchemaName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@ReportProcedureName", (object)config.ReportProcedureName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@ReportLayout", (object)config.ReportLayout ?? DBNull.Value);
             cn.Open();
             cmd.ExecuteNonQuery();
             return (int)pID.Value;
+        }
+
+        /// <summary>Updates how the scheduled emails of a report look, after it's changed in the app</summary>
+        public static void UpdateReportLayout(string connectionString, string schemaName, string procedureName, string layout)
+        {
+            using var cn = new SqlConnection(connectionString);
+            using var cmd = new SqlCommand("dbo.DailyReport_ReportLayout_Upd", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("@ReportSchemaName", schemaName);
+            cmd.Parameters.AddWithValue("@ReportProcedureName", procedureName);
+            cmd.Parameters.AddWithValue("@ReportLayout", layout);
+            cn.Open();
+            cmd.ExecuteNonQuery();
         }
 
         public static void Delete(string connectionString, int dailyReportID)

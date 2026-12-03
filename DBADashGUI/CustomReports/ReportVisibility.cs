@@ -1,24 +1,12 @@
-﻿using Microsoft.Data.SqlClient;
+﻿using DBADash.Reports;
+using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Management.Common;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 
 namespace DBADashGUI.CustomReports
 {
-    /// <summary>
-    /// A tag name/value pair used in report visibility rules.  Stored by name rather than TagID so report metadata
-    /// remains valid when scripted to another repository.
-    /// </summary>
-    public class ReportTag
-    {
-        public string TagName { get; set; }
-        public string TagValue { get; set; }
-
-        public override string ToString() => $"{TagName}: {TagValue}";
-    }
-
     /// <summary>
     /// Instance attributes needed to decide if a report applies to an instance: engine edition, ConnectionID and tags.
     /// Editions and ConnectionIDs come from <see cref="CommonData.Instances"/> (the instances in the tree).  Tags are
@@ -105,42 +93,13 @@ namespace DBADashGUI.CustomReports
 
     internal static class ReportVisibility
     {
-        public static CustomReport.InstanceApplicability GetInstanceType(DatabaseEngineEdition edition) => edition switch
-        {
-            DatabaseEngineEdition.SqlDatabase => CustomReport.InstanceApplicability.AzureSQLDB,
-            DatabaseEngineEdition.SqlManagedInstance or DatabaseEngineEdition.SqlAzureArcManagedInstance => CustomReport.InstanceApplicability.ManagedInstance,
-            _ => CustomReport.InstanceApplicability.Regular
-        };
+        public static CustomReport.InstanceApplicability GetInstanceType(DatabaseEngineEdition edition) =>
+            (CustomReport.InstanceApplicability)ReportVisibilityRules.GetInstanceType(edition);
 
-        /// <summary>
-        /// Rules are applied in order:
-        /// 1. The instance type must be one the report applies to.
-        /// 2. An excluded instance never shows the report.
-        /// 3. If tags or included instances are specified, the instance must be in the included list or match the tags.
-        ///    All tag names must match, with any of the selected values for each name.  For Azure DB, tags inherited
-        ///    from the logical server and the database's own tags are combined, as they are shown in the Tags tab.
-        /// </summary>
+        /// <inheritdoc cref="ReportVisibilityRules.AppliesTo"/>
         public static bool AppliesTo(CustomReport.InstanceApplicability appliesTo, IReadOnlyCollection<ReportTag> visibleTags,
             IReadOnlyCollection<string> includeConnectionIDs, IReadOnlyCollection<string> excludeConnectionIDs,
-            DatabaseEngineEdition edition, string connectionID, Func<IReadOnlyList<ReportTag>> getInstanceTags)
-        {
-            if ((appliesTo & GetInstanceType(edition)) == 0) return false;
-
-            if (connectionID != null && excludeConnectionIDs?.Contains(connectionID, StringComparer.OrdinalIgnoreCase) == true) return false;
-
-            var hasTags = visibleTags?.Count > 0;
-            var hasIncludes = includeConnectionIDs?.Count > 0;
-            if (!hasTags && !hasIncludes) return true;
-
-            if (hasIncludes && connectionID != null && includeConnectionIDs.Contains(connectionID, StringComparer.OrdinalIgnoreCase)) return true;
-
-            if (!hasTags) return false;
-
-            var instanceTags = getInstanceTags();
-            return visibleTags.GroupBy(t => t.TagName, StringComparer.OrdinalIgnoreCase)
-                .All(g => g.Any(required => instanceTags.Any(t =>
-                    string.Equals(t.TagName, required.TagName, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(t.TagValue, required.TagValue, StringComparison.OrdinalIgnoreCase))));
-        }
+            DatabaseEngineEdition edition, string connectionID, Func<IReadOnlyList<ReportTag>> getInstanceTags) =>
+            ReportVisibilityRules.AppliesTo((int)appliesTo, visibleTags, includeConnectionIDs, excludeConnectionIDs, edition, connectionID, getInstanceTags);
     }
 }

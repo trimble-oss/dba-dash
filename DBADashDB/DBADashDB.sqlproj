@@ -440,6 +440,8 @@
     <Build Include="dbo\Stored Procedures\Summary_Get.sql" />
     <Build Include="dbo\Stored Procedures\DailyReport_Get.sql" />
     <Build Include="dbo\Stored Procedures\DailyReport_Upd.sql" />
+    <Build Include="dbo\Stored Procedures\DailyReport_ReportLayout_Upd.sql" />
+    <Build Include="dbo\Functions\ScheduledReport_HasAccess.sql" />
     <Build Include="dbo\Stored Procedures\DailyReport_Del.sql" />
     <Build Include="dbo\Stored Procedures\DailyReport_Claim.sql" />
     <Build Include="dbo\Stored Procedures\DailyReport_RunLock_Upd.sql" />

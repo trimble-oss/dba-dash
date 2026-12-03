@@ -31,7 +31,10 @@ SELECT	R.DailyReportID,
 		R.CreatedDate,
 		R.EmailServerID,
 		ES.EmailServerName,
-		R.Recipients
+		R.Recipients,
+		R.ReportSchemaName,
+		R.ReportProcedureName,
+		R.ReportLayout
 FROM dbo.DailyReport R
 LEFT JOIN dbo.Tags T ON T.TagID = R.ApplyToTagID
 LEFT JOIN Alert.EmailServer ES ON ES.EmailServerID = R.EmailServerID

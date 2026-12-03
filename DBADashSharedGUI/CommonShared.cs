@@ -816,28 +816,8 @@ namespace DBADashSharedGUI
             workbook.SaveAs(excelFilePath);
         }
 
-        /// <summary>
-        /// A name Excel accepts for a sheet: none of : \ / ? * [ ], not starting or ending with an apostrophe, at most 31
-        /// characters, and unique ignoring case.
-        /// </summary>
-        public static string ExcelSheetName(string name, int index, ISet<string> used)
-        {
-            const int maxLength = 31;
-            name = new string((name ?? string.Empty).Select(c => ":\\/?*[]".Contains(c) ? '_' : c).ToArray());
-            if (name.Length > maxLength) name = name[..maxLength];
-            // Trimmed after truncating, which can leave an apostrophe at the end.
-            name = name.Trim().Trim('\'');
-            if (name.Length == 0) name = $"Sheet{index}";
-
-            var unique = name;
-            for (var i = 2; !used.Add(unique); i++)
-            {
-                var suffix = $" ({i})";
-                unique = name[..Math.Min(name.Length, maxLength - suffix.Length)] + suffix;
-            }
-
-            return unique;
-        }
+        /// <inheritdoc cref="ValueExtensions.ExcelSheetName"/>
+        public static string ExcelSheetName(string name, int index, ISet<string> used) => ValueExtensions.ExcelSheetName(name, index, used);
 
         /// <summary>The table's columns and rows on a new sheet, with DBA Dash's header style.</summary>
         private static void AddDataTableSheet(XLWorkbook workbook, DataTable dataTable, string sheetName, bool replaceInvalidChars)

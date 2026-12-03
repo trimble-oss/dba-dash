@@ -1,4 +1,6 @@
-﻿namespace DBADashSharedGUI
+﻿using System.Drawing;
+
+namespace DBADashSharedGUI
 {
     //https://modus.trimble.com/foundations/color-palette/
     public static class DashColors
@@ -74,5 +76,11 @@
         public static readonly Color ProgressBarTo = Color.FromArgb(103, 176, 228);
 
         public static Color DatabaseLevelTitleColor => TrimbleBlue;
+
+        /// <summary>Black or white, whichever reads better on the colour</summary>
+        public static Color ContrastColor(this Color value)
+        {
+            return ((value.R * 0.299) + (value.G * 0.587) + (value.B * 0.114)) > 186 ? Color.Black : Color.White;
+        }
     }
 }

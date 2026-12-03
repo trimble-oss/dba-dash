@@ -1,4 +1,5 @@
-﻿using DBADash;
+﻿using DBADash.Reports;
+using DBADash;
 using DBADashGUI.Theme;
 using Microsoft.SqlServer.Management.Common;
 using System;

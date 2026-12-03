@@ -10,7 +10,8 @@ CREATE TABLE dbo.DailyReport(
 	/* NULL: once a day at ScheduleTime.  Otherwise every IntervalMinutes from ScheduleTime until WindowEndTime (NULL: the end of the day) */
 	IntervalMinutes INT NULL,
 	WindowEndTime TIME(0) NULL,
-	/* 0: the full report.  1: changes only - issues that are new, worse, better or resolved since its last send, and nothing is sent when there are none */
+	/* 0: the full report.  1: changes only - issues that are new, worse, better or resolved since its last send, and nothing is sent when there are none.
+	   2: a report from the app (ReportSchemaName.ReportProcedureName) */
 	ReportType TINYINT NOT NULL CONSTRAINT DF_DailyReport_ReportType DEFAULT(0),
 	/* Instances in scope.  Same convention as alert rules: -1 all instances, >0 single tag, -2 multiple tags listed in ApplyToTagIDs */
 	ApplyToTagID INT NOT NULL CONSTRAINT DF_DailyReport_ApplyToTagID DEFAULT(-1),
@@ -41,5 +42,10 @@ CREATE TABLE dbo.DailyReport(
 	/* The SMTP settings the report is sent with */
 	EmailServerID INT NULL CONSTRAINT FK_DailyReport_EmailServer REFERENCES Alert.EmailServer(EmailServerID),
 	/* Email addresses the report is sent to, separated by "; " - each recipient gets their own copy */
-	Recipients NVARCHAR(MAX) NULL
+	Recipients NVARCHAR(MAX) NULL,
+	/* The report's procedure, for ReportType 2.  Columns rather than part of Settings, as dbo.DailyReport_Upd checks that whoever saves it can run it */
+	ReportSchemaName NVARCHAR(128) NULL,
+	ReportProcedureName NVARCHAR(128) NULL,
+	/* How the app shows the report's results, as JSON - see DBADash.Reports.ReportLayout */
+	ReportLayout NVARCHAR(MAX) NULL
 );

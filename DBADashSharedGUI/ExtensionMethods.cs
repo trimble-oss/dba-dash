@@ -35,11 +35,6 @@ namespace DBADashSharedGUI
             );
         }
 
-        public static Color ContrastColor(this Color value)
-        {
-            return ((value.R * 0.299) + (value.G * 0.587) + (value.B * 0.114)) > 186 ? Color.Black : Color.White;
-        }
-
         public static Color ContrastColorTrimble(this Color value)
         {
             return ((value.R * 0.299) + (value.G * 0.587) + (value.B * 0.114)) > 186 ? DashColors.TrimbleBlueDark : DashColors.GrayLight;
@@ -358,36 +353,6 @@ namespace DBADashSharedGUI
             form.Show();
         }
 
-        public static bool IsNumericType(this Type type)
-        {
-            return Type.GetTypeCode(type) switch
-            {
-                TypeCode.Byte => true,
-                TypeCode.Decimal => true,
-                TypeCode.Double => true,
-                TypeCode.Int16 => true,
-                TypeCode.Int32 => true,
-                TypeCode.Int64 => true,
-                TypeCode.SByte => true,
-                TypeCode.Single => true,
-                TypeCode.UInt16 => true,
-                TypeCode.UInt32 => true,
-                TypeCode.UInt64 => true,
-                _ => false
-            };
-        }
-
-        public static string StripInvalidXmlChars(this string text)
-        {
-            var validXml = new StringBuilder();
-            foreach (var c in text.Where(XmlConvert.IsXmlChar))
-            {
-                validXml.Append(c);
-            }
-
-            return validXml.ToString();
-        }
-
         public static List<ISelectable> ToSelectableList(this DataGridViewColumnCollection columns) => columns
             .Cast<DataGridViewColumn>()
             .Select(column => new SelectableColumn(column) as ISelectable)
@@ -428,11 +393,6 @@ namespace DBADashSharedGUI
         public static List<ISelectable> ToSelectableList(this List<string> list)
         {
             return list.Select(s => new SelectableString(s) as ISelectable).ToList();
-        }
-
-        public static object DBNullToNull(this object obj)
-        {
-            return obj == DBNull.Value ? null : obj;
         }
 
         /// <summary>

@@ -1,6 +1,8 @@
 using DBADash;
 using DBADash.Alert;
 using DBADash.DailyReport;
+using DBADash.Reports;
+using DBADashGUI.CustomReports;
 using DBADashGUI.Theme;
 using Microsoft.Data.SqlClient;
 using System;
@@ -16,7 +18,10 @@ using System.Windows.Forms;
 
 namespace DBADashGUI.DBADashAlerts.DailyReports
 {
-    /// <summary>Add or edit a daily report: schedule, instance scope, email server and recipients, and what to include.</summary>
+    /// <summary>
+    /// Add or edit a daily report: schedule, instance scope, email server and recipients, and what to include.  Also used for a report from the
+    /// app (DailyReportType.Report), which has the same schedule and recipients but its own options.
+    /// </summary>
     public class DailyReportEditForm : Form
     {
         private readonly string connectionString;
@@ -63,6 +68,13 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
         private readonly CheckBox chkAISummary = new() { Text = "AI summary at the top (sends names and figures, never query text, to the DBA Dash AI service)", AutoSize = true };
         private readonly Button btnPerformanceSettings = new Button { Text = "Performance settings...", AutoSize = true }.WithImage(Properties.Resources.SettingsOutline_16x);
         private DailyReportSettings settings = new();
+
+        // A report from the app
+        private readonly ComboBox cboPeriod = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+        private readonly NumericUpDown numMaxRows = new() { Minimum = 1, Maximum = ScheduledReportOptions.MaxMaxRows, Value = ScheduledReportOptions.DefaultMaxRows, Width = 70 };
+        private readonly CheckBox chkAttachExcel = new() { Text = "Attach all the rows as an Excel workbook", AutoSize = true };
+        private readonly CheckBox chkSkipWhenEmpty = new() { Text = "Don't send the email when there are no rows", AutoSize = true };
+        private bool IsAppReport => config.ReportType == DailyReportType.Report;
         private readonly Button btnPreview = new Button { Text = "Preview...", AutoSize = true }.WithImage(Properties.Resources.VBReport_16x);
         private readonly Button btnSave = new Button { Text = "Save", DialogResult = DialogResult.None, AutoSize = true }.WithImage(Properties.Resources.Save_16x);
         private readonly Button btnCancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
@@ -71,7 +83,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
         {
             this.connectionString = connectionString;
             config = existing == null ? new DailyReportConfig() : Copy(existing);
-            Text = existing == null ? "Add daily report" : "Edit daily report";
+            Text = IsAppReport ? "Email report" : existing == null ? "Add daily report" : "Edit daily report";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             Icon = DailyReportIcons.FormIcon;
             MaximizeBox = false;
@@ -91,36 +103,68 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                 layout.Controls.Add(control);
             }
 
+            void AddHealthReportRows()
+            {
+                Row("", chkPerformance);
+                Row("", chkWeekOverWeek);
+                Row("Change threshold %", numThreshold);
+                Row("", chkAsUsual);
+                Row("Performance instances", FlowOf(btnPerformanceScope, lblPerformanceScope));
+                Row("Performance hours", FlowOf(chkHours, cboHoursFrom, new Label { Text = "to", AutoSize = true, Padding = new Padding(2, 6, 2, 0) }, cboHoursTo,
+                    new Label { Text = "(report time zone - best sent after the end)", AutoSize = true, Padding = new Padding(6, 6, 0, 0) }));
+                Row("", chkCharts);
+                Row("", chkTopQueries);
+                Row("", chkActivity);
+                Row("", btnPerformanceSettings);
+                Row("", chkResolved);
+                Row("", chkAlerts);
+                Row("", chkOpenSummary);
+                Row("", chkAISummary);
+            }
+
+            void AddAppReportRows()
+            {
+                cboPeriod.Items.AddRange(ScheduledReportOptions.Periods.Select(p => (object)ScheduledReportRenderer.PeriodText(p)).ToArray());
+                if (config.Settings.Report.HasPeriod) Row("Period", cboPeriod);
+                Row("Rows in the email", numMaxRows);
+                Row("", chkAttachExcel);
+                Row("", chkSkipWhenEmpty);
+            }
+
             cboType.Items.AddRange(new object[] { "Full report", "Changes only" });
             cboRepeat.Items.AddRange(RepeatMinutes.Select(m => (object)(m.HasValue ? DailyReportConfig.IntervalText(m.Value) : "Once a day")).ToArray());
 
             Row("Name", txtName);
             Row("", chkActive);
-            Row("Report", cboType);
-            Row("", lblTypeNote);
+            if (!IsAppReport)
+            {
+                Row("Report", cboType);
+                Row("", lblTypeNote);
+            }
             Row("Days", FlowOf(chkDays));
             Row("Send at (HH:mm)", txtTime);
             Row("Repeat", FlowOf(cboRepeat, new Label { Text = "until (HH:mm)", AutoSize = true, Padding = new Padding(6, 6, 4, 0) }, txtUntil));
             Row("Time zone", cboTimeZone);
-            Row("Instances", FlowOf(btnScope, lblScope));
+            var report = config.Settings.Report ??= IsAppReport ? new ScheduledReportOptions() : null;
+            if (report?.InstanceID != null)
+            {
+                Row("Instance", new Label { Text = report.InstanceDescription, AutoSize = true, Padding = new Padding(0, 6, 0, 0) });
+            }
+            else if (report == null || report.HasScope)
+            {
+                Row("Instances", FlowOf(btnScope, lblScope));
+            }
             Row("Email server", FlowOf(cboEmailServer, btnNewEmailServer));
             Row("Recipients", txtRecipients);
             Row("", lblRecipientsNote);
-            Row("", chkPerformance);
-            Row("", chkWeekOverWeek);
-            Row("Change threshold %", numThreshold);
-            Row("", chkAsUsual);
-            Row("Performance instances", FlowOf(btnPerformanceScope, lblPerformanceScope));
-            Row("Performance hours", FlowOf(chkHours, cboHoursFrom, new Label { Text = "to", AutoSize = true, Padding = new Padding(2, 6, 2, 0) }, cboHoursTo,
-                new Label { Text = "(report time zone - best sent after the end)", AutoSize = true, Padding = new Padding(6, 6, 0, 0) }));
-            Row("", chkCharts);
-            Row("", chkTopQueries);
-            Row("", chkActivity);
-            Row("", btnPerformanceSettings);
-            Row("", chkResolved);
-            Row("", chkAlerts);
-            Row("", chkOpenSummary);
-            Row("", chkAISummary);
+            if (IsAppReport)
+            {
+                AddAppReportRows();
+            }
+            else
+            {
+                AddHealthReportRows();
+            }
             Row("", chkPlainText);
             layout.Controls.Add(FlowOf(btnPreview, btnSave, btnCancel));
             layout.SetColumnSpan(layout.Controls[layout.Controls.Count - 1], 2);
@@ -177,7 +221,10 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             Settings = (c.Settings ?? new DailyReportSettings()).Clone(),
             EmailServerID = c.EmailServerID,
             EmailServerName = c.EmailServerName,
-            Recipients = c.Recipients
+            Recipients = c.Recipients,
+            ReportSchemaName = c.ReportSchemaName,
+            ReportProcedureName = c.ReportProcedureName,
+            ReportLayout = c.ReportLayout
         };
 
         private void LoadValues()
@@ -223,6 +270,18 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                 chkOpenSummary.Checked = settings.IncludeOpenSummary;
                 chkAISummary.Checked = settings.IncludeAISummary;
                 chkPlainText.Checked = settings.PlainTextOnly;
+                if (settings.Report != null)
+                {
+                    cboPeriod.SelectedIndex = Math.Max(Array.IndexOf(ScheduledReportOptions.Periods, settings.Report.PeriodMinutes), 0);
+                    numMaxRows.Value = Math.Clamp(settings.Report.MaxRows, 1, ScheduledReportOptions.MaxMaxRows);
+                    chkAttachExcel.Checked = settings.Report.AttachExcel;
+                    chkSkipWhenEmpty.Checked = settings.Report.SkipWhenEmpty;
+                    // The report may look different since it was scheduled
+                    if (config.DailyReportID > 0 && ScheduledReport.Find(config.ReportSchemaName, config.ReportProcedureName) is { } report)
+                    {
+                        config.ReportLayout = ScheduledReport.GetLayout(report).ToJson();
+                    }
+                }
                 UpdatePerformanceOptions();
                 scope = config.ApplyToTagID == DBADashTagSet.MultipleTagsID
                     ? DBADashTagSet.Load(connectionString, config.ApplyToTagIDs)
@@ -400,7 +459,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             config.DaysOfWeek = days;
             config.IntervalMinutes = interval;
             config.WindowEndTime = until;
-            config.ReportType = cboType.SelectedIndex == 1 ? DailyReportType.Changes : DailyReportType.Full;
+            if (!IsAppReport) config.ReportType = cboType.SelectedIndex == 1 ? DailyReportType.Changes : DailyReportType.Full;
             config.ApplyToTagID = tags.ApplyToTagID;
             config.ApplyToTagIDs = tags.ApplyToTagID == DBADashTagSet.MultipleTagsID ? tags.TagIDs : null;
             config.ScopeDescription = tags.IsAllInstances ? "{All}" : tags.ToString();
@@ -422,6 +481,13 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             settings.IncludeOpenSummary = chkOpenSummary.Checked;
             settings.IncludeAISummary = chkAISummary.Checked;
             settings.PlainTextOnly = chkPlainText.Checked;
+            if (settings.Report != null)
+            {
+                settings.Report.PeriodMinutes = ScheduledReportOptions.Periods[Math.Max(cboPeriod.SelectedIndex, 0)];
+                settings.Report.MaxRows = (int)numMaxRows.Value;
+                settings.Report.AttachExcel = chkAttachExcel.Checked;
+                settings.Report.SkipWhenEmpty = chkSkipWhenEmpty.Checked;
+            }
             config.Settings = settings.Clone();
             config.EmailServerID = server?.EmailServerID;
             config.EmailServerName = server?.EmailServerName;
