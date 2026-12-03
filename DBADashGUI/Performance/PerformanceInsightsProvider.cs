@@ -30,11 +30,15 @@ namespace DBADashGUI.Performance
         /// week's shift for a clock change in the app's time zone, so it covers the same local hours - and further back, where the instance's
         /// baseline is from before a date
         /// </summary>
-        public static BaselineWindow CurrentWindow(int instanceId)
+        /// <param name="medianOnly">For what needs the median of the weeks - the insights - even where the charts' lines are from one day</param>
+        public static BaselineWindow CurrentWindow(int instanceId, bool medianOnly = false)
         {
             var source = BaselineSources.For(instanceId);
-            var window = InsightWindow.For(DateRange.FromUTC, DateRange.ToUTC);
-            var shifts = PerformanceData.PeriodShifts(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone, source.WeeksBack(window.EndUtc));
+            if (medianOnly) source = source.ForMedian(DateHelper.AppTimeZone);
+            var window = InsightWindow.For(DateRange.FromUTC, DateRange.ToUTC, source.Day == null ? InsightWindow.DefaultBaselineWeeks : 1);
+            var shifts = source.Day == null
+                ? PerformanceData.PeriodShifts(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone, source.WeeksBack(window.EndUtc))
+                : PerformanceData.DayShift(window.EndUtc, window.Hours, source.DaysBack(window.FromUtc, DateHelper.AppTimeZone), DateHelper.AppTimeZone);
             if (!DateRange.HasTimeOfDayFilter && !DateRange.HasDayOfWeekFilter) return new BaselineWindow(window, null, shifts, source);
             var hours = DateRange.HasTimeOfDayFilter ? DateRange.TimeOfDay.ToHashSet() : null;
             // 1 = Monday, as the day of week filter (SET DATEFIRST 1)
@@ -74,7 +78,7 @@ namespace DBADashGUI.Performance
 
         /// <summary>
         /// A dashed "baseline" line for a chart: for each hour of the date range, the median of <paramref name="value"/> for that hour in the
-        /// baseline weeks.  Drawn flat across each hour, as the figure is for the hour.  Null when there's no baseline to draw.
+        /// baseline weeks, or its value on the day picked.  Drawn flat across each hour, as the figure is for the hour.  Null when there's no baseline to draw.
         /// </summary>
         public static ChartOverlayData BaselineOverlay(PerformanceData data, int instanceId, BaselineWindow w, Func<PerformanceHour, double?> value)
         {
@@ -83,7 +87,7 @@ namespace DBADashGUI.Performance
             if (instance == null || data.BaselineWeeks == 0) return null;
             var counted = instance.Hours.Where(h => data.IsIncluded(h.Period, h.HourOffset)).ToList();
             // Too little history to call anything a baseline - as the insight cards
-            if (counted.Where(h => h.Period > 0).Select(h => h.Period).Distinct().Count() < PerformanceInsightBuilder.MinBaselineWeeks) return null;
+            if (w.Source.Day == null && counted.Where(h => h.Period > 0).Select(h => h.Period).Distinct().Count() < PerformanceInsightBuilder.MinBaselineWeeks) return null;
             var baseline = PerformanceAnalyzer.BaselineByHour(counted, data.BaselineWeeks, value);
             if (baseline.Count == 0) return null;
 
@@ -111,7 +115,7 @@ namespace DBADashGUI.Performance
                 ChartType = ChartTypes.Line,
                 LineSmoothness = 0,
                 GeometrySize = 0,
-                SeriesNames = new Dictionary<string, string> { { "Baseline", $"Baseline (median of the {w.Source.Describe(data.BaselineWeeks, DateHelper.AppTimeZone, window.EndUtc)})" } },
+                SeriesNames = new Dictionary<string, string> { { "Baseline", $"Baseline ({w.Source.DescribeBaseline(data.BaselineWeeks, DateHelper.AppTimeZone, window.EndUtc)})" } },
                 SeriesStyles = new Dictionary<string, ChartSeriesStyle>
                 {
                     { "Baseline", ChartSeriesStyle.FromColor(DashColors.Gray4) with { StrokeThickness = 2, Dashed = true } }
@@ -194,7 +198,8 @@ namespace DBADashGUI.Performance
         {
             var instanceId = context?.InstanceID ?? 0;
             if (instanceId <= 0) return null;
-            var w = PerformanceBaselineCache.CurrentWindow(instanceId);
+            var w = PerformanceBaselineCache.CurrentWindow(instanceId, medianOnly: true);
+            var source = BaselineSources.For(instanceId);
             var window = w.Window;
             var connectionString = Common.ConnectionString;
             var timeout = Config.DefaultCommandTimeout;
@@ -220,7 +225,7 @@ namespace DBADashGUI.Performance
                 InstanceID = instanceId,
                 Window = window,
                 Performance = perf,
-                BaselineSource = w.Source,
+                BaselineSource = source,
                 Context = insightsContext,
                 Counters = counters,
                 TimeZone = DateHelper.AppTimeZone,

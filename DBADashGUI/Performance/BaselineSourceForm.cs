@@ -13,7 +13,7 @@ namespace DBADashGUI.Performance
 {
     /// <summary>
     /// Picks where an instance's baseline comes from: the instance itself or another - a deleted one too, as it's most useful for the server
-    /// this one replaced - and optionally the date to take the weeks before, the migration say.
+    /// this one replaced - and when: the previous weeks, the weeks before a date (the migration, say) or one day.
     /// </summary>
     internal sealed class BaselineSourceForm : Form
     {
@@ -37,8 +37,11 @@ namespace DBADashGUI.Performance
 
         private readonly TextBox txtFilter = new() { Dock = DockStyle.Fill, PlaceholderText = "Filter..." };
         private readonly ListBox lstServers = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-        private readonly CheckBox chkBefore = new() { Text = "Use the 4 weeks &before:", AutoSize = true, Anchor = AnchorStyles.Left };
+        private readonly RadioButton optPrevious = new() { Text = "&Previous 4 weeks (median)", AutoSize = true, Anchor = AnchorStyles.Left };
+        private readonly RadioButton optBefore = new() { Text = "4 weeks &before (median):", AutoSize = true, Anchor = AnchorStyles.Left };
+        private readonly RadioButton optDay = new() { Text = "Same times on a &day:", AutoSize = true, Anchor = AnchorStyles.Left };
         private readonly DateTimePicker dtpBefore = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "dd MMM yyyy HH:mm", Anchor = AnchorStyles.Left | AnchorStyles.Right, Enabled = false };
+        private readonly DateTimePicker dtpDay = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "ddd dd MMM yyyy", Anchor = AnchorStyles.Left | AnchorStyles.Right, Enabled = false };
         private readonly Button bttnOK = new() { Text = "&OK", AutoSize = true, Enabled = false };
         private readonly Button bttnCancel = new() { Text = "&Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
 
@@ -57,17 +60,19 @@ namespace DBADashGUI.Performance
             ShowInTaskbar = false;
             MinimizeBox = false;
             MaximizeBox = false;
-            ClientSize = new Size(LogicalToDeviceUnits(460), LogicalToDeviceUnits(460));
-            MinimumSize = new Size(LogicalToDeviceUnits(380), LogicalToDeviceUnits(340));
+            ClientSize = new Size(LogicalToDeviceUnits(460), LogicalToDeviceUnits(520));
+            MinimumSize = new Size(LogicalToDeviceUnits(380), LogicalToDeviceUnits(400));
             AcceptButton = bttnOK;
             CancelButton = bttnCancel;
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new Padding(LogicalToDeviceUnits(8)) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new Padding(LogicalToDeviceUnits(8)) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -76,7 +81,7 @@ namespace DBADashGUI.Performance
                 AutoSize = true,
                 MaximumSize = new Size(LogicalToDeviceUnits(430), 0),
                 Margin = new Padding(3, 3, 3, LogicalToDeviceUnits(8)),
-                Text = "Compare with another server - the one this server replaced, for example - or with the weeks before a migration, upgrade or release.  The baseline is the median of the same time and day of the week."
+                Text = "Compare with another server - the one this server replaced, for example - with the weeks before a migration, upgrade or release, or with a day when it was fine."
             };
             layout.Controls.Add(lblHelp, 0, 0);
             layout.SetColumnSpan(lblHelp, 2);
@@ -84,22 +89,31 @@ namespace DBADashGUI.Performance
             layout.SetColumnSpan(txtFilter, 2);
             layout.Controls.Add(lstServers, 0, 2);
             layout.SetColumnSpan(lstServers, 2);
-            layout.Controls.Add(chkBefore, 0, 3);
-            layout.Controls.Add(dtpBefore, 1, 3);
+            layout.Controls.Add(optPrevious, 0, 3);
+            layout.SetColumnSpan(optPrevious, 2);
+            layout.Controls.Add(optBefore, 0, 4);
+            layout.Controls.Add(dtpBefore, 1, 4);
+            layout.Controls.Add(optDay, 0, 5);
+            layout.Controls.Add(dtpDay, 1, 5);
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
             buttons.Controls.Add(bttnCancel);
             buttons.Controls.Add(bttnOK);
-            layout.Controls.Add(buttons, 0, 4);
+            layout.Controls.Add(buttons, 0, 6);
             layout.SetColumnSpan(buttons, 2);
             Controls.Add(layout);
 
             dtpBefore.Value = RoundToMinute((current.BeforeUtc ?? DateTime.UtcNow.Date).ToAppTimeZone());
-            chkBefore.Checked = dtpBefore.Enabled = current.BeforeUtc != null;
-            chkBefore.CheckedChanged += (_, _) =>
+            dtpDay.Value = current.Day?.ToDateTime(TimeOnly.MinValue) ?? DefaultDay(null);
+            foreach (var opt in new[] { optPrevious, optBefore, optDay })
             {
-                dtpBefore.Enabled = chkBefore.Checked;
-                if (!settingDate) dateSetForServer = false;
-            };
+                opt.CheckedChanged += (_, _) =>
+                {
+                    dtpBefore.Enabled = optBefore.Checked;
+                    dtpDay.Enabled = optDay.Checked;
+                    if (!settingDate) dateSetForServer = false;
+                };
+            }
+            (current.Day != null ? optDay : current.BeforeUtc != null ? optBefore : optPrevious).Checked = true;
             dtpBefore.ValueChanged += (_, _) =>
             {
                 if (!settingDate) dateSetForServer = false;
@@ -172,12 +186,22 @@ namespace DBADashGUI.Performance
             // Filtering the list selects the same server again, which must leave the date as the user has it
             if (lstServers.SelectedItem is not Server server || server.InstanceID == selectedInstanceId) return;
             selectedInstanceId = server.InstanceID;
-            if (chkBefore.Checked && !dateSetForServer) return;
+            var stoppedAt = server.LastCollectionUtc is { } last && DateTime.UtcNow - last >= StoppedAfter ? last.ToAppTimeZone() : (DateTime?)null;
+            if (!optDay.Checked) dtpDay.Value = DefaultDay(stoppedAt);
+            if (!optPrevious.Checked && !dateSetForServer) return;
             settingDate = true;
-            var stopped = server.LastCollectionUtc is { } last && DateTime.UtcNow - last >= StoppedAfter;
-            if (stopped) dtpBefore.Value = RoundToMinute(server.LastCollectionUtc.Value.ToAppTimeZone());
-            chkBefore.Checked = dateSetForServer = stopped;
+            if (stoppedAt != null) dtpBefore.Value = RoundToMinute(stoppedAt.Value);
+            (stoppedAt != null ? optBefore : optPrevious).Checked = true;
+            dateSetForServer = stoppedAt != null;
             settingDate = false;
+        }
+
+        /// <summary>The same day of the week as the start of the date range, the week before - or the last one the server was collected from in full</summary>
+        private static DateTime DefaultDay(DateTime? stoppedAt)
+        {
+            var day = DateRange.FromUTC.ToAppTimeZone().Date.AddDays(-7);
+            while (day >= stoppedAt?.Date) day = day.AddDays(-7);
+            return day;
         }
 
         private static DateTime RoundToMinute(DateTime d) => new(d.Year, d.Month, d.Day, d.Hour, d.Minute, 0);
@@ -186,7 +210,7 @@ namespace DBADashGUI.Performance
         {
             if (lstServers.SelectedItem is not Server server) return;
             DateTime? before = null;
-            if (chkBefore.Checked)
+            if (optBefore.Checked)
             {
                 if (!dtpBefore.Value.TryAppTimeZoneToUtc(out var utc))
                 {
@@ -195,9 +219,10 @@ namespace DBADashGUI.Performance
                 }
                 before = utc;
             }
+            var day = optDay.Checked ? DateOnly.FromDateTime(dtpDay.Value) : (DateOnly?)null;
             Source = server.InstanceID == viewedInstanceId
-                ? new BaselineSource(0, null, before)
-                : new BaselineSource(server.InstanceID, server.Name, before);
+                ? new BaselineSource(0, null, before, day)
+                : new BaselineSource(server.InstanceID, server.Name, before, day);
             DialogResult = DialogResult.OK;
         }
     }

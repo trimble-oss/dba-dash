@@ -203,18 +203,29 @@ namespace DBADash.DailyReport
             var shifts = new Dictionary<int, int>();
             tz ??= TimeZoneInfo.Utc;
             if (tz == TimeZoneInfo.Utc && weeksBack == 0) return shifts;
-            var startUtc = DateTime.SpecifyKind(windowEndUtc.AddHours(-windowHours), DateTimeKind.Utc);
-            var startLocal = TimeZoneInfo.ConvertTimeFromUtc(startUtc, tz);
             for (var period = 1; period <= baselineWeeks; period++)
             {
-                var local = DateTime.SpecifyKind(startLocal.AddDays(-7 * (period + weeksBack)), DateTimeKind.Unspecified);
-                // A local time the clocks skipped doesn't exist - the hour after it does
-                if (tz.IsInvalidTime(local)) local = local.AddHours(1);
-                var utc = TimeZoneInfo.ConvertTimeToUtc(local, tz);
-                var shift = (int)Math.Round((utc - startUtc.AddDays(-7 * period)).TotalHours);
+                var shift = PeriodShift(windowEndUtc.AddHours(-windowHours), period, 7 * (period + weeksBack), tz);
                 if (shift != 0) shifts[period] = shift;
             }
             return shifts;
+        }
+
+        /// <summary>The shifts for one baseline period that's a day rather than a week before: the same local time <paramref name="daysBack"/> days earlier (BaselineSource.DaysBack)</summary>
+        public static Dictionary<int, int> DayShift(DateTime windowEndUtc, int windowHours, int daysBack, TimeZoneInfo tz)
+        {
+            var shift = PeriodShift(windowEndUtc.AddHours(-windowHours), 1, daysBack, tz ?? TimeZoneInfo.Utc);
+            return shift == 0 ? new Dictionary<int, int>() : new Dictionary<int, int> { { 1, shift } };
+        }
+
+        /// <summary>Hours from exactly <paramref name="period"/> weeks before the start to the same local time <paramref name="daysBack"/> days before it</summary>
+        private static int PeriodShift(DateTime windowStartUtc, int period, int daysBack, TimeZoneInfo tz)
+        {
+            var startUtc = DateTime.SpecifyKind(windowStartUtc, DateTimeKind.Utc);
+            var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(startUtc, tz).AddDays(-daysBack), DateTimeKind.Unspecified);
+            // A local time the clocks skipped doesn't exist - the hour after it does
+            if (tz.IsInvalidTime(local)) local = local.AddHours(1);
+            return (int)Math.Round((TimeZoneInfo.ConvertTimeToUtc(local, tz) - startUtc.AddDays(-7 * period)).TotalHours);
         }
 
         /// <summary>The shifts as the proc takes them: "period:minutes,..." - null for none</summary>

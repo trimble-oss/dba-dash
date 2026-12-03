@@ -129,6 +129,10 @@ namespace DBADash.Test
             StringAssert.Contains(Cards(4, old).Single().Text, "in the 4 weeks before 30 Oct 2026 09:00 on OLDSQL");
             StringAssert.Contains(Cards(0, BaselineSource.Default).Single().Text, "Baseline menu", "A new server is pointed to it");
             Assert.IsFalse(Cards(0, old).Single().Text.Contains("Baseline menu"));
+            // One day is for the charts' lines only
+            var day = Cards(4, new BaselineSource(0, null, null, new DateOnly(2026, 11, 3))).Single().Text;
+            StringAssert.Contains(day, "in the previous 4 weeks");
+            StringAssert.Contains(day, "lines on the charts are Tue 3 Nov 2026");
         }
 
         [TestMethod]
