@@ -345,6 +345,12 @@ namespace DBADashGUI
 
         public void SetContext(DBADashContext _context) => SetContext(_context, false);
 
+        public void SetContextForNewDateRange(DBADashContext _context)
+        {
+            if (_context == CurrentContext) RefreshData();
+            else SetContext(_context);
+        }
+
         public void SetContext(DBADashContext _context, bool forceRefresh)
         {
             if (!forceRefresh && _context == CurrentContext) return;

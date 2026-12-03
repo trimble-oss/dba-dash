@@ -27,6 +27,8 @@ namespace DBADashGUI.Performance
                 }
             };
             splitContainer1.Panel1Collapsed = true;
+            // As the menu's other items, or it inherits the button's font - bold while there's a comparison
+            tsBaselineSource.Font = ts4WeekBaseline.Font;
             tsCompare.DropDownItems.Insert(tsCompare.DropDownItems.IndexOf(ts4WeekBaseline) + 1, tsBaselineSource);
             tsBaselineSource.Click += (_, _) =>
             {
@@ -41,21 +43,15 @@ namespace DBADashGUI.Performance
                 ts4WeekBaseline.Text = BaselineSources.CompareMenuText(InstanceID);
                 tsBaselineSource.Enabled = InstanceID > 0;
             };
+            baselineRefresh = new RefreshWhenShown(this, RefreshData);
             BaselineSources.OnChanged(this, instanceId =>
             {
-                if (IsDisposed || CurrentContext == null || instanceId != InstanceID || !CompareBaseline) return;
-                // Not while on a tab that isn't shown - it's refreshed when it is
-                if (Visible) RefreshData();
-                else baselineSourceChanged = true;
+                if (!IsDisposed && CurrentContext != null && instanceId == InstanceID && CompareBaseline) baselineRefresh.Request();
             });
-            VisibleChanged += (_, _) =>
-            {
-                if (Visible && baselineSourceChanged && CurrentContext != null) RefreshData();
-            };
         }
 
-        /// <summary>The baseline now comes from somewhere else, but the control hasn't been shown since</summary>
-        private bool baselineSourceChanged;
+        /// <summary>For a baseline that now comes from somewhere else</summary>
+        private readonly RefreshWhenShown baselineRefresh;
 
         private readonly ToolStripMenuItem tsBaselineSource = new("Another Server or Date...");
 
@@ -249,8 +245,11 @@ namespace DBADashGUI.Performance
             }
         }
 
-        public void SetContext(DBADashContext context)
+        public void SetContext(DBADashContext context) => SetContext(context, false);
+
+        public void SetContext(DBADashContext context, bool forceRefresh)
         {
+            if (!forceRefresh && context == CurrentContext) return; // Going back to the tab keeps the data, scroll position and selection
             CurrentContext = context;
             // Hide menu items that are not applicable when an individual object is selected
             lblSearch.Visible = ObjectID <= 0;
@@ -262,14 +261,14 @@ namespace DBADashGUI.Performance
 
         public void RefreshData()
         {
-            baselineSourceChanged = false;
+            baselineRefresh.Refreshed();
             if (CompareBaseline)
             {
                 ts4WeekBaseline.Text = BaselineSources.CompareMenuText(InstanceID);
                 tsCompare.Text = "Baseline: " + ts4WeekBaseline.Text;
             }
             var status = FromUTC.ToAppTimeZone() + " - " + ToUTC.ToAppTimeZone() + (HasCompare ? ", baseline: " + CompareFrom.ToAppTimeZone() + " - " + CompareTo.ToAppTimeZone()
-                : CompareBaseline ? ", baseline: " + BaselineSource.DescribeBaseline(ComparePeriods.BaselineWeeks, DateHelper.AppTimeZone, ToUTC) : "");
+                : CompareBaseline ? ", baseline: " + BaselineSource.DescribeBaseline(ComparePeriods.BaselineWeeks, DateHelper.AppTimeZone, (FromUTC, ToUTC)) : "");
             lblStatus.ForeColor = Color.Black;
             lblStatus.Text = "Refreshing Data...";
             Cursor = Cursors.WaitCursor;
@@ -336,13 +335,15 @@ namespace DBADashGUI.Performance
         /// The compare columns for the median baseline.  The summary is read for each of the baseline weeks, and each
         /// compare_ value is the median of the weeks' values for that object (where the object had activity in the week).
         /// The diff columns are then worked out from those medians, as the summary does for a single compare period.
-        /// The weeks can be one day instead, where the median is just its value, and can be another instance's, where an object is the one with the same database, schema, name and type.
+        /// The weeks can be one day instead, where the median is just its value, and can be another instance's, where an object is the one with the
+        /// same database, schema, name and type.
         /// </summary>
         private void AddBaselineCompare(DataTable dt)
         {
             var source = BaselineSource;
-            var weeks = ComparePeriods.Windows(ComparePeriods.Baseline, FromUTC, ToUTC, source)
-                .Select(w => GetObjectExecutionStatsSummary(w.From, w.To, false, source.InstanceID))
+            var fromUtc = FromUTC;
+            var weeks = ComparePeriods.Windows(ComparePeriods.Baseline, fromUtc, ToUTC, source)
+                .Select(w => GetObjectExecutionStatsSummary(w.From, w.To, false, source.InstanceID, ComparePeriods.FilterUtcOffset(ComparePeriods.Baseline, fromUtc, w.From)))
                 .ToList();
 
             string KeyOf(DataRow row) => source.IsOtherInstance
@@ -362,7 +363,7 @@ namespace DBADashGUI.Performance
                 dt.Columns.Add(compareName, typeof(double));
             }
 
-            // By name there can be more than one, for a database that was dropped and created again - the one that was used most
+            // Names are unique for an instance, unless the repository's collation is case sensitive - then it's the one that was used most
             var weekRows = weeks.Select(w => w.AsEnumerable()
                 .GroupBy(KeyOf, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.MaxBy(r => Convert.ToInt64(r["execution_count"])), StringComparer.OrdinalIgnoreCase)).ToList();
@@ -393,7 +394,8 @@ namespace DBADashGUI.Performance
         }
 
         /// <param name="baselineInstanceID">Read another instance instead of the one in context, for the same database and object by name.  0: the context's</param>
-        private DataTable GetObjectExecutionStatsSummary(DateTime fromUtc, DateTime toUtc, bool withCompare, int baselineInstanceID = 0)
+        /// <param name="utcOffset">For the time of day and day of week filters.  Null: the app's</param>
+        private DataTable GetObjectExecutionStatsSummary(DateTime fromUtc, DateTime toUtc, bool withCompare, int baselineInstanceID = 0, int? utcOffset = null)
         {
             using var cn = new SqlConnection(Common.ConnectionString);
             using var cmd = new SqlCommand("dbo.ObjectExecutionStatsSummary_Get", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = Config.DefaultCommandTimeout };
@@ -436,7 +438,7 @@ namespace DBADashGUI.Performance
 
             cmd.Parameters.AddWithValue("FromDate", fromUtc);
             cmd.Parameters.AddWithValue("ToDate", toUtc);
-            cmd.Parameters.AddWithValue("UTCOffset", DateHelper.UtcOffset);
+            cmd.Parameters.AddWithValue("UTCOffset", utcOffset ?? DateHelper.UtcOffset);
             if (baselineInstanceID <= 0) cmd.Parameters.AddWithValue("InstanceIDs", CurrentContext.InstanceIDs.AsDataTable());
             var dt = new DataTable();
             da.Fill(dt);

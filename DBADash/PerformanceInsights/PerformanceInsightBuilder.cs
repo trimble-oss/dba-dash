@@ -248,7 +248,7 @@ namespace DBADash.PerformanceInsights
             // What the figures were compared with - last, as a note
             string note;
             var source = input.BaselineSource.ForMedian(input.TimeZone);
-            var baselinePeriod = source.Describe(window.BaselineWeeks, input.TimeZone, window.EndUtc);
+            var baselinePeriod = source.Describe(window.BaselineWeeks, input.TimeZone, (window.StartUtc, window.EndUtc));
             // About these insights - the charts' dashed lines are the same median, drawn hour by hour
             if (!window.IsCompared)
             {

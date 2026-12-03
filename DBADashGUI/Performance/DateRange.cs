@@ -20,6 +20,12 @@ namespace DBADashGUI.Performance
 
         public static TimeSpan? SelectedTimeSpan => _selectedTimeSpan;
 
+        /// <summary>
+        /// What's selected, with the time filters, to tell whether it has changed since data was loaded.  A relative range (the last hour, say) is
+        /// the same selection as time passes.
+        /// </summary>
+        public static string SelectionKey => $"{_selectedTimeSpan}|{customFrom.Ticks}|{customTo.Ticks}|{string.Join(",", timeOfDay)}|{string.Join(",", dayOfWeek)}";
+
         public static void SetTimeSpan(TimeSpan ts)
         {
             _selectedTimeSpan = ts;

@@ -399,6 +399,9 @@ namespace DBADashGUI
         // re-theming tabs unnecessarily (costly and can cause flicker).
         private readonly Dictionary<TabPage, ThemeType> _tabThemeApplied = new();
 
+        /// <summary>What each tab was last loaded for - the tree node's context, and the date range as DateRange.SelectionKey</summary>
+        private readonly Dictionary<TabPage, (DBADashContext Context, string DateRange)> tabsLoaded = new();
+
         private CustomReports.CustomReports customReports = new();
         private readonly Dictionary<ProcedureExecutionMessage.CommunityProcs, TabPage> CommunityToolsTabPages = new Dictionary<ProcedureExecutionMessage.CommunityProcs, TabPage>();
         private Dictionary<string, TabPage> CustomToolsTabs = new Dictionary<string, TabPage>();
@@ -1644,9 +1647,20 @@ namespace DBADashGUI
                 {
                     context = GetQueryStatsTabContext(n.Context);
                 }
+                // Tabs keep their data when you go back to them, which would leave it for the old date range if that was changed on another tab
+                var dateRangeChanged = !forceRefresh && sel != null && GlobalTimeIsVisible && tabsLoaded.TryGetValue(sel, out var loaded)
+                                       && loaded.Context == n.Context && loaded.DateRange != DateRange.SelectionKey;
+                if (sel != null) tabsLoaded[sel] = (n.Context, DateRange.SelectionKey);
                 foreach (var ctrl in tabs.SelectedTab?.Controls.OfType<ISetContext>() ?? Enumerable.Empty<ISetContext>())
                 {
-                    ctrl.SetContext(context, forceRefresh);
+                    if (dateRangeChanged)
+                    {
+                        ctrl.SetContextForNewDateRange(context);
+                    }
+                    else
+                    {
+                        ctrl.SetContext(context, forceRefresh);
+                    }
                 }
             }
 
@@ -3046,6 +3060,10 @@ namespace DBADashGUI
 
             UpdateTimeFilterVisibility();
 
+            if (tabsLoaded.TryGetValue(tabs.SelectedTab!, out var loaded))
+            {
+                tabsLoaded[tabs.SelectedTab] = (loaded.Context, DateRange.SelectionKey);
+            }
             foreach (var ctrl in tabs.SelectedTab!.Controls.OfType<IRefreshData>())
             {
                 ctrl.RefreshData();

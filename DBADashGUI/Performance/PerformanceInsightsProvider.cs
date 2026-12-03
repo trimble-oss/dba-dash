@@ -37,15 +37,17 @@ namespace DBADashGUI.Performance
             if (medianOnly) source = source.ForMedian(DateHelper.AppTimeZone);
             var window = InsightWindow.For(DateRange.FromUTC, DateRange.ToUTC, source.Day == null ? InsightWindow.DefaultBaselineWeeks : 1);
             var shifts = source.Day == null
-                ? PerformanceData.PeriodShifts(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone, source.WeeksBack(window.EndUtc))
+                ? PerformanceData.PeriodShifts(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone, source.WeeksBack(window.StartUtc, window.EndUtc, DateHelper.AppTimeZone))
                 : PerformanceData.DayShift(window.EndUtc, window.Hours, source.DaysBack(window.FromUtc, DateHelper.AppTimeZone), DateHelper.AppTimeZone);
             if (!DateRange.HasTimeOfDayFilter && !DateRange.HasDayOfWeekFilter) return new BaselineWindow(window, null, shifts, source);
             var hours = DateRange.HasTimeOfDayFilter ? DateRange.TimeOfDay.ToHashSet() : null;
             // 1 = Monday, as the day of week filter (SET DATEFIRST 1)
             var days = DateRange.HasDayOfWeekFilter ? DateRange.DayOfWeek.ToHashSet() : null;
-            var included = PerformanceData.HoursFor(window.EndUtc, window.Hours, window.BaselineWeeks, DateHelper.AppTimeZone,
+            var included = PerformanceData.HoursFor(window.EndUtc, window.Hours, source.Day == null ? window.BaselineWeeks : 0, DateHelper.AppTimeZone,
                 local => (hours == null || hours.Contains(local.Hour)) && (days == null || days.Contains(((int)local.DayOfWeek + 6) % 7 + 1)),
                 shifts);
+            // The hours that line up with the window's.  The day picked can be another day of the week, which the filter would leave out
+            if (source.Day != null) included.UnionWith(included.Select(h => (1, h.HourOffset)).ToList());
             return new BaselineWindow(window, included, shifts, source);
         }
 
@@ -115,7 +117,7 @@ namespace DBADashGUI.Performance
                 ChartType = ChartTypes.Line,
                 LineSmoothness = 0,
                 GeometrySize = 0,
-                SeriesNames = new Dictionary<string, string> { { "Baseline", $"Baseline ({w.Source.DescribeBaseline(data.BaselineWeeks, DateHelper.AppTimeZone, window.EndUtc)})" } },
+                SeriesNames = new Dictionary<string, string> { { "Baseline", $"Baseline ({w.Source.DescribeBaseline(data.BaselineWeeks, DateHelper.AppTimeZone, (window.StartUtc, window.EndUtc))})" } },
                 SeriesStyles = new Dictionary<string, ChartSeriesStyle>
                 {
                     { "Baseline", ChartSeriesStyle.FromColor(DashColors.Gray4) with { StrokeThickness = 2, Dashed = true } }
@@ -291,6 +293,12 @@ namespace DBADashGUI.Performance
         private int refresh;
         private int instanceId;
 
+        /// <summary>For a change made elsewhere - the lines turned on or off, or the baseline's source</summary>
+        private readonly RefreshWhenShown refreshWhenShown;
+
+        /// <summary>The chart is showing lines that no longer apply</summary>
+        private bool linesOutOfDate;
+
         public BaselineButton Button { get; }
 
         /// <param name="owner">The chart control - lines arriving after it's disposed are dropped</param>
@@ -302,7 +310,8 @@ namespace DBADashGUI.Performance
             this.render = render;
             this.applies = applies ?? (() => true);
             this.lines = lines;
-            Button = PerformanceBaselineCache.CreateBaselineButton(() => instanceId, Changed);
+            refreshWhenShown = new RefreshWhenShown(owner, Refresh);
+            Button = PerformanceBaselineCache.CreateBaselineButton(() => instanceId, refreshWhenShown.Request);
             BaselineSources.OnChanged(Button, SourceChanged);
         }
 
@@ -311,6 +320,8 @@ namespace DBADashGUI.Performance
         {
             refresh++;
             overlays.Clear();
+            linesOutOfDate = false;
+            refreshWhenShown.Refreshed();
         }
 
         /// <summary>Read the lines for the instance and the global date range, and redraw the chart when they're ready</summary>
@@ -352,17 +363,22 @@ namespace DBADashGUI.Performance
             Button.Checked && applies() && overlays.TryGetValue(key, out var overlay) ? new[] { overlay } : null;
 
         /// <summary>The instance's baseline now comes from somewhere else, so the lines drawn are the wrong ones</summary>
-        private async void SourceChanged(int instance)
+        private void SourceChanged(int instance)
         {
             if (owner.IsDisposed || instance != instanceId) return;
             Reset();
-            if (Button.Checked && applies()) await LoadAsync(instance, renderWithoutLines: true);
+            linesOutOfDate = true;
+            if (Button.Checked && applies()) refreshWhenShown.Request();
         }
 
-        private void Changed()
+        private async void Refresh()
         {
-            if (owner.IsDisposed) return;
-            if (Button.Checked && overlays.Count == 0) Load(instanceId);
+            if (Button.Checked && overlays.Count == 0)
+            {
+                var renderWithoutLines = linesOutOfDate;
+                linesOutOfDate = false;
+                await LoadAsync(instanceId, renderWithoutLines);
+            }
             else render();
         }
     }

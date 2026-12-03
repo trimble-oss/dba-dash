@@ -31,8 +31,14 @@ namespace DBADashGUI.Performance
 
         private int InstanceID { get; set; }
 
-        public void SetContext(DBADashContext _context)
+        private DBADashContext context;
+
+        public void SetContext(DBADashContext _context) => SetContext(_context, false);
+
+        public void SetContext(DBADashContext _context, bool forceRefresh)
         {
+            if (!forceRefresh && _context == context) return; // Going back to the tab keeps the charts as they are
+            context = _context;
             InstanceID = _context.InstanceID;
             RefreshData();
         }

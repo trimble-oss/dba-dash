@@ -12,25 +12,38 @@ namespace DBADash.Test
     {
         /// <summary>Monday 09:00 UTC</summary>
         private static readonly DateTime End = new(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc);
+        private static readonly DateTime Start = End.AddHours(-2);
 
         private static BaselineSource Before(DateTime? before, int instanceId = 0) => new(instanceId, instanceId > 0 ? "OLDSQL" : null, before);
 
         [TestMethod]
         public void WeeksBack_LatestBaselineWeekEndsByTheDate()
         {
-            Assert.AreEqual(0, BaselineSource.Default.WeeksBack(End));
-            Assert.AreEqual(0, Before(End).WeeksBack(End), "The previous weeks are all before it");
-            Assert.AreEqual(0, Before(End.AddDays(-7)).WeeksBack(End), "The week before ends exactly then");
-            Assert.AreEqual(1, Before(End.AddDays(-7).AddMinutes(-1)).WeeksBack(End));
-            Assert.AreEqual(1, Before(End.AddDays(-14)).WeeksBack(End));
-            Assert.AreEqual(2, Before(End.AddDays(-15)).WeeksBack(End));
+            Assert.AreEqual(0, BaselineSource.Default.WeeksBack(Start, End, TimeZoneInfo.Utc));
+            Assert.AreEqual(0, Before(End).WeeksBack(Start, End, TimeZoneInfo.Utc), "The previous weeks are all before it");
+            Assert.AreEqual(0, Before(End.AddDays(-7)).WeeksBack(Start, End, TimeZoneInfo.Utc), "The week before ends exactly then");
+            Assert.AreEqual(1, Before(End.AddDays(-7).AddMinutes(-1)).WeeksBack(Start, End, TimeZoneInfo.Utc));
+            Assert.AreEqual(1, Before(End.AddDays(-14)).WeeksBack(Start, End, TimeZoneInfo.Utc));
+            Assert.AreEqual(2, Before(End.AddDays(-15)).WeeksBack(Start, End, TimeZoneInfo.Utc));
             foreach (var days in Enumerable.Range(0, 60))
             {
                 var source = Before(End.AddDays(-days).AddHours(-5));
-                var latest = End.AddDays(-7 * (1 + source.WeeksBack(End)));
+                var latest = End.AddDays(-7 * (1 + source.WeeksBack(Start, End, TimeZoneInfo.Utc)));
                 Assert.IsTrue(latest <= source.BeforeUtc, $"{days} days: {latest}");
-                Assert.IsTrue(source.WeeksBack(End) == 0 || latest.AddDays(7) > source.BeforeUtc, $"{days} days: no further back than it needs to be");
+                Assert.IsTrue(source.WeeksBack(Start, End, TimeZoneInfo.Utc) == 0 || latest.AddDays(7) > source.BeforeUtc, $"{days} days: no further back than it needs to be");
             }
+        }
+
+        [TestMethod]
+        public void WeeksBack_AClockChangeMovesWhenTheWeekEnds()
+        {
+            // 08:00-10:00 in the UK the day after the clocks went forward.  The week before, that ended at 10:00 UTC rather than 09:00
+            var end = new DateTime(2026, 3, 30, 9, 0, 0, DateTimeKind.Utc);
+            Assert.AreEqual(1, Before(end.AddDays(-7)).WeeksBack(end.AddHours(-2), end, UK));
+            Assert.AreEqual(0, Before(end.AddDays(-7).AddHours(1)).WeeksBack(end.AddHours(-2), end, UK));
+            // And an hour earlier when they go back: 09:00 local was 08:00 UTC
+            end = new DateTime(2026, 10, 26, 9, 0, 0, DateTimeKind.Utc);
+            Assert.AreEqual(0, Before(end.AddDays(-7).AddHours(-1)).WeeksBack(end.AddHours(-2), end, UK));
         }
 
         [TestMethod]
@@ -38,11 +51,11 @@ namespace DBADash.Test
         {
             var cutover = new DateTime(2026, 11, 14, 21, 0, 0, DateTimeKind.Utc);
             Assert.AreEqual("previous 4 weeks", BaselineSource.Default.Describe(4, TimeZoneInfo.Utc));
-            Assert.AreEqual("4 weeks before 14 Nov 2026 21:00", Before(cutover).Describe(4, TimeZoneInfo.Utc, End));
-            Assert.AreEqual("previous 4 weeks on OLDSQL", Before(null, 2).Describe(4, TimeZoneInfo.Utc, End));
-            Assert.AreEqual("4 weeks before 14 Nov 2026 21:00 on OLDSQL", Before(cutover, 2).Describe(4, TimeZoneInfo.Utc, End));
+            Assert.AreEqual("4 weeks before 14 Nov 2026 21:00", Before(cutover).Describe(4, TimeZoneInfo.Utc, (Start, End)));
+            Assert.AreEqual("previous 4 weeks on OLDSQL", Before(null, 2).Describe(4, TimeZoneInfo.Utc, (Start, End)));
+            Assert.AreEqual("4 weeks before 14 Nov 2026 21:00 on OLDSQL", Before(cutover, 2).Describe(4, TimeZoneInfo.Utc, (Start, End)));
             // The period viewed is before the date, so it's compared with its own previous weeks
-            Assert.AreEqual("previous 4 weeks on OLDSQL", Before(cutover, 2).Describe(4, TimeZoneInfo.Utc, cutover.AddDays(-1)));
+            Assert.AreEqual("previous 4 weeks on OLDSQL", Before(cutover, 2).Describe(4, TimeZoneInfo.Utc, (cutover.AddDays(-2), cutover.AddDays(-1))));
         }
 
         [TestMethod]
@@ -87,9 +100,9 @@ namespace DBADash.Test
         public void Day_IsDescribedAsTheDayAndNotAMedian()
         {
             Assert.IsFalse(OnDay(11, 24).IsDefault);
-            Assert.AreEqual("Tue 24 Nov 2026", OnDay(11, 24).DescribeBaseline(4, TimeZoneInfo.Utc, End));
-            Assert.AreEqual("Tue 24 Nov 2026 on OLDSQL", OnDay(11, 24, 2).DescribeBaseline(4, TimeZoneInfo.Utc, End));
-            Assert.AreEqual("median of the previous 4 weeks", BaselineSource.Default.DescribeBaseline(4, TimeZoneInfo.Utc, End));
+            Assert.AreEqual("Tue 24 Nov 2026", OnDay(11, 24).DescribeBaseline(4, TimeZoneInfo.Utc, (Start, End)));
+            Assert.AreEqual("Tue 24 Nov 2026 on OLDSQL", OnDay(11, 24, 2).DescribeBaseline(4, TimeZoneInfo.Utc, (Start, End)));
+            Assert.AreEqual("median of the previous 4 weeks", BaselineSource.Default.DescribeBaseline(4, TimeZoneInfo.Utc, (Start, End)));
         }
 
         [TestMethod]

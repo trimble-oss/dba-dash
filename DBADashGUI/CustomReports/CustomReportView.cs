@@ -80,9 +80,10 @@ namespace DBADashGUI.CustomReports
             tsBaseline = PerformanceBaselineCache.CreateBaselineButton(() => context?.InstanceID ?? 0, () => { });
             // The charts follow a change of baseline source too, but the insights are this view's.  Before the charts, as they were created after
             // this, so the insights' detailed read is under way when they ask for theirs
+            insightsRefresh = new RefreshWhenShown(this, LoadProviderInsights);
             BaselineSources.OnChanged(tsBaseline, instanceId =>
             {
-                if (!IsDisposed && Report?.ShowBaselineToggle == true && context?.InstanceID == instanceId) LoadProviderInsights();
+                if (!IsDisposed && Report?.ShowBaselineToggle == true && context?.InstanceID == instanceId) insightsRefresh.Request();
             });
             tsBaseline.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
             tsBaseline.Margin = new Padding(8, 1, 0, 2);
@@ -111,6 +112,9 @@ namespace DBADashGUI.CustomReports
 
         /// <summary>Baseline lines on or off for all the report's charts - see <see cref="CustomReport.ShowBaselineToggle"/></summary>
         private BaselineButton tsBaseline;
+
+        /// <summary>For a baseline that now comes from somewhere else</summary>
+        private RefreshWhenShown insightsRefresh;
 
         /// <summary>The insights shown, kept so Show can put the cards back without running anything</summary>
         private List<Insight> currentInsights;
@@ -254,6 +258,7 @@ namespace DBADashGUI.CustomReports
         /// </summary>
         private async void LoadProviderInsights()
         {
+            insightsRefresh?.Refreshed();
             var old = Interlocked.Exchange(ref insightsCts, null);
             try { old?.Cancel(); }
             catch (ObjectDisposedException) { }

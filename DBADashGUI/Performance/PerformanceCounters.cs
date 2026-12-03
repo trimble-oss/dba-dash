@@ -44,7 +44,9 @@ namespace DBADashGUI.Performance
             tsCompare.DropDownItems.Add(tsBaselineSource);
             tsBaselineSource.Click += (_, _) =>
             {
-                if (BaselineSources.Pick(FindForm(), InstanceID)) SelectCompare(ComparePeriods.Baseline);
+                // A change of source refreshes the baseline if it's already selected
+                var selected = compareSelection == ComparePeriods.Baseline;
+                if (BaselineSources.Pick(FindForm(), InstanceID) && !selected) SelectCompare(ComparePeriods.Baseline);
             };
             // The baseline says where it comes from, which depends on the instance
             tsCompare.DropDownOpening += (_, _) =>
@@ -52,11 +54,12 @@ namespace DBADashGUI.Performance
                 UpdateCompareMenuChecked();
                 tsBaselineSource.Enabled = InstanceID > 0;
             };
+            baselineRefresh = new RefreshWhenShown(this, RefreshData);
             BaselineSources.OnChanged(this, instanceId =>
             {
                 if (IsDisposed || instanceId != InstanceID || compareSelection != ComparePeriods.Baseline) return;
                 UpdateCompareMenuChecked();
-                RefreshData();
+                baselineRefresh.Request();
             });
             tsCompare.DropDownItems.Add(new ToolStripSeparator());
             tsCompareAverage.Click += TsCompareAverage_Click;
@@ -68,6 +71,10 @@ namespace DBADashGUI.Performance
 
         private readonly ToolStripDropDownButton tsCompare = new() { Image = Properties.Resources.Baseline_16x, ImageTransparentColor = System.Drawing.Color.Magenta, DisplayStyle = ToolStripItemDisplayStyle.Image };
         private readonly ToolStripMenuItem tsBaselineSource = new("Another Server or Date...");
+
+        /// <summary>For a baseline that now comes from somewhere else</summary>
+        private RefreshWhenShown baselineRefresh;
+
         private readonly ToolStripMenuItem tsCompareAverage = new("Show Baseline as Average") { CheckOnClick = true };
 
         /// <summary>The Compare To selection, kept with the chart's metric so it's saved with the view - see <see cref="CreateCompareMenu"/></summary>
@@ -194,6 +201,7 @@ namespace DBADashGUI.Performance
         /// <summary>Loads the counters and the periods compared to, then draws the chart.  A load overtaken by a newer one is not drawn.</summary>
         private async Task LoadAndDrawAsync()
         {
+            baselineRefresh?.Refreshed();
             var version = ++refreshVersion;
             var (data, periods) = await GetPerformanceCountersAsync();
             if (version != refreshVersion || IsDisposed) return;
@@ -449,15 +457,16 @@ namespace DBADashGUI.Performance
             var source = compareSelection == ComparePeriods.Baseline ? BaselineSources.For(InstanceID) : BaselineSource.Default;
             var viewedInstanceId = InstanceID;
             var windows = ComparePeriods.Windows(compareSelection, from, to, source);
-            var windowFetches = windows.Select(w => Task.Run(() => FetchCounters(source.InstanceFor(viewedInstanceId), counterIds, w.From, w.To))).ToArray();
-            var viewedFetch = Task.Run(() => FetchCounters(viewedInstanceId, counterIds, from, to));
+            var selection = compareSelection;
+            var windowFetches = windows.Select(w => Task.Run(() => FetchCounters(source.InstanceFor(viewedInstanceId), counterIds, w.From, w.To, ComparePeriods.FilterUtcOffset(selection, from, w.From)))).ToArray();
+            var viewedFetch = Task.Run(() => FetchCounters(viewedInstanceId, counterIds, from, to, DateHelper.UtcOffset));
 
             var windowTables = await Task.WhenAll(windowFetches);
             var periods = windows.Zip(windowTables, (w, table) => (table, from - w.From)).ToList();
             return (await viewedFetch, periods);
         }
 
-        private DataTable FetchCounters(int instanceId, DataTable counterIds, DateTime from, DateTime to)
+        private DataTable FetchCounters(int instanceId, DataTable counterIds, DateTime from, DateTime to, int utcOffset)
         {
             using var cn = new SqlConnection(Common.ConnectionString);
             cn.Open();
@@ -468,7 +477,7 @@ namespace DBADashGUI.Performance
             cmd.Parameters.AddWithValue("ToDate", to);
             cmd.Parameters.AddWithValue("CounterIDs", counterIds);
             cmd.Parameters.AddWithValue("DateGroupingMin", DateGrouping);
-            cmd.Parameters.AddWithValue("UTCOffset", DateHelper.UtcOffset);
+            cmd.Parameters.AddWithValue("UTCOffset", utcOffset);
             if (DateRange.HasDayOfWeekFilter)
             {
                 cmd.Parameters.AddWithValue("DaysOfWeek", DateRange.DayOfWeek.AsDataTable());
