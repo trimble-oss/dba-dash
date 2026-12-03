@@ -18,6 +18,13 @@ namespace DBADash.DailyReport
         public byte[] Png { get; init; }
     }
 
+    /// <summary>A workbook attached to the email</summary>
+    public class DailyReportAttachment
+    {
+        public string FileName { get; init; }
+        public byte[] Content { get; init; }
+    }
+
     public class DailyReportContent
     {
         public string Subject { get; init; }
@@ -29,13 +36,14 @@ namespace DBADash.DailyReport
         public int NewCount { get; init; }
         public int ResolvedCount { get; init; }
         public List<DailyReportImage> Images { get; init; } = new();
+        public List<DailyReportAttachment> Attachments { get; init; } = new();
         /// <summary>Sent as plain text only (DailyReportSettings.PlainTextOnly): the HTML and images aren't sent</summary>
         public bool PlainTextOnly { get; init; }
         /// <summary>Issues that got worse (warning to critical) and better (critical to warning) since the last send</summary>
         public int WorseCount { get; init; }
         public int BetterCount { get; init; }
         /// <summary>
-        /// A changes report with nothing to say: nothing changed since its last send, or it's the first run, which only records where things
+        /// A report from the app with no rows, set to be skipped then - or a changes report with nothing to say: nothing changed since its last send, or it's the first run, which only records where things
         /// stand.  A scheduled run doesn't send it; Send now and a preview still show it.
         /// </summary>
         public bool NothingToSend { get; init; }
@@ -215,6 +223,8 @@ namespace DBADash.DailyReport
         private const string HeadStyle =
             "<style type=\"text/css\">:root{color-scheme:light;supported-color-schemes:light}" +
             "body,table,td,div,p,span{font-family:" + Font + "}" +
+            ".dr-grid td,.dr-grid th{font-size:12px;vertical-align:top;border-bottom:1px solid " + Gray0 + "}" +
+            ".dr-grid .dr-bar td{font-size:2px;line-height:3px;border:0;padding:0}" +
             "@media only screen and (max-width:620px){" +
             ".dr-pad{padding-left:14px!important;padding-right:14px!important}" +
             ".dr-tile{display:inline-block!important;width:33.3%!important;box-sizing:border-box;padding:0 3px 6px 3px!important}" +
@@ -624,7 +634,7 @@ namespace DBADash.DailyReport
         /// background, the centred body and the header band - kind ("DBA Dash daily report"), the report's name, and the details joined by dots.
         /// color-scheme stops clients that support it darkening the report's colours unpredictably.
         /// </summary>
-        private static void AppendDocumentStart(string subject, string kind, string reportName, IEnumerable<string> details, StringBuilder html, StringBuilder text)
+        internal static void AppendDocumentStart(string subject, string kind, string reportName, IEnumerable<string> details, StringBuilder html, StringBuilder text, int bodyWidth = BodyWidth)
         {
             var detailList = details.Where(d => !string.IsNullOrEmpty(d)).ToList();
             html.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
@@ -635,7 +645,7 @@ namespace DBADash.DailyReport
             html.Append($"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"{GrayLight}\" style=\"background:{GrayLight};font-family:{Font};color:{TrimbleGray}\">");
             html.Append("<tr><td align=\"center\" style=\"padding:20px 8px\">");
             // The body's border is on a wrapping cell, as Outlook drops a table's border
-            html.Append($"<table role=\"presentation\" width=\"{BodyWidth}\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:{BodyWidth}px\">");
+            html.Append($"<table role=\"presentation\" width=\"{bodyWidth}\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:{bodyWidth}px\">");
             html.Append($"<tr><td bgcolor=\"{White}\" style=\"background:{White};border:1px solid {Gray0}\">");
             html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">");
 
@@ -651,7 +661,7 @@ namespace DBADash.DailyReport
         }
 
         /// <summary>The footer, which tells the reader the report was sent to them.  Left out of a report shown in the app (footer false)</summary>
-        private static void AppendDocumentEnd(StringBuilder html, StringBuilder text, bool footer = true)
+        internal static void AppendDocumentEnd(StringBuilder html, StringBuilder text, bool footer = true)
         {
             const string footerText = "Sent by DBA Dash daily report. Change the schedule, scope or recipients in DBA Dash.";
             if (footer)
@@ -744,7 +754,7 @@ namespace DBADash.DailyReport
         }
 
         /// <summary>A section's heading row: title on the left, an optional count pill on the right, a rule underneath</summary>
-        private static void SectionStart(string title, string pill, StringBuilder html, StringBuilder text, string href = null)
+        internal static void SectionStart(string title, string pill, StringBuilder html, StringBuilder text, string href = null)
         {
             html.Append("<tr><td class=\"dr-pad\" style=\"padding:22px 24px 0 24px\">");
             html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>");
@@ -758,7 +768,7 @@ namespace DBADash.DailyReport
             text.AppendLine(new string('-', title.Length));
         }
 
-        private static void SectionEnd(StringBuilder html, StringBuilder text)
+        internal static void SectionEnd(StringBuilder html, StringBuilder text)
         {
             html.Append("</td></tr>");
             text.AppendLine();
@@ -1419,7 +1429,7 @@ namespace DBADash.DailyReport
             }
         }
 
-        private static string FormatTime(DateTime utc, string timeZone)
+        internal static string FormatTime(DateTime utc, string timeZone)
         {
             try
             {
@@ -1436,7 +1446,7 @@ namespace DBADash.DailyReport
         /// <summary>Vertical space that Outlook keeps, where it ignores a table's margin</summary>
         private static string Spacer(int px) => $"<div style=\"height:{px}px;line-height:{px}px;font-size:0\">&nbsp;</div>";
 
-        private static string Enc(string value) => WebUtility.HtmlEncode(value ?? string.Empty);
+        internal static string Enc(string value) => WebUtility.HtmlEncode(value ?? string.Empty);
 
         /// <summary>The text as a link to href (when there is one), or plain.  The link keeps the style given, without an underline unless it's wanted</summary>
         private static string Link(string text, string href, string style) =>

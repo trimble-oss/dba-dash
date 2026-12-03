@@ -1,3 +1,4 @@
+using DBADash.Reports;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -122,6 +123,9 @@ namespace DBADash.DailyReport
 
         /// <summary>Changes report: a short summary of everything still open - one line per check, with counts and how many servers</summary>
         public bool IncludeOpenSummary { get; set; } = true;
+
+        /// <summary>Options of a report from the app (DailyReportType.Report).  Null for a health report</summary>
+        public ScheduledReportOptions Report { get; set; }
 
         /// <summary>Per measure: whether it's reported, and the minimum absolute change.  A measure that isn't here takes its defaults</summary>
         public Dictionary<string, PerformanceMetricSetting> MetricSettings { get; set; } = new(StringComparer.OrdinalIgnoreCase);

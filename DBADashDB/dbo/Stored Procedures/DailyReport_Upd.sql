@@ -15,7 +15,10 @@ CREATE PROC dbo.DailyReport_Upd(
 	@ChangeThresholdPct INT,
 	@Settings NVARCHAR(MAX)=NULL,
 	@EmailServerID INT=NULL,
-	@Recipients NVARCHAR(MAX)=NULL /* Addresses separated by "; " */
+	@Recipients NVARCHAR(MAX)=NULL, /* Addresses separated by "; " */
+	@ReportSchemaName NVARCHAR(128)=NULL, /* The report's procedure, for @ReportType 2 */
+	@ReportProcedureName NVARCHAR(128)=NULL,
+	@ReportLayout NVARCHAR(MAX)=NULL
 )
 AS
 SET NOCOUNT ON
@@ -37,8 +40,18 @@ IF @IntervalMinutes IS NULL
 	SET @WindowEndTime = NULL; /* Only a repeating report has an end time */
 IF @WindowEndTime < @ScheduleTime
 	THROW 50000, 'The daily report end time must be after its start time.', 1;
-IF @ReportType NOT IN (0,1)
+IF @ReportType NOT IN (0,1,2)
 	THROW 50000, 'Unknown daily report type.', 1;
+IF @ReportType = 2
+BEGIN
+	/* The service runs the report with its own permissions, so whoever saves it must be able to run it themselves */
+	IF dbo.ScheduledReport_HasAccess(@ReportSchemaName,@ReportProcedureName) = 0
+		THROW 50000, 'The report does not exist or you do not have access to it.', 1;
+	IF @ReportLayout IS NOT NULL AND ISJSON(@ReportLayout) = 0
+		THROW 50000, 'The report layout is not valid JSON.', 1;
+END
+ELSE
+	SELECT @ReportSchemaName = NULL, @ReportProcedureName = NULL, @ReportLayout = NULL;
 IF @Settings IS NOT NULL AND ISJSON(@Settings) = 0
 	THROW 50000, 'Daily report settings are not valid JSON.', 1;
 IF @ChangeThresholdPct < 1 OR @ChangeThresholdPct > 1000
@@ -51,8 +64,8 @@ IF NULLIF(LTRIM(RTRIM(@Recipients)),'') IS NULL
 BEGIN TRAN
 IF @DailyReportID IS NULL
 BEGIN
-	INSERT INTO dbo.DailyReport(ReportName,IsActive,ScheduleTime,TimeZone,DaysOfWeek,IntervalMinutes,WindowEndTime,ReportType,ApplyToTagID,ApplyToTagIDs,IncludePerformance,IncludeWeekOverWeek,ChangeThresholdPct,Settings,EmailServerID,Recipients)
-	VALUES(@ReportName,@IsActive,@ScheduleTime,@TimeZone,@DaysOfWeek,@IntervalMinutes,@WindowEndTime,@ReportType,@ApplyToTagID,@ApplyToTagIDs,@IncludePerformance,@IncludeWeekOverWeek,@ChangeThresholdPct,@Settings,@EmailServerID,@Recipients);
+	INSERT INTO dbo.DailyReport(ReportName,IsActive,ScheduleTime,TimeZone,DaysOfWeek,IntervalMinutes,WindowEndTime,ReportType,ApplyToTagID,ApplyToTagIDs,IncludePerformance,IncludeWeekOverWeek,ChangeThresholdPct,Settings,EmailServerID,Recipients,ReportSchemaName,ReportProcedureName,ReportLayout)
+	VALUES(@ReportName,@IsActive,@ScheduleTime,@TimeZone,@DaysOfWeek,@IntervalMinutes,@WindowEndTime,@ReportType,@ApplyToTagID,@ApplyToTagIDs,@IncludePerformance,@IncludeWeekOverWeek,@ChangeThresholdPct,@Settings,@EmailServerID,@Recipients,@ReportSchemaName,@ReportProcedureName,@ReportLayout);
 	SET @DailyReportID = SCOPE_IDENTITY();
 END
 ELSE
@@ -73,7 +86,10 @@ BEGIN
 		ChangeThresholdPct = @ChangeThresholdPct,
 		Settings = @Settings,
 		EmailServerID = @EmailServerID,
-		Recipients = @Recipients
+		Recipients = @Recipients,
+		ReportSchemaName = @ReportSchemaName,
+		ReportProcedureName = @ReportProcedureName,
+		ReportLayout = @ReportLayout
 	WHERE DailyReportID = @DailyReportID;
 	IF @@ROWCOUNT = 0
 		THROW 50000, 'Daily report not found.', 1;

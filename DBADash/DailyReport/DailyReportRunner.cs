@@ -1,4 +1,5 @@
 using DBADash.Alert;
+using DBADash.Reports;
 using Microsoft.Data.SqlClient;
 using MimeKit;
 using Serilog;
@@ -16,7 +17,7 @@ namespace DBADash.DailyReport
     /// </summary>
     public static class DailyReportRunner
     {
-        /// <summary>A built report, and the issues in it - recorded as the last run's once it's been sent</summary>
+        /// <summary>A built report, and the issues in it - recorded as the last run's once it's been sent.  A report from the app has no issues (null)</summary>
         public class BuiltReport
         {
             public DailyReportContent Content { get; init; }
@@ -31,6 +32,10 @@ namespace DBADash.DailyReport
         /// </summary>
         public static async Task<BuiltReport> BuildAsync(DailyReportConfig config, string repositoryConnectionString, DateTime nowUtc, CancellationToken cancellationToken = default)
         {
+            if (config.ReportType == DailyReportType.Report)
+            {
+                return new BuiltReport { Content = await ScheduledReportRunner.BuildAsync(config, repositoryConnectionString, nowUtc, cancellationToken) };
+            }
             var settings = config.Settings ?? new DailyReportSettings();
             var instanceIDs = DailyReportRepository.GetInstanceIDs(repositoryConnectionString, config);
             if (instanceIDs.Count == 0)
@@ -316,6 +321,10 @@ namespace DBADash.DailyReport
                     resource.ContentId = image.ContentId;
                 }
             }
+            foreach (var attachment in content.Attachments)
+            {
+                builder.Attachments.Add(attachment.FileName, attachment.Content, new ContentType("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+            }
             message.Body = builder.ToMessageBody();
             return message;
         }
@@ -410,8 +419,11 @@ namespace DBADash.DailyReport
                     {
                         // Recording where things stand is all this run does, so it isn't optional: if it fails, the run fails and is retried.  Swallowing
                         // it would leave a first run without its baseline, and the next run would quietly take its place
-                        Log.Information("Daily report {ReportName}: no changes to send", config.ReportName);
-                        IssueHistoryRepository.Compare(repositoryConnectionString, config.DailyReportID, built.Issues, nowUtc, update: true, built.KeepKeyPrefix);
+                        Log.Information("Daily report {ReportName}: nothing to send", config.ReportName);
+                        if (built.Issues != null)
+                        {
+                            IssueHistoryRepository.Compare(repositoryConnectionString, config.DailyReportID, built.Issues, nowUtc, update: true, built.KeepKeyPrefix);
+                        }
                         error = null;
                         retry = false;
                     }
@@ -421,7 +433,7 @@ namespace DBADash.DailyReport
                         RecordSend(config, repositoryConnectionString, result);
                         error = result.SentToAll ? null : string.Join(Environment.NewLine, result.Recipients.Count == 0 ? new List<string> { result.ToString() } : result.Failures.Select(f => f.ToString()));
                         retry = !result.SentToAny;
-                        if (result.SentToAny)
+                        if (result.SentToAny && built.Issues != null)
                         {
                             // Once sent, a failure to record the history can't unsend it - CompareHistory logs it and the run still counts as sent
                             CompareHistory(config, repositoryConnectionString, built.Issues, nowUtc, update: true, built.KeepKeyPrefix);

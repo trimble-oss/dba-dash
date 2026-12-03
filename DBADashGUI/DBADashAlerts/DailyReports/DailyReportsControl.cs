@@ -12,7 +12,7 @@ using System.Windows.Forms;
 namespace DBADashGUI.DBADashAlerts.DailyReports
 {
     /// <summary>
-    /// Lists the daily health reports and lets the user add, edit, delete and send one now.  Reports are stored in the repository.
+    /// Lists the daily health reports, and the reports from the app scheduled with Email this report, and lets the user add, edit, delete and send one now.  Reports are stored in the repository.
     /// </summary>
     public class DailyReportsControl : UserControl
     {
@@ -182,9 +182,9 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             public DailyReportConfig Config { get; }
             public string ReportName => Config.ReportName;
             public string IsActive => Config.IsActive ? "Yes" : "No";
-            public string Type => Config.ReportType == DailyReportType.Changes ? "Changes" : "Full";
+            public string Type => Config.ReportType switch { DailyReportType.Changes => "Changes", DailyReportType.Report => "Report", _ => "Full" };
             public string Schedule => $"{Config.ScheduleDescription} ({Config.TimeZone})";
-            public string ScopeDescription => Config.ScopeDescription;
+            public string ScopeDescription => Config.Settings?.Report?.InstanceDescription ?? Config.ScopeDescription;
             public string EmailServerName => Config.EmailServerName;
             public string Recipients => Config.Recipients;
             public string Performance => Config.IncludePerformance ? "Yes" : "No";
