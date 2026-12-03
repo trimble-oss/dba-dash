@@ -36,7 +36,7 @@ namespace DBADashGUI.Performance
             lblError.BringToFront();
             baseline = new BaselineLines(this, RenderChart, () => BaselineApplies,
                 ("MBsec", h => DBADash.DailyReport.PerformanceAnalyzer.HourlyValue("MBsec", h, 0)));
-            baseline.Button.ToolTipText = PerformanceBaselineCache.BaselineToolTip + "\nTotal MB/sec for the instance - not shown for a database, drive or file group.";
+            baseline.Button.Notes = "Total MB/sec for the instance - not shown for a database, drive or file group.";
             toolStrip1.Items.Add(baseline.Button);
         }
 

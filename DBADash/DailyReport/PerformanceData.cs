@@ -197,15 +197,17 @@ namespace DBADash.DailyReport
         /// <paramref name="tz"/> - 0, or an hour either way when a clock change falls between the window and that week.  Without it, the week
         /// before the clocks go forward compares 09:00 now with 08:00 local then.  Only the periods that move are returned
         /// </summary>
-        public static Dictionary<int, int> PeriodShifts(DateTime windowEndUtc, int windowHours, int baselineWeeks, TimeZoneInfo tz)
+        /// <param name="weeksBack">Move every period this many weeks further back as well - BaselineSource.WeeksBack</param>
+        public static Dictionary<int, int> PeriodShifts(DateTime windowEndUtc, int windowHours, int baselineWeeks, TimeZoneInfo tz, int weeksBack = 0)
         {
             var shifts = new Dictionary<int, int>();
-            if (tz == null || tz == TimeZoneInfo.Utc) return shifts;
+            tz ??= TimeZoneInfo.Utc;
+            if (tz == TimeZoneInfo.Utc && weeksBack == 0) return shifts;
             var startUtc = DateTime.SpecifyKind(windowEndUtc.AddHours(-windowHours), DateTimeKind.Utc);
             var startLocal = TimeZoneInfo.ConvertTimeFromUtc(startUtc, tz);
             for (var period = 1; period <= baselineWeeks; period++)
             {
-                var local = DateTime.SpecifyKind(startLocal.AddDays(-7 * period), DateTimeKind.Unspecified);
+                var local = DateTime.SpecifyKind(startLocal.AddDays(-7 * (period + weeksBack)), DateTimeKind.Unspecified);
                 // A local time the clocks skipped doesn't exist - the hour after it does
                 if (tz.IsInvalidTime(local)) local = local.AddHours(1);
                 var utc = TimeZoneInfo.ConvertTimeToUtc(local, tz);
@@ -219,7 +221,7 @@ namespace DBADash.DailyReport
         public static string PeriodShiftParameter(IReadOnlyDictionary<int, int> shifts) =>
             shifts == null || shifts.Count == 0 ? null : string.Join(",", shifts.OrderBy(s => s.Key).Select(s => $"{s.Key}:{s.Value * 60}"));
 
-        /// <summary>Each baseline period's shift in hours from exactly 7 days a week - see PeriodShifts.  Empty: none</summary>
+        /// <summary>Each baseline period's shift in hours from exactly 7 days a week before the window - see PeriodShifts.  Empty: none</summary>
         public IReadOnlyDictionary<int, int> PeriodShiftHours { get; init; } = new Dictionary<int, int>();
 
         /// <summary>The included hours as the procs take them: "period:hour,..." - null for every hour</summary>
@@ -241,8 +243,9 @@ namespace DBADash.DailyReport
         /// <param name="periodShiftHours">Baseline period shifts for a clock change (PerformanceData.PeriodShifts).  Null: exactly 7 days a week</param>
         /// <param name="detail">False reads only CPU, IO and total waits by hour - enough for the charts' baseline lines - and no wait types,
         /// blocking, deadlocks or slow queries</param>
+        /// <param name="baselineInstanceId">Read the baseline weeks from this instance instead (BaselineSource.InstanceID).  0: each instance's own</param>
         public static PerformanceData Get(string connectionString, string instanceList, DateTime windowEndUtc, int windowHours, int baselineWeeks,
-            HashSet<(int Period, int HourOffset)> includedHours, int commandTimeout = 300, IReadOnlyDictionary<int, int> periodShiftHours = null, bool detail = true)
+            HashSet<(int Period, int HourOffset)> includedHours, int commandTimeout = 300, IReadOnlyDictionary<int, int> periodShiftHours = null, bool detail = true, int baselineInstanceId = 0)
         {
             var data = new PerformanceData
             {
@@ -262,6 +265,7 @@ namespace DBADash.DailyReport
             cmd.Parameters.AddWithValue("@WindowHours", (short)windowHours);
             cmd.Parameters.Add(new SqlParameter("@PeriodShiftMins", SqlDbType.VarChar, -1) { Value = (object)PerformanceData.PeriodShiftParameter(periodShiftHours) ?? DBNull.Value });
             cmd.Parameters.AddWithValue("@Detail", detail);
+            if (baselineInstanceId > 0) cmd.Parameters.AddWithValue("@BaselineInstanceID", baselineInstanceId);
             cn.Open();
             using var r = cmd.ExecuteReader();
 

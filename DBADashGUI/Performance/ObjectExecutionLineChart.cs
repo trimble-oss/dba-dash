@@ -1,4 +1,5 @@
-﻿using DBADashGUI.Charts;
+﻿using DBADash.PerformanceInsights;
+using DBADashGUI.Charts;
 using DBADashGUI.Theme;
 using DBADashSharedGUI;
 using LiveChartsCore;
@@ -79,7 +80,13 @@ namespace DBADashGUI.Performance
         /// </summary>
         public int BaselineWeeks;
 
-        private bool HasBaseline => BaselineWeeks > 0;
+        /// <summary>Where the baseline comes from</summary>
+        public BaselineSource BaselineSource = BaselineSource.Default;
+
+        /// <summary>The object on the baseline's instance, where that's another instance - the same procedure has its own ObjectID there.  0: it isn't there</summary>
+        public long BaselineObjectID;
+
+        private bool HasBaseline => BaselineWeeks > 0 && (!BaselineSource.IsOtherInstance || BaselineObjectID > 0);
 
         /// <summary>Draw the comparison as a straight line at each series' average, rather than over time.  Set from the Baseline menu.</summary>
         public bool CompareAverage;
@@ -117,13 +124,16 @@ namespace DBADashGUI.Performance
                 var windows = new List<(DateTime From, DateTime To)>();
                 if (HasBaseline)
                 {
-                    windows = ComparePeriods.Windows(ComparePeriods.Baseline, FromDate, ToDate);
+                    windows = ComparePeriods.Windows(ComparePeriods.Baseline, FromDate, ToDate, BaselineSource);
                 }
                 else if (HasCompare)
                 {
                     windows.Add((CompareFrom, CompareTo));
                 }
-                var fetches = windows.Select(w => CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", w.From, w.To, Instance, token: cts.Token)).ToList();
+                var otherInstance = HasBaseline && BaselineSource.IsOtherInstance;
+                var fetches = windows.Select(w => otherInstance
+                    ? CommonData.ObjectExecutionStatsAsync(BaselineSource.InstanceID, -1, BaselineObjectID, dateGrouping, "AvgDuration", w.From, w.To, token: cts.Token, includeInactiveDatabases: true)
+                    : CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", w.From, w.To, Instance, token: cts.Token)).ToList();
                 var fetchTask = Task.WhenAll(fetches);
 
                 dt = await CommonData.ObjectExecutionStatsAsync(InstanceID, -1, ObjectID, dateGrouping, "AvgDuration", FromDate, ToDate, Instance, token: cts.Token);

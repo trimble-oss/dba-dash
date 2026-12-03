@@ -16,7 +16,8 @@
 		@DaysOfWeek IDs READONLY, /* e.g. exclude weekends:  Monday,Tuesday,Wednesday,Thursday,Friday. Filter applied in local timezone (@UTCOffset) */
 		@Hours IDs READONLY, /* e.g. 9 to 5 :  9,10,11,12,13,14,15,16. Filter applied in local timezone (@UTCOffset)  */
 		@UTCOffset INT=0, /* Used for filtering on hours & weekday in current timezone */
-		@InstanceIDs IDs READONLY
+		@InstanceIDs IDs READONLY,
+		@DatabaseName SYSNAME=NULL /* For a baseline from another instance, where the database has the same name but its own DatabaseID */
 )
 AS
 SET NOCOUNT ON
@@ -157,6 +158,7 @@ WITH agg AS (
 	JOIN dbo.Databases D ON O.DatabaseID = D.DatabaseID AND D.InstanceID = I.InstanceID
 	JOIN dbo.ObjectType OT ON OT.ObjectType = O.ObjectType
 	WHERE (@DatabaseID IS NULL OR D.DatabaseID = @DatabaseID)
+	AND (@DatabaseName IS NULL OR D.name = @DatabaseName)
 	AND (@ObjectName IS NULL OR O.ObjectName = @ObjectName)
 	AND (@Types IS NULL OR EXISTS(SELECT 1 FROM STRING_SPLIT(@Types,',') ss WHERE ss.value = O.ObjectType))
 ),

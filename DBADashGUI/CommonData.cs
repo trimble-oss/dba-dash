@@ -147,10 +147,11 @@ namespace DBADashGUI
             return dt;
         }
 
-        public static async Task<DataTable> ObjectExecutionStatsAsync(int instanceID, int databaseID, long objectID, int dateGrouping, string measure, DateTime FromDate, DateTime ToDate, string instance = "", int top = 10, bool includeOther = false, CancellationToken token = default)
+        public static async Task<DataTable> ObjectExecutionStatsAsync(int instanceID, int databaseID, long objectID, int dateGrouping, string measure, DateTime FromDate, DateTime ToDate, string instance = "", int top = 10, bool includeOther = false, CancellationToken token = default, bool includeInactiveDatabases = false)
         {
             await using var cn = new SqlConnection(Common.ConnectionString);
             await using var cmd = ObjectExecutionStatsCommand(cn, instanceID, databaseID, objectID, dateGrouping, measure, FromDate, ToDate, instance, top, includeOther);
+            if (includeInactiveDatabases) cmd.Parameters.AddWithValue("IncludeInactiveDatabases", true);
             // Off the UI thread, so reading the rows into the DataTable doesn't block it.  Callers still resume on their own context
             await cn.OpenAsync(token).ConfigureAwait(false);
             await using var rdr = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
