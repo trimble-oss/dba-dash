@@ -45,9 +45,11 @@ namespace DBADash
             }
 
             var (host, port) = ParseDataSource(builder.DataSource);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-            var address = await GetAddressAsync(host, endpoint.Address, timeout.Token);
-            using var certificate = await TLSCertificateReader.ReadAsync(host, address, port ?? endpoint.Port ?? DefaultPort,
+            // 0 is no limit, as it is for the command timeout
+            using var timeout = timeoutSeconds > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)) : new CancellationTokenSource();
+            var hostAddresses = await GetHostAddressesAsync(host, endpoint.Address, timeout.Token);
+            var (address, targetPort) = ChooseTarget(hostAddresses, port, endpoint.Address, endpoint.Port, builder.ApplicationIntent == ApplicationIntent.ReadOnly);
+            using var certificate = await TLSCertificateReader.ReadAsync(host, address, targetPort,
                 builder.Encrypt == SqlConnectionEncryptOption.Strict, timeout.Token);
             return certificate == null ? Unavailable("The instance doesn't support encrypted connections") : ToTable(certificate);
         }
@@ -67,23 +69,36 @@ namespace DBADash
             return new ServerEndpoint(isTcp, address, rdr.IsDBNull(2) ? null : rdr.GetInt32(2));
         }
 
-        /// <summary>
-        /// The address the collection's connection reached, where it's one of the host's: the name of an availability group listener can
-        /// have addresses that are offline.  Null to use the host name, which is needed where the server's own address isn't the one clients
-        /// use (NAT, containers).
-        /// </summary>
-        private static async Task<IPAddress> GetAddressAsync(string host, IPAddress serverAddress, CancellationToken cancellationToken)
+        /// <summary>The host's addresses, or null if it isn't a host name (a SQL client alias).  Not looked up where there's no server address to compare.</summary>
+        private static async Task<IPAddress[]> GetHostAddressesAsync(string host, IPAddress serverAddress, CancellationToken cancellationToken)
         {
-            if (serverAddress == null) return null;
+            if (serverAddress == null) return [];
             try
             {
-                var addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
-                return addresses.Contains(serverAddress) ? serverAddress : null;
+                return await Dns.GetHostAddressesAsync(host, cancellationToken);
             }
             catch (SocketException)
             {
-                return serverAddress; // Not a host name - a SQL client alias
+                return null;
             }
+        }
+
+        /// <summary>
+        /// Where to read the certificate from: the server the collection's connection reached.
+        /// <list type="bullet">
+        /// <item>Its address where it's one of the host's: the name of an availability group listener can have addresses that are offline.</item>
+        /// <item>Its address and port where a read-only connection was routed to a secondary: the host is the listener, which leads to the primary.</item>
+        /// <item>Otherwise the host name (null address), where the server's own address isn't the one clients use (NAT, containers).</item>
+        /// <item>Its address where the host isn't a host name (null <paramref name="hostAddresses"/>): a SQL client alias.</item>
+        /// </list>
+        /// The port is the data source's, where it has one, but for a routed connection.
+        /// </summary>
+        internal static (IPAddress Address, int Port) ChooseTarget(IPAddress[] hostAddresses, int? dataSourcePort, IPAddress serverAddress, int? serverPort, bool readOnlyIntent)
+        {
+            var port = dataSourcePort ?? serverPort ?? DefaultPort;
+            if (serverAddress == null) return (null, port);
+            if (hostAddresses == null || hostAddresses.Contains(serverAddress)) return (serverAddress, port);
+            return readOnlyIntent ? (serverAddress, serverPort ?? port) : (null, port);
         }
 
         /// <summary>The host and port of a data source.  The port is null if it isn't specified, as for a named instance.</summary>
