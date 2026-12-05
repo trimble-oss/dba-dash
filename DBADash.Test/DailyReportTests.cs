@@ -599,7 +599,7 @@ namespace DBADash.Test
             var issues = Enumerable.Range('C', 12).Select(c => Obj("Drive space", 1, "SQL1", ((char)c) + ":")).ToArray();
 
             var plain = DailyReportRenderer.Render(config, run, "{All}", new DataTable(), issues, null, "UTC");
-            Assert.IsFalse(plain.HtmlBody.Contains("<a "), "The email has no links into the app");
+            Assert.IsFalse(plain.HtmlBody.Contains("href=\"dbadash:"), "The email has no links into the app");
 
             var linked = DailyReportRenderer.Render(config, run, "{All}", new DataTable(), issues, null, "UTC", new DailyReportExtras
             {
@@ -617,11 +617,13 @@ namespace DBADash.Test
         public void Footer_SentReportsOnly()
         {
             var config = new DailyReportConfig { ReportName = "Ops", TimeZone = "UTC" };
-            const string footer = "Sent by DBA Dash daily report.";
+            const string footer = "Change the schedule, scope or recipients in DBA Dash.";
 
             var sent = DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), Array.Empty<DailyReportIssue>(), null, "UTC");
             Assert.IsTrue(sent.HtmlBody.Contains(footer), "Emailed report has the footer");
             Assert.IsTrue(sent.TextBody.Contains(footer), "Emailed text has the footer");
+            StringAssert.Contains(sent.HtmlBody, "Sent by <a href=\"https://dbadash.com\"");
+            StringAssert.Contains(sent.TextBody, "Sent by DBA Dash (https://dbadash.com).");
 
             var interactive = DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), Array.Empty<DailyReportIssue>(), null, "UTC",
                 new DailyReportExtras { Interactive = true });

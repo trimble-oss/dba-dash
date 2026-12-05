@@ -191,6 +191,7 @@ namespace DBADash.DailyReport
         // Trimble Modus palette
         private const string TrimbleGray = "#252a2e";
         private const string Gray6 = "#6a6e79";
+        private const string WebsiteUrl = "https://dbadash.com";
         private const string Gray1 = "#cbcdd6";
         private const string Gray0 = "#e0e1e9";
         private const string GrayLight = "#f1f1f6";
@@ -664,16 +665,18 @@ namespace DBADash.DailyReport
         /// <summary>The footer, which tells the reader the report was sent to them.  Left out of a report shown in the app (footer false)</summary>
         internal static void AppendDocumentEnd(StringBuilder html, StringBuilder text, bool footer = true)
         {
-            const string footerText = "Sent by DBA Dash daily report. Change the schedule, scope or recipients in DBA Dash.";
+            const string sentBy = "Sent by ";
+            const string change = ". Change the schedule, scope or recipients in DBA Dash.";
             if (footer)
             {
-                html.Append($"<tr><td class=\"dr-pad\" style=\"padding:20px 24px 22px 24px;border-top:1px solid {Gray0};font-size:11px;color:{Gray6}\">{footerText}</td></tr>");
+                html.Append($"<tr><td class=\"dr-pad\" style=\"padding:20px 24px 22px 24px;border-top:1px solid {Gray0};font-size:11px;color:{Gray6}\">")
+                    .Append(sentBy).Append(Link("DBA Dash", WebsiteUrl, $"color:{Gray6}")).Append(change).Append("</td></tr>");
             }
             html.Append("</table></td></tr></table></td></tr></table></body></html>");
             if (footer)
             {
                 text.AppendLine("--");
-                text.AppendLine(footerText);
+                text.AppendLine($"{sentBy}DBA Dash ({WebsiteUrl}){change}");
             }
         }
 
