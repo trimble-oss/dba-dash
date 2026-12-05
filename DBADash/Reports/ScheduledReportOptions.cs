@@ -44,6 +44,9 @@ namespace DBADash.Reports
         /// <summary>Parameters set in the app.  The rest take the procedure's defaults, or come from the scope and period</summary>
         public List<ReportParameterValue> Parameters { get; set; } = new();
 
+        /// <summary>The columns and tables as they were on screen when the report was scheduled.  Null to follow the report's saved layout</summary>
+        public ReportView View { get; set; }
+
         /// <summary>"SERVER1 / DB1", or null for a report across instances</summary>
         public string InstanceDescription => InstanceID == null ? null : string.IsNullOrEmpty(DatabaseName) ? InstanceName : $"{InstanceName} / {DatabaseName}";
     }
@@ -89,6 +92,8 @@ namespace DBADash.Reports
             {
                 SqlDbType.UniqueIdentifier when text != null => Guid.Parse(text),
                 SqlDbType.DateTimeOffset when text != null => DateTimeOffset.Parse(text, culture),
+                // With the app's offset, rather than the service's when it's read back
+                SqlDbType.DateTimeOffset when value is DateTime date => new DateTimeOffset(date),
                 SqlDbType.DateTime or SqlDbType.DateTime2 when text != null => DateTime.Parse(text, culture, DateTimeStyles.RoundtripKind),
                 SqlDbType.Bit when text != null => text == "1" || (text != "0" && bool.Parse(text)),
                 SqlDbType.Bit => System.Convert.ToBoolean(value, culture),

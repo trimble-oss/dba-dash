@@ -61,6 +61,7 @@ namespace DBADash.Reports
             {
                 value1String = value;
                 parsed1 = null;
+                regexTimedOut = false;
             }
         }
 
@@ -211,6 +212,31 @@ namespace DBADash.Reports
             }
         }
 
+        /// <summary>How long a Like rule's pattern can take for one cell.  A pattern such as ^(a+)+$ could otherwise take forever</summary>
+        public static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+
+        /// <summary>Set when the pattern takes too long, so it isn't tried again for every row</summary>
+        private bool regexTimedOut;
+
+        /// <summary>If the Like pattern matches, or null when it can't be used: it isn't valid, or it took too long once</summary>
+        private bool? IsMatch(string cellValue)
+        {
+            if (regexTimedOut) return null;
+            try
+            {
+                return Regex.IsMatch(cellValue, Value1, RegexOpt, RegexTimeout);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                regexTimedOut = true;
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
         /// <summary>The number in a cell.  Read from the value rather than its text, which depends on the culture</summary>
         private static bool TryGetNumber(object value, out decimal number)
         {
@@ -281,8 +307,8 @@ namespace DBADash.Reports
                 ConditionTypes.EndsWith => cellValue.EndsWith(Value1, StringComparison),
                 ConditionTypes.Contains => CaseSensitive ? cellValue.Contains(Value1) : cellValue.ToLower().Contains(Value1.ToLower()),
                 ConditionTypes.NotContains => !(CaseSensitive ? cellValue.Contains(Value1) : cellValue.ToLower().Contains(Value1.ToLower())),
-                ConditionTypes.Like => Regex.IsMatch(cellValue, Value1, RegexOpt),
-                ConditionTypes.NotLike => !Regex.IsMatch(cellValue, Value1, RegexOpt),
+                ConditionTypes.Like => IsMatch(cellValue) == true,
+                ConditionTypes.NotLike => IsMatch(cellValue) == false,
                 ConditionTypes.GreaterThan => string.Compare(cellValue, Value1, StringComparison) > 0,
                 ConditionTypes.GreaterThanOrEqual => string.Compare(cellValue, Value1, StringComparison) >= 0,
                 ConditionTypes.LessThan => string.Compare(cellValue, Value1, StringComparison) < 0,

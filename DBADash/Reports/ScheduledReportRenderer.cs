@@ -45,9 +45,10 @@ namespace DBADash.Reports
             List<ReportChart> charts = null, Func<DataTable, Func<DataRow, Dictionary<string, SystemReportCell>>> getCells = null)
         {
             var timeZone = FindTimeZone(config.TimeZone);
-            // The app shows a result set of insights as cards rather than a grid, so it isn't counted as one
-            var insights = ds.Tables.Cast<DataTable>().Where(IsInsights).SelectMany(t => t.Rows.Cast<DataRow>()).Select(InsightText).ToList();
-            var tables = ds.Tables.Cast<DataTable>().Where(t => !IsInsights(t)).ToList();
+            // Where the app shows a result set of insights as cards rather than a grid, it isn't counted as one
+            bool IsInsightCards(DataTable t) => layout.ShowInsights && IsInsights(t);
+            var insights = ds.Tables.Cast<DataTable>().Where(IsInsightCards).SelectMany(t => t.Rows.Cast<DataRow>()).Select(InsightText).ToList();
+            var tables = ds.Tables.Cast<DataTable>().Where(t => !IsInsightCards(t)).ToList();
             for (var i = 0; i < tables.Count; i++)
             {
                 ReportResult.ConvertDates(tables[i], layout.Results?.GetValueOrDefault(i), timeZone);
@@ -66,7 +67,10 @@ namespace DBADash.Reports
                 : new List<ReportResult>();
 
             var rowCount = results.Sum(r => r.Table.Rows.Count);
-            var subject = results.Count == 0 && charts.Count > 0 ? config.ReportName : $"{config.ReportName}: {RowsText(rowCount)}";
+            var subject = results.Count == 0 && charts.Count > 0 ? config.ReportName : $"{config.ReportName}: {RowsText(rowCount, results.Any(r => r.IsTruncated))}";
+            var truncatedNote = allResults.Any(r => r.IsTruncated)
+                ? string.Create(CultureInfo.InvariantCulture, $"The report returned more than {ReportWorkbook.MaxRows:N0} rows.  Only the first {ReportWorkbook.MaxRows:N0} rows of each result are included.")
+                : null;
             var details = new[]
             {
                 DailyReportRenderer.FormatTime(nowUtc, config.TimeZone),
@@ -87,7 +91,7 @@ namespace DBADash.Reports
                 else
                 {
                     attachments.Add(new DailyReportAttachment { FileName = FileName(config.ReportName, nowUtc), Content = workbook });
-                    if (allResults.Any(r => r.Table.Rows.Count > ReportWorkbook.MaxRows))
+                    if (truncatedNote == null && allResults.Any(r => r.Table.Rows.Count > ReportWorkbook.MaxRows))
                     {
                         attachmentNote = string.Create(CultureInfo.InvariantCulture, $"The attached workbook has the first {ReportWorkbook.MaxRows:N0} rows of each result.");
                     }
@@ -97,7 +101,7 @@ namespace DBADash.Reports
             var html = new StringBuilder();
             var text = new StringBuilder();
             DailyReportRenderer.AppendDocumentStart(subject, "DBA Dash report", config.ReportName, details, html, text, BodyWidth);
-            AppendNotes(new[] { layout.Description, attachmentNote }.Concat(insights), html, text);
+            AppendNotes(new[] { layout.Description, truncatedNote, attachmentNote }.Concat(insights), html, text);
             var images = AppendCharts(charts, layout, html, text);
             foreach (var result in results)
             {
@@ -113,7 +117,8 @@ namespace DBADash.Reports
                 Attachments = attachments,
                 Images = images,
                 PlainTextOnly = plainTextOnly,
-                NothingToSend = rowCount == 0 && !charts.Any(c => c.HasData) && options.SkipWhenEmpty
+                // Not when the workbook has rows of results the email doesn't show
+                NothingToSend = rowCount == 0 && attachments.Count == 0 && attachmentNote == null && !charts.Any(c => c.HasData) && options.SkipWhenEmpty
             };
         }
 
@@ -227,7 +232,7 @@ namespace DBADash.Reports
         private static void AppendResult(ReportResult result, int maxRows, bool hasAttachment, StringBuilder html, StringBuilder text)
         {
             var rows = result.Table.Rows;
-            DailyReportRenderer.SectionStart(result.Name, RowsText(rows.Count), html, text);
+            DailyReportRenderer.SectionStart(result.Name, RowsText(rows.Count, result.IsTruncated), html, text);
             if (rows.Count == 0)
             {
                 html.Append("<div style=\"padding:10px 0;font-size:13px\">No rows.</div>");
@@ -264,7 +269,7 @@ namespace DBADash.Reports
 
             if (rows.Count > maxRows)
             {
-                var note = string.Create(CultureInfo.InvariantCulture, $"Showing the first {maxRows:N0} of {rows.Count:N0} rows.") + (hasAttachment ? " See the attached workbook for the rest." : string.Empty);
+                var note = string.Create(CultureInfo.InvariantCulture, $"Showing the first {maxRows:N0} of {RowsText(rows.Count, result.IsTruncated)}.") + (hasAttachment ? " See the attached workbook for the rest." : string.Empty);
                 html.Append($"<div style=\"padding:8px 0;font-size:12px\">{note}</div>");
                 text.AppendLine(note);
             }
@@ -327,8 +332,10 @@ namespace DBADash.Reports
 
         private static string ScopeText(string scopeDescription) => scopeDescription is null or "{All}" ? "All instances" : scopeDescription;
 
-        private static string RowsText(int rows) => rows switch
+        /// <param name="more">Rows were left out of a result that had more</param>
+        private static string RowsText(int rows, bool more = false) => rows switch
         {
+            _ when more => string.Create(CultureInfo.InvariantCulture, $"more than {rows:N0} rows"),
             0 => "no rows",
             1 => "1 row",
             _ => string.Create(CultureInfo.InvariantCulture, $"{rows:N0} rows")

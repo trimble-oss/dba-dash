@@ -25,9 +25,6 @@ namespace DBADashGUI.CustomReports
                 ? SchedulableReports.PerformanceReportProcedure
                 : report.ProcedureName;
 
-        /// <summary>How the report looks on screen, which may not be saved yet: whether its charts and tables are shown, and its columns' visibility and order by result set</summary>
-        public record LiveView(bool ChartVisible, bool TableVisible, IReadOnlyDictionary<int, List<(string Name, bool Visible, int DisplayIndex)>> Columns);
-
         /// <summary>
         /// The report's charts the email can't have: charts of the app's metrics (CPU, waits...) load their own data, which only the Performance report's
         /// email reads.  Empty for that report.
@@ -38,8 +35,10 @@ namespace DBADashGUI.CustomReports
                 : report.Charts?.Where(c => c.Config == null).Select(c => c.Title ?? c.Metric?.GetType().Name ?? "Chart").ToList() ?? new List<string>();
 
         /// <summary>A schedule for the report as it's open now, to be completed by the user.  The date range becomes a period up to when it runs</summary>
-        /// <param name="live">How the report looks on screen, if it isn't saved - the email looks the same</param>
-        public static DailyReportConfig Create(CustomReport report, DBADashContext context, IEnumerable<CustomSqlParameter> parameters, TimeSpan period, LiveView live = null)
+        /// <param name="chartVisible">If the charts are shown on screen, which may not be saved with the report</param>
+        /// <param name="view">The columns and tables as they are on screen, which the email keeps even when the report's saved layout changes</param>
+        public static DailyReportConfig Create(CustomReport report, DBADashContext context, IEnumerable<CustomSqlParameter> parameters, TimeSpan period,
+            bool? chartVisible = null, ReportView view = null)
         {
             var isPerformanceReport = SchedulableReports.IsPerformanceReport(report.SchemaName, GetProcedureName(report));
             if (isPerformanceReport && context.InstanceID <= 0) throw new InvalidOperationException("Select an instance to email its performance report.");
@@ -48,8 +47,9 @@ namespace DBADashGUI.CustomReports
             {
                 PeriodMinutes = ScheduledReportOptions.NearestPeriod(period),
                 HasPeriod = isPerformanceReport || SchedulableReports.PeriodParameters.Any(p => HasParameter(report, p)),
-                IncludeCharts = live?.ChartVisible ?? report.ChartVisible,
-                HasScope = HasParameter(report, "@InstanceIDs")
+                IncludeCharts = chartVisible ?? report.ChartVisible,
+                HasScope = HasParameter(report, "@InstanceIDs"),
+                View = view
             };
             SetInstance(options, report, context, GetDrillDownInstanceID(explicitParameters));
 
@@ -72,27 +72,9 @@ namespace DBADashGUI.CustomReports
                 ReportName = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                 ReportSchemaName = report.SchemaName,
                 ReportProcedureName = GetProcedureName(report),
-                ReportLayout = ApplyLiveView(GetLayout(report), live).ToJson(),
+                ReportLayout = GetLayout(report).ToJson(),
                 Settings = new DailyReportSettings { Report = options }
             };
-        }
-
-        private static ReportLayout ApplyLiveView(ReportLayout layout, LiveView live)
-        {
-            if (live == null) return layout;
-            layout.ShowTables = live.TableVisible;
-            foreach (var (resultID, columns) in live.Columns)
-            {
-                if (!layout.Results.TryGetValue(resultID, out var result)) layout.Results[resultID] = result = new ReportResultLayout();
-                result.Columns ??= new Dictionary<string, ReportColumnLayout>();
-                foreach (var (name, visible, displayIndex) in columns)
-                {
-                    if (!result.Columns.TryGetValue(name, out var column)) result.Columns[name] = column = new ReportColumnLayout();
-                    column.Visible = visible;
-                    column.DisplayIndex = displayIndex;
-                }
-            }
-            return layout;
         }
 
         /// <summary>
@@ -143,6 +125,7 @@ namespace DBADashGUI.CustomReports
             ChartColumns = report.ChartLayoutColumns,
             ChartRows = report.ChartLayoutRows,
             ShowTables = report.TableVisible,
+            ShowInsights = report.ShowInsights,
             Charts = report.Charts?.Where(c => c.Config != null).Select(GetLayout).ToList() ?? new List<ReportChartLayout>(),
             Results = report.CustomReportResults?.ToDictionary(r => r.Key, r => new ReportResultLayout
             {

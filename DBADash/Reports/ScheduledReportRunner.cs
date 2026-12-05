@@ -25,7 +25,7 @@ namespace DBADash.Reports
                 throw new InvalidOperationException($"Report {config.ReportSchemaName}.{config.ReportProcedureName} can't be scheduled.");
             }
             var options = config.Settings?.Report ?? new ScheduledReportOptions();
-            var layout = ReportLayout.FromJson(config.ReportLayout);
+            var layout = ReportLayout.FromJson(config.ReportLayout).ApplyView(options.View);
 
             await using var cn = new SqlConnection(connectionString);
             await cn.OpenAsync(cancellationToken);
@@ -69,11 +69,12 @@ namespace DBADash.Reports
             AddContext("@EventsFromDate", SqlDbType.DateTime2, nowUtc.AddMinutes(-options.PeriodMinutes));
             AddContext("@EventsToDate", SqlDbType.DateTime2, nowUtc);
 
-            var ds = new DataSet();
-            using (var da = new SqlDataAdapter(cmd))
+            DataSet ds;
+            await using (var registration = cancellationToken.Register(cmd.Cancel))
+            await using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
-                await using var registration = cancellationToken.Register(cmd.Cancel);
-                da.Fill(ds);
+                // No more than the workbook takes: the rest would only be held in memory
+                ds = ReportResultLoader.Load(reader, ReportWorkbook.MaxRows);
             }
             var now = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, ScheduledReportRenderer.FindTimeZone(config.TimeZone));
             return ScheduledReportRenderer.Render(config, options, layout, ds, nowUtc, usesScope, hasPeriod, null,

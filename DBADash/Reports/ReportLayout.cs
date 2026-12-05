@@ -34,8 +34,29 @@ namespace DBADash.Reports
         public int ChartRows { get; set; }
         /// <summary>False for a report that only shows its charts</summary>
         public bool ShowTables { get; set; } = true;
+        /// <summary>Result sets of just InsightSeverity and Insight are shown as notes rather than tables, as the app shows them as cards</summary>
+        public bool ShowInsights { get; set; }
 
         public const int AllInstanceTypes = 7;
+
+        /// <summary>The layout with the columns and tables as they were on screen when the report was scheduled</summary>
+        public ReportLayout ApplyView(ReportView view)
+        {
+            if (view == null) return this;
+            if (view.ShowTables.HasValue) ShowTables = view.ShowTables.Value;
+            foreach (var (resultID, columns) in view.Columns ?? new Dictionary<int, List<ReportColumnView>>())
+            {
+                if (!Results.TryGetValue(resultID, out var result)) Results[resultID] = result = new ReportResultLayout();
+                result.Columns ??= new Dictionary<string, ReportColumnLayout>();
+                foreach (var column in columns)
+                {
+                    if (!result.Columns.TryGetValue(column.Name, out var layout)) result.Columns[column.Name] = layout = new ReportColumnLayout();
+                    layout.Visible = column.Visible;
+                    layout.DisplayIndex = column.DisplayIndex;
+                }
+            }
+            return this;
+        }
 
         [JsonIgnore]
         public bool HasVisibilityRules => (AppliesTo & AllInstanceTypes) != AllInstanceTypes || VisibleTags?.Count > 0 || IncludeConnectionIDs?.Count > 0 || ExcludeConnectionIDs?.Count > 0;
@@ -67,6 +88,19 @@ namespace DBADash.Reports
         public int TableIndex { get; set; }
         public ChartOverlay Overlay { get; set; }
     }
+
+    /// <summary>
+    /// How a report looked on screen when it was scheduled, which may not have been saved with the report.  Kept with the schedule rather than in its
+    /// <see cref="ReportLayout"/>, which is replaced when the report changes.
+    /// </summary>
+    public class ReportView
+    {
+        public bool? ShowTables { get; set; }
+        /// <summary>By the result set's position</summary>
+        public Dictionary<int, List<ReportColumnView>> Columns { get; set; } = new();
+    }
+
+    public record ReportColumnView(string Name, bool Visible, int DisplayIndex);
 
     public class ReportResultLayout
     {
