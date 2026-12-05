@@ -189,9 +189,101 @@ namespace DBADash.Test
             insights.Rows.Add("Warning", "**Old** data. See [the docs](https://example.com)");
             ds.Tables.Add(insights);
             var config = new DailyReportConfig { ReportName = "R", TimeZone = "UTC" };
-            var content = ScheduledReportRenderer.Render(config, new ScheduledReportOptions { SkipWhenEmpty = true }, new ReportLayout(), ds, Now, false, false);
+            var content = ScheduledReportRenderer.Render(config, new ScheduledReportOptions { SkipWhenEmpty = true }, new ReportLayout { ShowInsights = true }, ds, Now, false, false);
             StringAssert.Contains(content.HtmlBody, "Old data. See the docs");
             Assert.IsTrue(content.NothingToSend);
+
+            // A report the app doesn't show insights for: a table like any other
+            content = ScheduledReportRenderer.Render(config, new ScheduledReportOptions { SkipWhenEmpty = true }, new ReportLayout(), ds, Now, false, false);
+            StringAssert.Contains(content.TextBody, "InsightSeverity: Warning");
+            Assert.IsFalse(content.NothingToSend);
+        }
+
+        [TestMethod]
+        public void Email_NotSkippedWhenTheWorkbookHasRows()
+        {
+            var ds = new DataSet();
+            ds.Tables.Add(Table().Clone());
+            ds.Tables.Add(Table());
+            var layout = Layout();
+            layout.Results[1] = new ReportResultLayout { ShowWithAllResults = false };
+            var config = new DailyReportConfig { ReportName = "Space", TimeZone = "UTC" };
+            Render(new ScheduledReportOptions { SkipWhenEmpty = true, AttachExcel = true }, out var attached);
+            Assert.IsFalse(attached.NothingToSend);
+            Render(new ScheduledReportOptions { SkipWhenEmpty = true, AttachExcel = false }, out var notAttached);
+            Assert.IsTrue(notAttached.NothingToSend, "The rows aren't in the email at all");
+
+            void Render(ScheduledReportOptions options, out DailyReportContent content) =>
+                content = ScheduledReportRenderer.Render(config, options, ReportLayout.FromJson(layout.ToJson()), ds.Copy(), Now, false, false);
+        }
+
+        [TestMethod]
+        public void Email_SaysWhenRowsWereLeftOut()
+        {
+            var table = Table();
+            table.ExtendedProperties[ReportResult.TruncatedProperty] = true;
+            var content = Render(table);
+            Assert.AreEqual("Space: all: more than 3 rows", content.Subject);
+            StringAssert.Contains(content.TextBody, "Only the first 50,000 rows of each result are included.");
+        }
+
+        [TestMethod]
+        public void Loader_ReadsUpToTheLimitOfEachResult()
+        {
+            var source = new DataSet();
+            foreach (var rows in new[] { 5, 3, 0 })
+            {
+                var t = new DataTable();
+                t.Columns.Add("N", typeof(int));
+                t.Columns.Add("N1", typeof(int));
+                for (var i = 0; i < rows; i++) t.Rows.Add(i, i);
+                source.Tables.Add(t);
+            }
+            var ds = ReportResultLoader.Load(source.CreateDataReader(), 3);
+
+            CollectionAssert.AreEqual(new[] { 3, 3, 0 }, ds.Tables.Cast<DataTable>().Select(t => t.Rows.Count).ToArray());
+            CollectionAssert.AreEqual(new[] { true, false, false }, ds.Tables.Cast<DataTable>().Select(t => new ReportResult(t, null, "R").IsTruncated).ToArray(),
+                "Exactly the limit isn't more than it");
+            Assert.AreEqual(2, ds.Tables[1].Rows[2][1]);
+        }
+
+        [TestMethod]
+        public void View_KeptWhenTheLayoutIsReplaced()
+        {
+            var view = new ReportView { ShowTables = false, Columns = { [0] = new List<ReportColumnView> { new("Instance", false, 2), new("New", true, 0) } } };
+            var options = JsonRoundTrip(new ScheduledReportOptions { View = view });
+            var layout = ReportLayout.FromJson(Layout().ToJson()).ApplyView(options.View);
+
+            Assert.IsFalse(layout.ShowTables);
+            Assert.IsFalse(layout.Results[0].Columns["Instance"].Visible);
+            Assert.AreEqual(2, layout.Results[0].Columns["Instance"].DisplayIndex);
+            Assert.IsNotNull(layout.Results[0].Columns["Instance"].Highlighting, "The rest of the report's layout stays");
+            Assert.AreEqual(0, layout.Results[0].Columns["New"].DisplayIndex);
+
+            static T JsonRoundTrip<T>(T value) => Newtonsoft.Json.JsonConvert.DeserializeObject<T>(Newtonsoft.Json.JsonConvert.SerializeObject(value))!;
+        }
+
+        [TestMethod]
+        public void Highlighting_PatternThatTakesTooLongIsDropped()
+        {
+            var rule = new ReportHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.Like, Value1 = "^(a+)+$" };
+            var slow = new string('a', 40) + "b";
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            Assert.IsFalse(rule.IsMet(slow));
+            for (var i = 0; i < 20; i++) Assert.IsFalse(rule.IsMet(slow));
+            Assert.IsLessThan(HighlightingCondition.RegexTimeout.TotalMilliseconds * 5, timer.ElapsedMilliseconds, "Tried once, not for every row");
+            Assert.IsTrue(new ReportHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.Like, Value1 = "^a+b$" }.IsMet(slow));
+        }
+
+        [TestMethod]
+        public void Dates_WithAnOffsetAreConvertedToUtc()
+        {
+            var table = new DataTable();
+            table.Columns.Add("At", typeof(DateTimeOffset));
+            table.Rows.Add(new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.FromHours(2)));
+            ReportResult.ConvertDates(table, null, TimeZoneInfo.Utc);
+            Assert.AreEqual(new DateTimeOffset(2026, 7, 1, 10, 0, 0, TimeSpan.Zero), table.Rows[0][0]);
+            Assert.AreEqual(TimeSpan.Zero, ((DateTimeOffset)table.Rows[0][0]).Offset);
         }
 
         private static DailyReportContent RenderCharts(ReportLayout layout, ScheduledReportOptions? options = null, bool plainTextOnly = false)
@@ -388,6 +480,12 @@ namespace DBADash.Test
             var guid = Guid.NewGuid();
             Assert.AreEqual(guid, ReportParameterValue.FromParameter(new SqlParameter("@G", SqlDbType.UniqueIdentifier) { Value = guid }).ToParameter().Value);
             Assert.IsNull(ReportParameterValue.FromParameter(new SqlParameter("@T", SqlDbType.Structured)));
+
+            // A DateTimeOffset parameter given a date keeps the app's offset
+            var local = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Unspecified);
+            var saved = ReportParameterValue.FromParameter(new SqlParameter("@O", SqlDbType.DateTimeOffset) { Value = local });
+            Assert.AreEqual(new DateTimeOffset(local), saved!.ToParameter().Value);
+            StringAssert.EndsWith(saved.Value, new DateTimeOffset(local).ToString("zzz"));
         }
 
         [TestMethod]

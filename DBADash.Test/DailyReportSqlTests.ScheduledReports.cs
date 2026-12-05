@@ -116,6 +116,12 @@ END CATCH");
             StringAssert.Contains(Assert.ThrowsExactly<SqlException>(() => SaveAs("UserReport", "AppReportRole")).Message, "access", "Limited to a role in the report's settings");
             StringAssert.Contains(Assert.ThrowsExactly<SqlException>(() => SaveAs("dbo", "ServerRoleMembers_Get")).Message, "access", "Limited to a role in the app");
             StringAssert.Contains(Assert.ThrowsExactly<SqlException>(() => SaveAs("UserReport", "AppReportMissing")).Message, "does not exist");
+
+            // The Performance report runs the procedures of all its charts
+            Exec("GRANT EXECUTE ON dbo.CPU_Get TO AppReportUser");
+            StringAssert.Contains(Assert.ThrowsExactly<SqlException>(() => SaveAs("dbo", "CPU_Get")).Message, "access");
+            Exec("GRANT EXECUTE ON dbo.Waits_Get TO AppReportUser; GRANT EXECUTE ON dbo.IOStats_Get TO AppReportUser; GRANT EXECUTE ON dbo.BlockingSnapshots_Get TO AppReportUser; GRANT EXECUTE ON dbo.Deadlocks_Get TO AppReportUser; GRANT EXECUTE ON dbo.ObjectExecutionStats_Get TO AppReportUser");
+            SaveAs("dbo", "CPU_Get");
         }
 
         [TestMethod]

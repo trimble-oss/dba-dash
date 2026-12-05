@@ -15,6 +15,12 @@ namespace DBADash.Reports
         public DataTable Table { get; }
         public List<ReportColumn> Columns { get; }
 
+        /// <summary>The <see cref="DataTable.ExtendedProperties"/> key set when the procedure returned more rows than were read</summary>
+        public const string TruncatedProperty = "DBADash.Truncated";
+
+        /// <summary>The procedure returned more rows than were read</summary>
+        public bool IsTruncated => Table.ExtendedProperties[TruncatedProperty] is true;
+
         /// <param name="getCells">The colours and formats that depend on the row, for a report that has any</param>
         public ReportResult(DataTable table, ReportResultLayout layout, string defaultName, Func<DataRow, Dictionary<string, SystemReportCell>> getCells = null)
         {
@@ -36,7 +42,8 @@ namespace DBADash.Reports
         /// <summary>Changes UTC dates to the report's time zone, as the app shows them in its own</summary>
         public static void ConvertDates(DataTable table, ReportResultLayout layout, TimeZoneInfo timeZone)
         {
-            if (timeZone.Equals(TimeZoneInfo.Utc)) return;
+            // A DateTimeOffset still needs converting to +00:00
+            if (timeZone.Equals(TimeZoneInfo.Utc) && table.Columns.Cast<DataColumn>().All(c => c.DataType != typeof(DateTimeOffset))) return;
             foreach (DataColumn column in table.Columns)
             {
                 if (column.DataType != typeof(DateTime) && column.DataType != typeof(DateTimeOffset)) continue;

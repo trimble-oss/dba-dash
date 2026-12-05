@@ -13,6 +13,15 @@ BEGIN
 	IF @QualifiedName IS NULL OR OBJECT_ID(@QualifiedName,'P') IS NULL OR ISNULL(HAS_PERMS_BY_NAME(@QualifiedName,'OBJECT','EXECUTE'),0) = 0
 		RETURN 0
 
+	/* The Performance report is saved as dbo.CPU_Get, but its email runs the procedures of each of its charts (PerformanceReportCharts) */
+	IF @SchemaName = N'dbo' AND @ProcedureName = N'CPU_Get'
+		AND EXISTS(
+				SELECT 1
+				FROM (VALUES(N'dbo.Waits_Get'),(N'dbo.IOStats_Get'),(N'dbo.BlockingSnapshots_Get'),(N'dbo.Deadlocks_Get'),(N'dbo.ObjectExecutionStats_Get')) P(ProcedureName)
+				WHERE ISNULL(HAS_PERMS_BY_NAME(P.ProcedureName,'OBJECT','EXECUTE'),0) = 0
+				)
+		RETURN 0
+
 	DECLARE @Role NVARCHAR(128)
 	IF @SchemaName = 'dbo'
 		SET @Role = CASE	WHEN @ProcedureName IN ('SQLLoginPasswordAge_Get','ServerRoleMembers_Get') THEN 'SecurityReports'

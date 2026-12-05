@@ -481,10 +481,13 @@ namespace DBADashGUI.CustomReports
                 }
                 var period = tsDateRange != null ? tsDateRange.DateToUtc - tsDateRange.DateFromUtc : DateRange.ToUTC - DateRange.FromUTC;
                 // As it looks now, saved or not
-                var live = new ScheduledReport.LiveView(!IsChartPanelCollapsed(), !IsTablePanelCollapsed(),
-                    Grids.GroupBy(g => g.ResultSetID).ToDictionary(g => g.Key, g => g.First().Columns.Cast<DataGridViewColumn>()
-                        .Select(c => (string.IsNullOrEmpty(c.DataPropertyName) ? c.Name : c.DataPropertyName, c.Visible, c.DisplayIndex)).ToList()));
-                var config = ScheduledReport.Create(Report, context, customParams, period, live);
+                var view = new DBADash.Reports.ReportView
+                {
+                    ShowTables = !IsTablePanelCollapsed(),
+                    Columns = Grids.GroupBy(g => g.ResultSetID).ToDictionary(g => g.Key, g => g.First().Columns.Cast<DataGridViewColumn>()
+                        .Select(c => new DBADash.Reports.ReportColumnView(string.IsNullOrEmpty(c.DataPropertyName) ? c.Name : c.DataPropertyName, c.Visible, c.DisplayIndex)).ToList())
+                };
+                var config = ScheduledReport.Create(Report, context, customParams, period, !IsChartPanelCollapsed(), view);
                 using var frm = new DBADashAlerts.DailyReports.DailyReportEditForm(config, Common.ConnectionString);
                 if (frm.ShowDialog(this) == DialogResult.OK)
                 {
