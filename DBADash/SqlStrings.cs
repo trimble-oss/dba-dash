@@ -87,6 +87,7 @@ namespace DBADash
         public static string SecurityConfig => GetSqlString("SecurityConfig");
         public static string MissingIndexes => GetSqlString("MissingIndexes");
         public static string IndexDefinitions => GetSqlString("IndexDefinitions");
+        public static string IndexUsage => GetSqlString("IndexUsage");
         public static string ElasticJobs => GetSqlString("ElasticJobs");
         public static string HasWorkloadGroups => GetSqlString("HasWorkloadGroups");
     }

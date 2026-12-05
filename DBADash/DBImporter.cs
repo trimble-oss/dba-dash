@@ -656,6 +656,11 @@ namespace DBADash
                 await TryUpdateAsync(async _ => await UpdateIndexDefinitionsAsync(data.Tables[IndexDefinitionTables.DatabasesTableName], data.Tables[IndexDefinitionTables.IndexesTableName],
                     data.Tables[IndexDefinitionTables.ColumnsTableName], instanceID!.Value, snapshotDate, connectionString, CommandTimeout, activeMeter), CollectionType.IndexDefinitions.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(IndexUsageTables.CollectionTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateIndexUsageAsync(data.Tables[IndexUsageTables.CollectionTableName], data.Tables[IndexUsageTables.DatabasesTableName],
+                    data.Tables[IndexUsageTables.UsageTableName], instanceID!.Value, snapshotDate, connectionString, CommandTimeout, activeMeter), CollectionType.IndexUsage.ToString(), exceptions);
+            }
 
             // After everything else, so the runs of a collection whose data couldn't be imported are recorded as failures
             if (tablesInDataSet.Contains(CollectionRunsTable.TableName))
@@ -870,6 +875,28 @@ namespace DBADash
             // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
             if (stats is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.StatsTableName, stats);
             if (queries is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.QueriesTableName, queries);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// Imports the IndexUsage collection, written together by dbo.IndexUsage_Upd: when it ran, the databases collected, and
+        /// the usage of the indexes that changed.  The counters are cumulative, so the import diffs them.
+        /// </summary>
+        public static async Task UpdateIndexUsageAsync(DataTable collection, DataTable databases, DataTable usage, int instanceID, DateTime snapshotDate,
+            string connectionString, int commandTimeout = 60, CollectionRunMeter meter = null)
+        {
+            await using var cn = new SqlConnection(connectionString);
+            // Every row on the first collection of a busy instance - longer than the usual import
+            await using var cmd = new SqlCommand("dbo.IndexUsage_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = Math.Max(commandTimeout, 300) };
+            await cn.OpenAsync();
+            await using var usageMeasurement = await SessionUsageMeasurement.StartAsync(cn, meter);
+
+            // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
+            cmd.Parameters.AddWithValue(IndexUsageTables.CollectionTableName, collection);
+            if (databases is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexUsageTables.DatabasesTableName, databases);
+            if (usage is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexUsageTables.UsageTableName, usage);
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             await cmd.ExecuteNonQueryAsync();

@@ -22,6 +22,9 @@ namespace DBADashService
 
         /// <summary>The index definitions last sent for each database, and when each was visited - see DBCollector.IndexDefinitionsSent.</summary>
         public IReadOnlyDictionary<string, DBADash.IndexDefinitionsSent> IndexDefinitionsSent { get; set; }
+
+        /// <summary>What the IndexUsage collection last sent - see DBCollector.IndexUsageSent.</summary>
+        public DBADash.IndexUsageSent IndexUsageSent { get; set; }
         public bool IsExtendedEventsNotSupportedException { get; set; }
         public DateTime JobLastModified { get; set; } = DateTime.MinValue;
         public DateTime JobCollectDate { get; set; } = DateTime.MinValue;

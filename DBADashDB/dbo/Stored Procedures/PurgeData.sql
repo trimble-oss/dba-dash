@@ -140,6 +140,14 @@ BEGIN
 	AND TableName = 'IndexDefinitionDatabases'
 	EXEC dbo.IndexDefinitions_Del @DaysToKeep = @IndexDefinitionDays
 
+	PRINT 'Cleanup IndexUsage'
+	DECLARE @IndexUsageDays INT
+	SELECT @IndexUsageDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 30)
+	FROM dbo.DataRetention
+	WHERE SchemaName = 'dbo'
+	AND TableName = 'IndexUsageDatabases'
+	EXEC dbo.IndexUsage_Del @DaysToKeep = @IndexUsageDays
+
 	PRINT 'Cleanup QueryStatements'
 	EXEC dbo.PurgeQueryStatements
 
