@@ -372,6 +372,40 @@ namespace DBADash
         public int GetServiceBrokerMaxDatabases() =>
             Math.Max(0, ServiceBrokerMaxDatabases ?? DefaultServiceBrokerMaxDatabases);
 
+        /// <summary>
+        /// Most databases the IndexDefinitions collection visits in a run, least recently visited first - the rest are visited
+        /// first next run.  Null uses <see cref="DefaultIndexDefinitionsMaxDatabases"/>; 0 means no limit.  The databases it
+        /// visits are set for each connection (<see cref="DBADashSource.IndexDatabases"/>); these limits are the service's.
+        /// </summary>
+        public int? IndexDefinitionsMaxDatabases { get; set; }
+
+        public const int DefaultIndexDefinitionsMaxDatabases = 500;
+
+        /// <summary>
+        /// A database with more indexes than this is skipped by the IndexDefinitions collection, and reported as skipped.  Null
+        /// uses <see cref="DefaultIndexDefinitionsMaxIndexesPerDatabase"/>; 0 means no limit.
+        /// </summary>
+        public int? IndexDefinitionsMaxIndexesPerDatabase { get; set; }
+
+        public const int DefaultIndexDefinitionsMaxIndexesPerDatabase = 20000;
+
+        /// <summary>
+        /// The IndexDefinitions collection starts no database after this long - the ones left are visited first next run.  Null
+        /// uses <see cref="DefaultIndexDefinitionsTimeLimitSeconds"/>; 0 means no limit.
+        /// </summary>
+        public int? IndexDefinitionsTimeLimitSeconds { get; set; }
+
+        public const int DefaultIndexDefinitionsTimeLimitSeconds = 600;
+
+        /// <summary>The IndexDefinitions collection's limits, defaulted.  A negative value is treated as no limit, as 0 is.</summary>
+        public IndexDefinitionLimits GetIndexDefinitionLimits() => new()
+        {
+            MaxDatabases = Math.Max(0, IndexDefinitionsMaxDatabases ?? DefaultIndexDefinitionsMaxDatabases),
+            MaxIndexesPerDatabase = Math.Max(0, IndexDefinitionsMaxIndexesPerDatabase ?? DefaultIndexDefinitionsMaxIndexesPerDatabase),
+            TimeLimitSeconds = Math.Max(0, IndexDefinitionsTimeLimitSeconds ?? DefaultIndexDefinitionsTimeLimitSeconds),
+            DatabaseCommandTimeoutSeconds = CollectionType.IndexDefinitions.GetCommandTimeout()
+        };
+
         public const int DefaultAlertProcessingFrequencySeconds = 60;
 
         public const int DefaultAlertProcessingStartupDelaySeconds = 60;

@@ -132,6 +132,14 @@ BEGIN
 	AND TableName = 'MissingIndexStatsDaily'
 	EXEC dbo.MissingIndexStats_Del @DaysToKeep = @MissingIndexDays
 
+	PRINT 'Cleanup IndexDefinitions'
+	DECLARE @IndexDefinitionDays INT
+	SELECT @IndexDefinitionDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 30)
+	FROM dbo.DataRetention
+	WHERE SchemaName = 'dbo'
+	AND TableName = 'IndexDefinitionDatabases'
+	EXEC dbo.IndexDefinitions_Del @DaysToKeep = @IndexDefinitionDays
+
 	PRINT 'Cleanup QueryStatements'
 	EXEC dbo.PurgeQueryStatements
 

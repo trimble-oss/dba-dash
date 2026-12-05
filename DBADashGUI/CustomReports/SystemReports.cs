@@ -11,6 +11,7 @@ namespace DBADashGUI.CustomReports
             Add(DeadlockChartsReport.Instance);
             Add(DeadlocksReport.Instance);
             Add(DeletedDatabasesReport.Instance);
+            Add(DuplicateIndexesReport.Instance);
             Add(FailedLoginsReport.Instance);
             Add(FlushPlanLogReport.Instance);
             Add(KillSessionLogReport.Instance);

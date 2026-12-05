@@ -109,12 +109,14 @@ namespace DBADashService
                     collector.ElasticJobsFromUtc = State.ElasticJobsFromUtc;
                     collector.ElasticJobsDefinitionsHash = State.ElasticJobsDefinitionsHash;
                     collector.ElasticJobsDefinitionsSentUtc = State.ElasticJobsDefinitionsSentUtc;
+                    collector.IndexDefinitionsSent = State.IndexDefinitionsSent;
                     collector.IsExtendedEventsNotSupportedException = State.IsExtendedEventsNotSupportedException;
                     collector.FailedLoginsBackfillMinutes = config.FailedLoginsBackfillMinutes ??
                         CollectionConfig.DefaultFailedLoginsBackfillMinutes;
                     collector.DeadlockXERingBufferKB = config.GetDeadlockXERingBufferKB();
                     collector.DeadlockBackfillTimeLimitSeconds = config.GetDeadlockBackfillTimeLimitSeconds();
                     collector.ServiceBrokerMaxDatabases = config.GetServiceBrokerMaxDatabases();
+                    collector.IndexDefinitionLimits = config.GetIndexDefinitionLimits();
                     collector.ScheduleDeadlockBackfill = true;
                     collector.QueryStatsScheduleInterval = config.GetMaxScheduleInterval(Source, CollectionType.QueryStats);
 
@@ -188,6 +190,12 @@ namespace DBADashService
                             State.ElasticJobsFromUtc = collector.ElasticJobsFromUtc;
                             State.ElasticJobsDefinitionsHash = collector.ElasticJobsDefinitionsHash;
                             State.ElasticJobsDefinitionsSentUtc = collector.ElasticJobsDefinitionsSentUtc;
+                        }
+                        // Likewise the index definitions sent - only once they're written, so definitions that never
+                        // reached the repository are sent again
+                        if (collector.Data.Tables.Contains(IndexDefinitionTables.DatabasesTableName))
+                        {
+                            State.IndexDefinitionsSent = collector.IndexDefinitionsSent;
                         }
                         written = true;
                     }

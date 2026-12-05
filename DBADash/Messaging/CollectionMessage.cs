@@ -144,6 +144,8 @@ namespace DBADash.Messaging
             collector.FailedLoginsBackfillMinutes = cfg.FailedLoginsBackfillMinutes ?? CollectionConfig.DefaultFailedLoginsBackfillMinutes;
             collector.DeadlockXERingBufferKB = cfg.GetDeadlockXERingBufferKB();
             collector.ServiceBrokerMaxDatabases = cfg.GetServiceBrokerMaxDatabases();
+            // No record of what the scheduled collection sent, so every database's index definitions are sent
+            collector.IndexDefinitionLimits = cfg.GetIndexDefinitionLimits();
             collector.OnDemandDeadlockXESessionName = onDemandDeadlockSession;
             collector.ForceAGHealthEventsCheck = true;
             // No state from the scheduled collection here.  Executions from the last day and everything still running is enough to
