@@ -797,6 +797,13 @@ namespace DBADashServiceConfig
                 HeaderText = "Table Size Max Databases",
                 ToolTipText = "Skip table size collection if instance has a large number of databases"
             });
+            dgvConnections.Columns.Add(new DataGridViewTextBoxColumn()
+            {
+                DataPropertyName = "IndexDatabases",
+                HeaderText = "Index Databases",
+                ToolTipText =
+                    "Comma separated list of databases the missing index collection covers.  Blank for all.\ndb1,db2\t\t=Databases db1 & db2\n*,-db1\t\t=All databases except db1\nSales*\t\t=Databases starting Sales"
+            });
             dgvConnections.Columns.Add(new DataGridViewLinkColumn()
             {
                 Name = "Schedule",

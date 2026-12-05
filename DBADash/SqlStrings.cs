@@ -85,6 +85,7 @@ namespace DBADash
         public static string SpinlockStats => GetSqlString("SpinlockStats");
         public static string ServiceBroker => GetSqlString("ServiceBroker");
         public static string SecurityConfig => GetSqlString("SecurityConfig");
+        public static string MissingIndexes => GetSqlString("MissingIndexes");
         public static string ElasticJobs => GetSqlString("ElasticJobs");
         public static string HasWorkloadGroups => GetSqlString("HasWorkloadGroups");
     }

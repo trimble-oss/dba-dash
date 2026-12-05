@@ -117,6 +117,7 @@ namespace DBADash
                 { CollectionType.AGHealthEvents, 90 },
                 { CollectionType.ServiceBroker, 120 },
                 { CollectionType.SecurityConfig, 300 },
+                { CollectionType.MissingIndexes, 120 },
                 { CollectionType.ElasticJobs, 120 },
                 // Set timeouts for hourly schedules to 120, and midnight and elevenPM schedules to 300
                 { CollectionType.ServerProperties, 120 },

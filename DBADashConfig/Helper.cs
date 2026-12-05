@@ -226,6 +226,10 @@ namespace DBADashConfig
             {
                 source.QueryStatsPlansPerCollection = o.QueryStatsPlansPerCollection.Value;
             }
+            if (o.IndexDatabases != null)
+            {
+                source.IndexDatabases = o.IndexDatabases;
+            }
             if (!string.IsNullOrEmpty(o.ConnectionIDPrefix))
             {
                 if (!ConnectionIDPrefix.IsSupported(source.SourceConnection.Type))
