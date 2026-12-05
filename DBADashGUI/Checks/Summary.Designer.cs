@@ -72,6 +72,7 @@ namespace DBADashGUI
             DatabaseStateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             ServiceBrokerStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             TLSCertificateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
+            SecurityStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             UptimeStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             toolStrip1 = new System.Windows.Forms.ToolStrip();
             tsRefresh = new System.Windows.Forms.ToolStripButton();
@@ -95,6 +96,7 @@ namespace DBADashGUI
             acknowledgeUptimeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             configureThresholdsToolStripMenuItem2 = new System.Windows.Forms.ToolStripMenuItem();
             tsSummaryMaxHeight = new System.Windows.Forms.ToolStripMenuItem();
+            showSecurityStatusToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             tsClearFilter = new System.Windows.Forms.ToolStripButton();
             dataGridViewTextBoxColumn1 = new System.Windows.Forms.DataGridViewTextBoxColumn();
             dataGridViewTextBoxColumn2 = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -141,7 +143,7 @@ namespace DBADashGUI
             dataGridViewCellStyle1.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
             dgvSummary.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle1;
             dgvSummary.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, TLSCertificateStatus, UptimeStatus });
+            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, TLSCertificateStatus, SecurityStatus, UptimeStatus });
             dataGridViewCellStyle7.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
             dataGridViewCellStyle7.BackColor = System.Drawing.Color.FromArgb(241, 241, 246);
             dataGridViewCellStyle7.Font = new System.Drawing.Font("Segoe UI", 9F);
@@ -504,6 +506,16 @@ namespace DBADashGUI
             TLSCertificateStatus.ToolTipText = "Expiry of the certificate SQL Server uses to encrypt connections.  N/A if it's the self-signed certificate SQL Server generates.  Opens Reports > TLS Certificates in the tree, or Ctrl+click for a new window.";
             TLSCertificateStatus.Width = 70;
             // 
+            // SecurityStatus
+            // 
+            SecurityStatus.HeaderText = "Security";
+            SecurityStatus.LinkColor = System.Drawing.Color.FromArgb(0, 79, 131);
+            SecurityStatus.MinimumWidth = 6;
+            SecurityStatus.Name = "SecurityStatus";
+            SecurityStatus.ReadOnly = true;
+            SecurityStatus.ToolTipText = "Security health check - configuration, logins, permissions, auditing, encryption and network settings.  Hover over a cell for the failed checks.";
+            SecurityStatus.Width = 70;
+            // 
             // UptimeStatus
             // 
             UptimeStatus.HeaderText = "Instance Uptime";
@@ -649,7 +661,7 @@ namespace DBADashGUI
             // 
             // tsOptions
             // 
-            tsOptions.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { memoryDumpsToolStripMenuItem1, instanceUptimeToolStripMenuItem, tsSummaryMaxHeight });
+            tsOptions.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { memoryDumpsToolStripMenuItem1, instanceUptimeToolStripMenuItem, tsSummaryMaxHeight, showSecurityStatusToolStripMenuItem });
             tsOptions.Image = Properties.Resources.SettingsOutline_16x;
             tsOptions.ImageTransparentColor = System.Drawing.Color.Magenta;
             tsOptions.Margin = new System.Windows.Forms.Padding(0, 2, 0, 5);
@@ -705,6 +717,15 @@ namespace DBADashGUI
             tsSummaryMaxHeight.Name = "tsSummaryMaxHeight";
             tsSummaryMaxHeight.Size = new System.Drawing.Size(281, 26);
             tsSummaryMaxHeight.Text = "Test Summary Max Height %";
+            //
+            // showSecurityStatusToolStripMenuItem
+            //
+            showSecurityStatusToolStripMenuItem.CheckOnClick = true;
+            showSecurityStatusToolStripMenuItem.Name = "showSecurityStatusToolStripMenuItem";
+            showSecurityStatusToolStripMenuItem.Size = new System.Drawing.Size(281, 26);
+            showSecurityStatusToolStripMenuItem.Text = "Show Security Health Check";
+            showSecurityStatusToolStripMenuItem.ToolTipText = "Include the security health check in the summary.  Off by default: until exclusions are configured and servers are compliant it can be noisy.  Remembered for you on this computer.";
+            showSecurityStatusToolStripMenuItem.Click += ShowSecurityStatusToolStripMenuItem_Click;
             // 
             // tsClearFilter
             // 
@@ -1002,6 +1023,7 @@ namespace DBADashGUI
         private System.Windows.Forms.ToolStripMenuItem acknowledgeUptimeToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem configureThresholdsToolStripMenuItem2;
         private System.Windows.Forms.ToolStripMenuItem tsSummaryMaxHeight;
+        private System.Windows.Forms.ToolStripMenuItem showSecurityStatusToolStripMenuItem;
         private System.Windows.Forms.DataGridViewTextBoxColumn Instance;
         private System.Windows.Forms.DataGridViewCheckBoxColumn colHidden;
         private System.Windows.Forms.DataGridViewTextBoxColumn MemoryDumpStatus;
@@ -1030,6 +1052,7 @@ namespace DBADashGUI
         private System.Windows.Forms.DataGridViewLinkColumn DatabaseStateStatus;
         private System.Windows.Forms.DataGridViewLinkColumn ServiceBrokerStatus;
         private System.Windows.Forms.DataGridViewLinkColumn TLSCertificateStatus;
+        private System.Windows.Forms.DataGridViewLinkColumn SecurityStatus;
         private System.Windows.Forms.DataGridViewLinkColumn UptimeStatus;
     }
 }

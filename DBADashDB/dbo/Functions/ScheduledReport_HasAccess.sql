@@ -24,7 +24,7 @@ BEGIN
 
 	DECLARE @Role NVARCHAR(128)
 	IF @SchemaName = 'dbo'
-		SET @Role = CASE	WHEN @ProcedureName IN ('SQLLoginPasswordAge_Get','ServerRoleMembers_Get') THEN 'SecurityReports'
+		SET @Role = CASE	WHEN @ProcedureName IN ('SQLLoginPasswordAge_Get','ServerRoleMembers_Get','SecurityCheckReport_Get') THEN 'SecurityReports'
 							WHEN @ProcedureName = 'FlushPlanLog_Get' THEN 'AllowPlanForcing'
 							WHEN @ProcedureName = 'KillSessionLog_Get' THEN 'AllowKillSession'
 							WHEN @ProcedureName = 'UserActionLog_Get' THEN 'AllowScheduleChanges'

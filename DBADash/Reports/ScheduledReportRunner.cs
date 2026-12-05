@@ -76,6 +76,11 @@ namespace DBADash.Reports
                 // No more than the workbook takes: the rest would only be held in memory
                 ds = ReportResultLoader.Load(reader, ReportWorkbook.MaxRows);
             }
+            // As the app shows it - a column per framework
+            if (SecurityReportReferences.AppliesTo(config.ReportSchemaName, config.ReportProcedureName))
+            {
+                SecurityReportReferences.SplitByFramework(ds);
+            }
             var now = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, ScheduledReportRenderer.FindTimeZone(config.TimeZone));
             return ScheduledReportRenderer.Render(config, options, layout, ds, nowUtc, usesScope, hasPeriod, null,
                 string.Equals(config.ReportSchemaName, "dbo", StringComparison.OrdinalIgnoreCase) ? table => SystemReportCells.Find(config.ReportProcedureName, table, connectionString, now) : null);

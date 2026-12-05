@@ -434,6 +434,34 @@ namespace DBADash.Test
             Assert.IsFalse(issues.Single(i => i.Check == "Job").IsCritical);
         }
 
+        /// <summary>
+        /// The security health check is only for the SecurityReports role.  The service reads the summary as db_owner, so the security status is
+        /// in it, but it isn't reported to recipients who might not be in the role.
+        /// </summary>
+        [TestMethod]
+        public void Summary_SecurityStatusIsNotReported()
+        {
+            var dt = new DataTable();
+            dt.Columns.Add("InstanceID", typeof(int));
+            dt.Columns.Add("Instance", typeof(string));
+            dt.Columns.Add("DriveStatus", typeof(int));
+            dt.Columns.Add("SecurityStatus", typeof(int));
+            dt.Columns.Add("SecurityStatusDescription", typeof(string));
+            dt.Rows.Add(1, "SQL1", 1, 1, "1 critical: No blank passwords");
+            dt.Rows.Add(2, "SQL2", 4, 2, "1 warning: Non-default TCP port");
+
+            var issues = DailyReportRenderer.GetIssues(dt);
+
+            Assert.AreEqual("DriveStatus", issues.Single().Column);
+            var content = DailyReportRenderer.Render(new DailyReportConfig { ReportName = "Ops", TimeZone = "UTC" }, DateTime.UtcNow, "{All}", dt, Array.Empty<DailyReportIssue>(), null, "UTC");
+            foreach (var body in new[] { content.TextBody, content.HtmlBody })
+            {
+                Assert.IsFalse(body.Contains("Security"), body);
+                Assert.IsFalse(body.Contains("blank passwords"), body);
+                Assert.IsFalse(body.Contains("TCP port"), body);
+            }
+        }
+
         /// <summary>The log shipping issue says how many databases are critical/warning of those checked, and how far behind the furthest is</summary>
         [TestMethod]
         public void Summary_LogShippingIssueHasCounts()

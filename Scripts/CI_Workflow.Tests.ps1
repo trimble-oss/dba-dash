@@ -105,6 +105,10 @@ $TableCountGreaterThanZeroTestCases = @(
 	  @{TableName="dbo.IdentityColumns"}
 	  @{TableName="dbo.ServerServices"}
 	  @{TableName="dbo.TLSCertificate"}
+	  @{TableName="SecurityCheck.Checks"}
+	  @{TableName="SecurityCheck.Categories"}
+	  @{TableName="SecurityCheck.InstanceConfig"}
+	  @{TableName="SecurityCheck.SQLLogins"}
 )
 
 # Only add SQL Server 2017+ tables if not SQL Server 2016 or lower

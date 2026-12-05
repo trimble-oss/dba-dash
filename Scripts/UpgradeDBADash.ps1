@@ -260,7 +260,7 @@ if ($versionCompare -eq -1 -or $ForceUpgrade){
     # If clean option is used, remove existing files from the installation folder.
     if($Clean){
         Write-Host "Clean folder"
-        Get-ChildItem (Get-Location) -Recurse -Exclude "ServiceConfig.json","Log","*.ps1","*.json","*.xml",".json.*",$zip | Remove-Item -Recurse
+        Get-ChildItem (Get-Location) -Recurse -Exclude "ServiceConfig.json","Log","*.ps1","*.json","*.xml",".json.*","WeakPasswords.txt",$zip | Remove-Item -Recurse
     }
     Write-Host "Extract Files from: $zip"
     "Upgrade Started " + (Get-Date).ToString() | Out-File $upgradeFile

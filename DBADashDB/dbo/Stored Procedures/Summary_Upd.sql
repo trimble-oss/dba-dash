@@ -24,6 +24,21 @@ EXEC dbo.MemoryDumpThresholds_Get @MemoryDumpWarningThresholdHrs=@MemoryDumpWarn
 SET @ErrorsFrom = CASE WHEN @ErrorsFrom > DATEADD(d,-1,GETUTCDATE()) THEN @ErrorsFrom ELSE DATEADD(d,-1,GETUTCDATE())  END;
 
 /*
+	Security health check - instances are evaluated as their data is imported (DBImporter).  This catches those that need it without an import
+	(collections stopped, so the checks it reads are Unknown after 24hrs).  A small batch, longest ago first, as the refresh can be run by opening the
+	Summary tab.  An error mustn't stop the rest of the summary refreshing, so it's shown in the security status instead.
+*/
+DECLARE @SecurityCheckError NVARCHAR(500)
+BEGIN TRY
+	EXEC SecurityCheck.Results_Upd @MaxInstances = 10
+END TRY
+BEGIN CATCH
+	IF XACT_STATE() <> 0
+		ROLLBACK;
+	SET @SecurityCheckError = LEFT(N'Error evaluating the security checks: ' + ERROR_MESSAGE(), 500)
+END CATCH
+
+/*
 	Counts by status for the summary cell & tooltip.  N/A is excluded, new or no thresholds.  Furthest behind is of the databases that are checked.
 	NoRestoreCount is those checked without a log restore recorded: restoring with no restore history, or missing on the secondary.
 	A conflict (online on the secondary) or a restore without backup details has no time behind either, but isn't counted as no restore.
@@ -375,7 +390,9 @@ SELECT I.InstanceID,
 	LS.LogShippingMaxTotalTimeBehind,
 	LS.LogShippingNoRestoreCount,
 	ISNULL(TLS.Status,3) AS TLSCertificateStatus,
-	LEFT(TLS.StatusDescription,500) AS TLSCertificateStatusDescription
+	LEFT(TLS.StatusDescription,500) AS TLSCertificateStatusDescription,
+	CASE WHEN @SecurityCheckError IS NOT NULL AND ISNULL(I.EngineEdition, 0) <> 5 AND ISNULL(SEC.SecurityStatus,3) <> 1 THEN 2 ELSE ISNULL(SEC.SecurityStatus,3) END AS SecurityStatus,
+	CASE WHEN @SecurityCheckError IS NOT NULL AND ISNULL(I.EngineEdition, 0) <> 5 THEN @SecurityCheckError ELSE SEC.StatusDescription END AS SecurityStatusDescription
 INTO #Summary
 FROM dbo.Instances I 
 OUTER APPLY(
@@ -421,6 +438,7 @@ LEFT JOIN #IdentityStatus Ident ON Ident.InstanceID = I.InstanceID
 LEFT JOIN #DatabaseStateStatus DBState ON I.InstanceID = DBState.InstanceID
 LEFT JOIN #ServiceBrokerStatus SB ON I.InstanceID = SB.InstanceID
 LEFT JOIN dbo.TLSCertificateInfo TLS ON I.InstanceID = TLS.InstanceID
+LEFT JOIN SecurityCheck.InstanceStatus SEC ON I.InstanceID = SEC.InstanceID
 OUTER APPLY(
 			SELECT TOP(1)	FirstFail,
 							LastFail,
@@ -506,7 +524,9 @@ SELECT I.InstanceID,
 	NULL AS LogShippingMaxTotalTimeBehind,
 	NULL AS LogShippingNoRestoreCount,
 	3 AS TLSCertificateStatus,
-	NULL AS TLSCertificateStatusDescription
+	NULL AS TLSCertificateStatusDescription,
+	3 AS SecurityStatus,
+	NULL AS SecurityStatusDescription
 FROM dbo.Instances I
 LEFT JOIN #CollectionErrorStatus errSummary  ON I.InstanceID = errSummary.InstanceID
 LEFT JOIN #CollectionHealth CH ON I.InstanceID = CH.InstanceID
@@ -689,6 +709,12 @@ SELECT InstanceID,
 	LogShippingNoRestoreCount,
 	TLSCertificateStatus,
 	TLSCertificateStatusDescription
+FROM #Summary
+
+/* Kept apart from dbo.Summary, which every app user can read */
+DELETE SecurityCheck.Summary
+INSERT INTO SecurityCheck.Summary(InstanceID, SecurityStatus, SecurityStatusDescription)
+SELECT InstanceID, SecurityStatus, SecurityStatusDescription
 FROM #Summary
 
 COMMIT

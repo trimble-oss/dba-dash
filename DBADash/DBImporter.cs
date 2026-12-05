@@ -642,12 +642,19 @@ namespace DBADash
             {
                 await TryUpdateAsync(async _ => await UpdateElasticJobsAsync(), CollectionType.ElasticJobs.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(SecurityConfigTables.InstanceTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateSecurityConfigAsync(), CollectionType.SecurityConfig.ToString(), exceptions);
+            }
 
             // After everything else, so the runs of a collection whose data couldn't be imported are recorded as failures
             if (tablesInDataSet.Contains(CollectionRunsTable.TableName))
             {
                 await TryUpdateAsync(async _ => await UpdateCollectionRunsAsync(), CollectionRunsTable.TableName, exceptions);
             }
+
+            // After the data the checks read is imported.  A no-op unless the instance needs evaluating
+            await TryUpdateAsync(async _ => await EvaluateSecurityChecksAsync(), "SecurityCheck", exceptions);
 
             // retry based on policy then let caller handle the exception
 
@@ -864,6 +871,50 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// Security configuration, sent to SecurityCheck.SecurityConfig_Upd together - each table replaces the instance's current state.  Keyed on the
+        /// instance table, which has a row for every collection that ran.  The others are only sent where they have rows: a table-valued
+        /// parameter that isn't supplied is empty, which clears what was there before.
+        /// </summary>
+        private async Task UpdateSecurityConfigAsync()
+        {
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("SecurityCheck.SecurityConfig_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = CommandTimeout };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, activeMeter);
+
+            foreach (var tableName in SecurityConfigTables.TableNames)
+            {
+                var dt = data.Tables[tableName];
+                if (dt is { Rows.Count: > 0 })
+                {
+                    cmd.Parameters.AddWithValue(tableName, dt);
+                }
+            }
+
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// Evaluates the security health check for the instance (SecurityCheck.Results_Upd), so it's done as the data arrives rather than when
+        /// someone opens the Summary tab.  Results_Upd returns straight away unless the instance needs it: data the checks read has been
+        /// imported since it was last evaluated, its configuration has changed, the repository has been upgraded, or it's been 24hrs.
+        /// </summary>
+        private async Task EvaluateSecurityChecksAsync()
+        {
+            var ids = new DataTable();
+            ids.Columns.Add("ID", typeof(int));
+            ids.Rows.Add(instanceID);
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("SecurityCheck.Results_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = CommandTimeout };
+            cmd.Parameters.Add(new SqlParameter("@InstanceIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = ids });
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, activeMeter);
             await cmd.ExecuteNonQueryAsync();
         }
 

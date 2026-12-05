@@ -87,6 +87,7 @@ namespace DBADashService
                             {CollectionType.IdentityColumns, new CollectionSchedule(){ Schedule = midnight} },
                             {CollectionType.DatabaseExtendedProperties, new CollectionSchedule(){ Schedule = midnight} },
                             {CollectionType.TLSCertificate, new CollectionSchedule(){ Schedule = midnight} },
+                            {CollectionType.SecurityConfig, new CollectionSchedule(){ Schedule = midnight} },
                             {CollectionType.SchemaSnapshot, new CollectionSchedule(){Schedule=elevenPm} },
                             {CollectionType.AvailableProcs, new CollectionSchedule(){Schedule = elevenPm}},
                             {CollectionType.InstanceMetadata, new CollectionSchedule(){Schedule = tenPm}},

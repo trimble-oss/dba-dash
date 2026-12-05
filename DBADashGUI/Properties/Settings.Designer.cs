@@ -466,5 +466,17 @@ namespace DBADashGUI.Properties {
                 this["ShowBaseline"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool SummaryShowSecurityStatus {
+            get {
+                return ((bool)(this["SummaryShowSecurityStatus"]));
+            }
+            set {
+                this["SummaryShowSecurityStatus"] = value;
+            }
+        }
     }
 }

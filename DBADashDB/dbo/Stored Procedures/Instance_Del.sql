@@ -508,6 +508,42 @@ BEGIN
 	DELETE dbo.IdentityColumnExclusions
 	WHERE InstanceID = @InstanceID
 
+	DELETE SecurityCheck.Findings
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Results
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Evaluations
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Summary
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Config
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Exclusions
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.InstanceConfig
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.SQLLogins
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.DatabaseObjects
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Audits
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.LinkedServerLogins
+	WHERE InstanceID = @InstanceID
+
+	DELETE SecurityCheck.Endpoints
+	WHERE InstanceID = @InstanceID
+
 	DELETE dbo.Databases 
 	WHERE InstanceID = @InstanceID
 

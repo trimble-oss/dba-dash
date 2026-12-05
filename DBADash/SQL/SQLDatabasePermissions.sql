@@ -51,7 +51,7 @@ SELECT DB_ID() AS database_id,
 	   COALESCE(o.name,s.name,t.name,dbp.name,a.name,x.name,mt.name,sc.name,svc.name,rsb.name,rt.name,ftc.name,sym.name,ct.name,asym.name) COLLATE Latin1_General_BIN AS object_name,
 	   c.name AS column_name
 FROM sys.database_permissions p
-LEFT JOIN sys.objects o ON p.major_id = o.object_id AND p.class=1
+LEFT JOIN sys.all_objects o ON p.major_id = o.object_id AND p.class=1
 LEFT JOIN sys.schemas os ON o.schema_id = os.schema_id AND p.class=1
 LEFT JOIN sys.columns c ON c.object_id = p.major_id AND c.column_id = p.minor_id AND p.class=1
 LEFT JOIN sys.schemas s ON p.major_id = s.schema_id AND p.class = 3
