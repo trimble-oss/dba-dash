@@ -97,7 +97,7 @@ namespace DBADashGUI.Charts
     }
 
     /// <summary>
-    /// An overlay with the table it's drawn from, as passed to <see cref="ChartHelper"/>.
+    /// An overlay with the table it's drawn from, as passed to <see cref="ChartBuilder"/>.
     /// </summary>
-    internal sealed record ChartOverlayData(ChartOverlay Overlay, DataTable Table);
+    public sealed record ChartOverlayData(ChartOverlay Overlay, DataTable Table);
 }

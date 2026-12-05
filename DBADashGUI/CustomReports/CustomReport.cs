@@ -396,7 +396,8 @@ namespace DBADashGUI.CustomReports
             new JsonSerializerSettings
             {
                 NullValueHandling = NullValueHandling.Ignore,
-                DefaultValueHandling = DefaultValueHandling.Ignore,
+                // Ignore would drop false, 0 and an enum's first value, which aren't what every property starts as
+                DefaultValueHandling = DefaultValueHandling.Include,
                 TypeNameHandling = TypeNameHandling.Auto,
                 SerializationBinder = new SimpleBinder(),
                 Converters = new JsonConverter[] { new StringEnumConverter() }
@@ -447,8 +448,8 @@ namespace DBADashGUI.CustomReports
 
                 if (type == null)
                 {
-                    // Chart-specific types live in the DBADashGUI.Charts namespace
-                    type = currentAssembly.GetType($"DBADashGUI.Charts.{typeName}");
+                    // Chart-specific types live in the DBADashGUI.Charts namespace, in the assembly shared with the service
+                    type = typeof(Charts.ChartConfigurationBase).Assembly.GetType($"DBADashGUI.Charts.{typeName}");
                 }
 
                 // Also try common namespaces where metric state/type POCOs live so callers

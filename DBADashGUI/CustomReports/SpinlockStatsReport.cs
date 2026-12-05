@@ -212,6 +212,7 @@ namespace DBADashGUI.CustomReports
                 [1] = new CustomReportResult
                 {
                     ResultName = "Over Time",
+                    ShowWithAllResults = false, // Chart data
                     Columns = new Dictionary<string, ColumnMetadata>
                     {
                         ["SnapshotDate"] = new ColumnMetadata { Alias = "Snapshot Date" },
@@ -228,6 +229,7 @@ namespace DBADashGUI.CustomReports
                 [2] = new CustomReportResult
                 {
                     ResultName = "CPU",
+                    ShowWithAllResults = false, // Chart data
                     Columns = new Dictionary<string, ColumnMetadata>
                     {
                         ["SnapshotDate"] = new ColumnMetadata { Alias = "Snapshot Date" },

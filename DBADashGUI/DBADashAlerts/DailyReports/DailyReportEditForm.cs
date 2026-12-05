@@ -73,8 +73,11 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
         private readonly ComboBox cboPeriod = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         private readonly NumericUpDown numMaxRows = new() { Minimum = 1, Maximum = ScheduledReportOptions.MaxMaxRows, Value = ScheduledReportOptions.DefaultMaxRows, Width = 70 };
         private readonly CheckBox chkAttachExcel = new() { Text = "Attach all the rows as an Excel workbook", AutoSize = true };
+        private readonly CheckBox chkIncludeCharts = new() { Text = "Include the charts", AutoSize = true };
         private readonly CheckBox chkSkipWhenEmpty = new() { Text = "Don't send the email when there are no rows", AutoSize = true };
         private bool IsAppReport => config.ReportType == DailyReportType.Report;
+        /// <summary>Only has charts, so there are no rows or plain text to choose</summary>
+        private bool IsPerformanceReport => IsAppReport && SchedulableReports.IsPerformanceReport(config.ReportSchemaName, config.ReportProcedureName);
         private readonly Button btnPreview = new Button { Text = "Preview...", AutoSize = true }.WithImage(Properties.Resources.VBReport_16x);
         private readonly Button btnSave = new Button { Text = "Save", DialogResult = DialogResult.None, AutoSize = true }.WithImage(Properties.Resources.Save_16x);
         private readonly Button btnCancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
@@ -126,6 +129,8 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             {
                 cboPeriod.Items.AddRange(ScheduledReportOptions.Periods.Select(p => (object)ScheduledReportRenderer.PeriodText(p)).ToArray());
                 if (config.Settings.Report.HasPeriod) Row("Period", cboPeriod);
+                if (IsPerformanceReport) return;
+                if (ReportLayout.FromJson(config.ReportLayout).Charts.Count > 0) Row("", chkIncludeCharts);
                 Row("Rows in the email", numMaxRows);
                 Row("", chkAttachExcel);
                 Row("", chkSkipWhenEmpty);
@@ -165,7 +170,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             {
                 AddHealthReportRows();
             }
-            Row("", chkPlainText);
+            if (!IsPerformanceReport) Row("", chkPlainText);
             layout.Controls.Add(FlowOf(btnPreview, btnSave, btnCancel));
             layout.SetColumnSpan(layout.Controls[layout.Controls.Count - 1], 2);
 
@@ -276,6 +281,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                     numMaxRows.Value = Math.Clamp(settings.Report.MaxRows, 1, ScheduledReportOptions.MaxMaxRows);
                     chkAttachExcel.Checked = settings.Report.AttachExcel;
                     chkSkipWhenEmpty.Checked = settings.Report.SkipWhenEmpty;
+                    chkIncludeCharts.Checked = settings.Report.IncludeCharts;
                     // The report may look different since it was scheduled
                     if (config.DailyReportID > 0 && ScheduledReport.Find(config.ReportSchemaName, config.ReportProcedureName) is { } report)
                     {
@@ -487,6 +493,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                 settings.Report.MaxRows = (int)numMaxRows.Value;
                 settings.Report.AttachExcel = chkAttachExcel.Checked;
                 settings.Report.SkipWhenEmpty = chkSkipWhenEmpty.Checked;
+                settings.Report.IncludeCharts = chkIncludeCharts.Checked;
             }
             config.Settings = settings.Clone();
             config.EmailServerID = server?.EmailServerID;

@@ -163,6 +163,8 @@
     <PackageReference Include="Microsoft.SqlServer.XEvent.XELite" />
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="Octokit" />
+    <!-- Charts in emailed reports, and the chart code shared with the GUI (Charts) -->
+    <PackageReference Include="LiveChartsCore.SkiaSharpView" />
     <!-- Daily report charts (DailyReport/PerformanceChart.cs) -->
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Polly.Core" />

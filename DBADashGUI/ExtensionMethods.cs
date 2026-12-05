@@ -105,6 +105,18 @@ namespace DBADashGUI
                 Status.GetForeColor());
         }
 
+        /// <summary>Applies the colours and formats of a system report's row, for the columns the grid has</summary>
+        internal static void ApplyCells(this DataGridViewRow row, Dictionary<string, DBADash.Reports.SystemReportCell> cells)
+        {
+            foreach (var (column, cell) in cells)
+            {
+                if (row.DataGridView?.Columns[column] == null) continue;
+                if (cell.Status.HasValue) row.Cells[column].SetStatusColor((DBADashStatusEnum)cell.Status.Value);
+                if (cell.Format != null) row.Cells[column].Style.Format = cell.Format;
+                if (cell.Status == null && cell.Format == null) row.Cells[column].Style = row.DefaultCellStyle;
+            }
+        }
+
         /// <summary>
         /// Returns structure with column layout - size, position & visibility
         /// </summary>

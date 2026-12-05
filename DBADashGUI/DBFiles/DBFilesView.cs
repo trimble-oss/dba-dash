@@ -1,4 +1,5 @@
 using DBADash;
+using DBADash.Reports;
 using DBADashGUI.CustomReports;
 using Humanizer;
 using System;
@@ -271,13 +272,7 @@ namespace DBADashGUI.DBFiles
                 var row = grid.Rows[idx];
                 if (row.DataBoundItem is not DataRowView drv) continue;
 
-                var status = (DBADashStatusEnum)drv["FreeSpaceStatus"];
-                var checkType = drv["FreeSpaceCheckType"] == DBNull.Value ? "-" : (string)drv["FreeSpaceCheckType"];
-
-                if (grid.Columns["FilegroupPctFree"] != null)
-                    row.Cells["FilegroupPctFree"].SetStatusColor(checkType == "%" ? status : DBADashStatusEnum.NA);
-                if (grid.Columns["FilegroupFreeMB"] != null)
-                    row.Cells["FilegroupFreeMB"].SetStatusColor(checkType == "M" ? status : DBADashStatusEnum.NA);
+                row.ApplyCells(SystemReportCells.GetDBFile(drv.Row));
 
                 if (hasConfigureColumn)
                 {

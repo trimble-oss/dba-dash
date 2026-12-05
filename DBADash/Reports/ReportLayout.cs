@@ -1,3 +1,4 @@
+using DBADashGUI.Charts;
 using DBADashGUI.CustomReports;
 using DBADashSharedGUI;
 using Newtonsoft.Json;
@@ -26,6 +27,13 @@ namespace DBADash.Reports
         /// <summary>By the result set's position</summary>
         public Dictionary<int, ReportResultLayout> Results { get; set; } = new();
 
+        public List<ReportChartLayout> Charts { get; set; } = new();
+        /// <summary>How the charts are laid out.  0 = automatic</summary>
+        public int ChartColumns { get; set; }
+        public int ChartRows { get; set; }
+        /// <summary>False for a report that only shows its charts</summary>
+        public bool ShowTables { get; set; } = true;
+
         public const int AllInstanceTypes = 7;
 
         [JsonIgnore]
@@ -36,6 +44,27 @@ namespace DBADash.Reports
         /// <summary>The layout in the JSON, or the defaults when there isn't one</summary>
         public static ReportLayout FromJson(string json) =>
             string.IsNullOrWhiteSpace(json) ? new ReportLayout() : JsonConvert.DeserializeObject<ReportLayout>(json) ?? new ReportLayout();
+    }
+
+    /// <summary>A chart of one of the report's results</summary>
+    public class ReportChartLayout
+    {
+        public string Title { get; set; }
+        public int TableIndex { get; set; }
+        /// <summary>Either this or <see cref="Pie"/></summary>
+        public ChartConfiguration Cartesian { get; set; }
+        public PieChartConfiguration Pie { get; set; }
+        public List<ReportChartOverlayLayout> Overlays { get; set; }
+        /// <summary>Draw the chart over the report's period rather than the range of its data</summary>
+        public bool BindXAxisToDateRange { get; set; }
+        /// <summary>Leave the chart out when the report runs with this parameter set</summary>
+        public string HideWhenParameterSet { get; set; }
+    }
+
+    public class ReportChartOverlayLayout
+    {
+        public int TableIndex { get; set; }
+        public ChartOverlay Overlay { get; set; }
     }
 
     public class ReportResultLayout

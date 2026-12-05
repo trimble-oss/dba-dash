@@ -1,4 +1,5 @@
 using DBADash;
+using DBADash.Reports;
 using DBADashGUI.CustomReports;
 using DBADashGUI.Theme;
 using System;
@@ -237,76 +238,23 @@ namespace DBADashGUI.Changes
             }
         }
 
-        private static DBADashStatusEnum GetThresholdStatus(int? value, int criticalThreshold, int warningThreshold)
-        {
-            if (value == null) return DBADashStatusEnum.NA;
-            if (value < criticalThreshold) return DBADashStatusEnum.Critical;
-            if (value <= warningThreshold) return DBADashStatusEnum.Warning;
-            return DBADashStatusEnum.OK;
-        }
-
-        private static DBADashStatusEnum GetBehindStatus(int? value, int criticalThreshold, int warningThreshold)
-        {
-            if (value == null) return DBADashStatusEnum.NA;
-            if (value >= criticalThreshold) return DBADashStatusEnum.Critical;
-            if (value >= warningThreshold) return DBADashStatusEnum.Warning;
-            return DBADashStatusEnum.NA;
-        }
-
         private static void ApplyVersionInfoStyling(DBADashDataGridView grid, int startIndex, int rowCount)
         {
-            var hasWindowsUpdateCol = grid.Columns["IsWindowsUpdate"] is not null;
-
+            var thresholds = new PatchingThresholds
+            {
+                SPBehindWarning = Config.SPBehindWarningThreshold,
+                SPBehindCritical = Config.SPBehindCriticalThreshold,
+                CUBehindWarning = Config.CUBehindWarningThreshold,
+                CUBehindCritical = Config.CUBehindCriticalThreshold,
+                SupportEndsWarning = Config.DaysUntilSupportEndsWarningThreshold,
+                SupportEndsCritical = Config.DaysUntilSupportEndsCriticalThreshold,
+                MainstreamSupportEndsWarning = Config.DaysUntilMainstreamSupportEndsWarningThreshold,
+                MainstreamSupportEndsCritical = Config.DaysUntilMainstreamSupportEndsCriticalThreshold
+            };
             for (var idx = startIndex; idx < startIndex + rowCount && idx < grid.Rows.Count; idx++)
             {
-                var gRow = grid.Rows[idx];
-                if (gRow.DataBoundItem is not DataRowView drv) continue;
-
-                var supportedUntilStatus = GetThresholdStatus(
-                    drv["DaysUntilSupportExpires"].DBNullToNull() as int?,
-                    Config.DaysUntilSupportEndsCriticalThreshold,
-                    Config.DaysUntilSupportEndsWarningThreshold);
-
-                var mainstreamStatus = GetThresholdStatus(
-                    drv["DaysUntilMainstreamSupportExpires"].DBNullToNull() as int?,
-                    Config.DaysUntilMainstreamSupportEndsCriticalThreshold,
-                    Config.DaysUntilMainstreamSupportEndsWarningThreshold);
-
-                var spBehindStatus = GetBehindStatus(
-                    drv["SPBehind"].DBNullToNull() as int?,
-                    Config.SPBehindCriticalThreshold,
-                    Config.SPBehindWarningThreshold);
-
-                var cuBehindStatus = GetBehindStatus(
-                    drv["CUBehind"].DBNullToNull() as int?,
-                    Config.CUBehindCriticalThreshold,
-                    Config.CUBehindWarningThreshold);
-
-                SetCellStatus(gRow, "DaysUntilMainstreamSupportExpires", mainstreamStatus);
-                SetCellStatus(gRow, "DaysUntilSupportExpires", supportedUntilStatus);
-                SetCellStatus(gRow, "MainstreamEndDate", mainstreamStatus);
-                SetCellStatus(gRow, "SupportedUntil", supportedUntilStatus);
-                SetCellStatus(gRow, "CUBehind", cuBehindStatus);
-                SetCellStatus(gRow, "SPBehind", spBehindStatus);
-
-                if (hasWindowsUpdateCol)
-                {
-                    if (gRow.Cells["IsWindowsUpdate"].Value == DBNull.Value)
-                    {
-                        gRow.Cells["IsWindowsUpdate"].SetStatusColor(DBADashStatusEnum.NA);
-                    }
-                    else
-                    {
-                        gRow.Cells["IsWindowsUpdate"].Style = gRow.DefaultCellStyle;
-                    }
-                }
+                if (grid.Rows[idx].DataBoundItem is DataRowView drv) grid.Rows[idx].ApplyCells(SystemReportCells.GetPatching(drv.Row, thresholds));
             }
-        }
-
-        private static void SetCellStatus(DataGridViewRow row, string columnName, DBADashStatusEnum status)
-        {
-            if (row.DataGridView?.Columns[columnName] is null) return;
-            row.Cells[columnName].SetStatusColor(status);
         }
 
         private void UpdateBuildReferenceStatus(DBADashDataGridView grid)

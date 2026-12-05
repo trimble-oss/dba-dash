@@ -1,10 +1,13 @@
 using ClosedXML.Excel;
 using DBADash.DailyReport;
 using DBADash.Reports;
+using DBADashGUI.Charts;
 using DBADashGUI.CustomReports;
 using DBADashSharedGUI;
+using LiveChartsCore.Measure;
 using Microsoft.Data.SqlClient;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -191,6 +194,112 @@ namespace DBADash.Test
             Assert.IsTrue(content.NothingToSend);
         }
 
+        private static DailyReportContent RenderCharts(ReportLayout layout, ScheduledReportOptions? options = null, bool plainTextOnly = false)
+        {
+            var ds = new DataSet();
+            var sizes = new DataTable();
+            sizes.Columns.Add("Time", typeof(DateTime));
+            sizes.Columns.Add("Database");
+            sizes.Columns.Add("SizeGB", typeof(decimal));
+            for (var hour = 0; hour < 24; hour++)
+            {
+                sizes.Rows.Add(Now.AddHours(-hour), "DB1", hour);
+                sizes.Rows.Add(Now.AddHours(-hour), "DB2", 5);
+            }
+            ds.Tables.Add(sizes);
+            var config = new DailyReportConfig { ReportName = "Charts", TimeZone = "GMT Standard Time", Settings = new DailyReportSettings { PlainTextOnly = plainTextOnly } };
+            return ScheduledReportRenderer.Render(config, options ?? new ScheduledReportOptions(), ReportLayout.FromJson(layout.ToJson()), ds, Now, false, true);
+        }
+
+        private static ReportLayout ChartLayout() => new()
+        {
+            ShowTables = false,
+            Charts =
+            {
+                new ReportChartLayout
+                {
+                    Title = "Growth <b>",
+                    BindXAxisToDateRange = true,
+                    Cartesian = new ChartConfiguration { XColumn = "Time", MetricColumn = "SizeGB", SeriesColumn = "Database", ChartType = ChartTypes.StackedArea, DateUnit = TimeSpan.FromHours(1) },
+                    Overlays = new List<ReportChartOverlayLayout> { new() { Overlay = new ChartOverlay { MetricColumns = new[] { "SizeGB" }, YAxis = new YAxisConfiguration { Label = "GB", Position = AxisPosition.End } } } }
+                },
+                new ReportChartLayout { Title = "Share", Pie = new PieChartConfiguration { CategoryColumn = "Database", ValueColumn = "SizeGB", InnerRadius = 0.5 } },
+                new ReportChartLayout { Title = "Not for one database", HideWhenParameterSet = "@DatabaseID", Pie = new PieChartConfiguration { CategoryColumn = "Database", CountRows = true } },
+                new ReportChartLayout { Title = "Column removed", Cartesian = new ChartConfiguration { XColumn = "Time", MetricColumn = "Gone" } }
+            }
+        };
+
+        [TestMethod]
+        public void Email_HasTheReportsCharts()
+        {
+            var content = RenderCharts(ChartLayout(), new ScheduledReportOptions { DatabaseID = 1 });
+
+            Assert.AreEqual("Charts", content.Subject);
+            Assert.AreEqual(2, content.Images.Count);
+            foreach (var image in content.Images)
+            {
+                using var bitmap = SKBitmap.Decode(image.Png);
+                Assert.IsGreaterThan(20, bitmap.Pixels.Distinct().Count(), "Something is drawn");
+                StringAssert.Contains(content.HtmlBody, $"src=\"cid:{image.ContentId}\"");
+            }
+            StringAssert.Contains(content.HtmlBody, "Growth &lt;b&gt;");
+            StringAssert.Matches(content.HtmlBody, new System.Text.RegularExpressions.Regex("class=\"dr-chart\" width=\"[0-9]+%\""), "A width in pixels is the least a cell can be");
+            StringAssert.Contains(content.HtmlBody, "<span style=\"color:#2196F3\">&#9632;</span> DB1 <b>69.7%</b>", "A legend, as there are no tooltips");
+            Assert.IsFalse(content.HtmlBody.Contains("Not for one database"));
+            StringAssert.Contains(content.TextBody, "[Column removed] The chart could not be drawn.");
+            Assert.IsFalse(content.HtmlBody.Contains("dr-grid\""), "The app only shows the report's charts");
+            Assert.IsFalse(content.NothingToSend);
+        }
+
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(true, true)]
+        public void Email_WithoutChartsHasTheTables(bool includeCharts, bool plainTextOnly)
+        {
+            var content = RenderCharts(ChartLayout(), new ScheduledReportOptions { IncludeCharts = includeCharts }, plainTextOnly);
+            Assert.AreEqual(0, content.Images.Count);
+            StringAssert.Contains(content.TextBody, "Database: DB1");
+        }
+
+        [TestMethod]
+        public void SystemReportCells_StatusIsOnTheColumnTheThresholdIsFor()
+        {
+            var table = new DataTable();
+            table.Columns.Add("Status", typeof(int));
+            table.Columns.Add("DriveCheckType");
+            table.Columns.Add("FreeGB", typeof(decimal));
+            table.Columns.Add("PctFreeSpace", typeof(decimal));
+            table.Columns.Add("DriveWarningThreshold", typeof(decimal));
+            table.Rows.Add(1, "G", 5, 0.5, 10);
+            table.Rows.Add(2, "%", 5, 0.1, 0.2);
+            var result = new ReportResult(table, null, "Drives", SystemReportCells.Find("DrivesReport_Get", table, string.Empty, Now));
+            ReportColumn Column(string name) => result.Columns.Single(c => c.Header == name);
+
+            Assert.AreEqual(DashColors.Fail, Column("FreeGB").GetStyle(table.Rows[0]).BackColor);
+            Assert.AreEqual(DashColors.NotApplicable, Column("PctFreeSpace").GetStyle(table.Rows[0]).BackColor);
+            Assert.AreEqual("10.0 GB", Column("DriveWarningThreshold").GetText(table.Rows[0]));
+            Assert.AreEqual(DashColors.Warning, Column("PctFreeSpace").GetStyle(table.Rows[1]).BackColor);
+            StringAssert.StartsWith(Column("DriveWarningThreshold").GetText(table.Rows[1]), "20.00");
+        }
+
+        [TestMethod]
+        [DataRow(null, 3)]
+        [DataRow(-1, 1)]
+        [DataRow(365, 2)]
+        [DataRow(366, 4)]
+        public void SystemReportCells_PatchingThresholds(int? daysLeft, int expected)
+        {
+            var table = new DataTable();
+            foreach (var name in new[] { "DaysUntilSupportExpires", "DaysUntilMainstreamSupportExpires", "SPBehind", "CUBehind" }) table.Columns.Add(name, typeof(int));
+            table.Columns.Add("IsWindowsUpdate", typeof(bool));
+            var row = table.Rows.Add((object?)daysLeft ?? DBNull.Value, 1000, 0, 3, true);
+            var cells = SystemReportCells.GetPatching(row, new PatchingThresholds());
+            Assert.AreEqual(expected, cells["SupportedUntil"].Status);
+            Assert.AreEqual(3, cells["SPBehind"].Status);
+            Assert.AreEqual(1, cells["CUBehind"].Status);
+            Assert.IsNull(cells["IsWindowsUpdate"].Status);
+        }
+
         [TestMethod]
         [DataRow(SqlDbType.Int, 5)]
         [DataRow(SqlDbType.NVarChar, "a;b")]
@@ -222,6 +331,8 @@ namespace DBADash.Test
         [DataRow("UserReport", "Anything", true)]
         [DataRow("dbo", "ServerServices_Get", true)]
         [DataRow("dbo", "Instance_Del", false)]
+        [DataRow("Alert", "ActiveAlerts_Get", true)]
+        [DataRow("AI", "ActiveAlerts_Get", false)]
         [DataRow("sys", "sp_executesql", false)]
         [DataRow("UserReport", "", false)]
         [DataRow(null, null, false)]

@@ -27,6 +27,7 @@
     <PackageVersion Include="DiffPlex.Wpf" Version="1.9.1" />
     <PackageVersion Include="Humanizer" Version="3.0.10" />
     <PackageVersion Include="Humanizer.Core" Version="3.0.10" />
+    <PackageVersion Include="LiveChartsCore.SkiaSharpView" Version="2.2.0" />
     <PackageVersion Include="LiveChartsCore.SkiaSharpView.WinForms" Version="2.2.0" />
     <PackageVersion Include="MailKit" Version="5.0.0" />
     <PackageVersion Include="Markdig" Version="1.6.0" />

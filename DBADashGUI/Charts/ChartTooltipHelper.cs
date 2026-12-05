@@ -777,10 +777,10 @@ namespace DBADashGUI.Charts
                 // Series overlaid from another table (CPU over spinlocks, say) are listed after the chart's own, with a
                 // separator above them.  Reordered before the highlight is worked out so its index matches the rows.
                 var separatorIndex = -1;
-                if (points.Any(p => ChartHelper.IsOverlaySeries(p.Context.Series)))
+                if (points.Any(p => ChartBuilder.IsOverlaySeries(p.Context.Series)))
                 {
-                    points = points.OrderBy(p => ChartHelper.IsOverlaySeries(p.Context.Series)).ToList(); // Stable, so each group keeps its order
-                    var chartPointCount = points.Count(p => !ChartHelper.IsOverlaySeries(p.Context.Series));
+                    points = points.OrderBy(p => ChartBuilder.IsOverlaySeries(p.Context.Series)).ToList(); // Stable, so each group keeps its order
+                    var chartPointCount = points.Count(p => !ChartBuilder.IsOverlaySeries(p.Context.Series));
                     separatorIndex = chartPointCount > 0 ? chartPointCount : -1;
                 }
 

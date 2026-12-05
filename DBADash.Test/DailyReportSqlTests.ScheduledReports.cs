@@ -63,10 +63,16 @@ AS SELECT I.Instance, @Name AS Name, @Top AS [Top], DATEDIFF(mi,@FromDate,@ToDat
         [TestMethod]
         public async Task AppReport_EverySystemReportRuns()
         {
-            AddInstance("AppSystem");
-            foreach (var procedure in SchedulableReports.SystemReportProcedures)
+            var instanceID = AddInstance("AppSystem");
+            foreach (var name in SchedulableReports.SystemReportProcedures)
             {
-                var config = NewAppReport("System " + procedure, procedure, "dbo");
+                var procedure = name.Split('.');
+                var config = NewAppReport("System " + procedure[1], procedure[1], procedure[0]);
+                config.Settings.Report.InstanceID = instanceID;
+                config.Settings.Report.InstanceName = "AppSystem";
+                // What the reports opened from another report's row are for.  Left out of the rest
+                config.Settings.Report.Parameters.Add(new ReportParameterValue { Name = "@JobID", Type = "UniqueIdentifier", Value = Guid.NewGuid().ToString() });
+                config.Settings.Report.Parameters.Add(new ReportParameterValue { Name = "@ObjectID", Type = "BigInt", Value = "1" });
                 var content = (await DailyReportRunner.BuildAsync(config, ConnectionString, DateTime.UtcNow)).Content;
                 StringAssert.StartsWith(content.Subject, config.ReportName);
             }

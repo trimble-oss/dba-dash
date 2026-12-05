@@ -1,4 +1,5 @@
 using DBADash;
+using DBADash.Reports;
 using DBADashGUI.CustomReports;
 using DBADashGUI.Theme;
 using System;
@@ -404,30 +405,7 @@ namespace DBADashGUI.Drives
             {
                 var row = grid.Rows[idx];
                 if (row.DataBoundItem is not DataRowView drv) continue;
-                var status = (DBADashStatusEnum)drv["Status"];
-
-                if (drv["DriveCheckType"] != DBNull.Value && (string)drv["DriveCheckType"] == "G")
-                {
-                    if (grid.Columns["FreeGB"] != null)
-                        row.Cells["FreeGB"].SetStatusColor(status);
-                    if (grid.Columns["PctFreeSpace"] != null)
-                        row.Cells["PctFreeSpace"].SetStatusColor(DBADashStatusEnum.NA);
-                    if (grid.Columns["DriveWarningThreshold"] != null)
-                        row.Cells["DriveWarningThreshold"].Style.Format = "0.0 GB";
-                    if (grid.Columns["DriveCriticalThreshold"] != null)
-                        row.Cells["DriveCriticalThreshold"].Style.Format = "0.0 GB";
-                }
-                else
-                {
-                    if (grid.Columns["PctFreeSpace"] != null)
-                        row.Cells["PctFreeSpace"].SetStatusColor(status);
-                    if (grid.Columns["FreeGB"] != null)
-                        row.Cells["FreeGB"].SetStatusColor(DBADashStatusEnum.NA);
-                    if (grid.Columns["DriveWarningThreshold"] != null)
-                        row.Cells["DriveWarningThreshold"].Style.Format = "P2";
-                    if (grid.Columns["DriveCriticalThreshold"] != null)
-                        row.Cells["DriveCriticalThreshold"].Style.Format = "P2";
-                }
+                row.ApplyCells(SystemReportCells.GetDrive(drv.Row));
             }
         }
 

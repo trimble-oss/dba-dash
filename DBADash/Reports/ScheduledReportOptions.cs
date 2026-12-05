@@ -38,6 +38,9 @@ namespace DBADash.Reports
         /// <summary>Don't send the report when it has no rows</summary>
         public bool SkipWhenEmpty { get; set; }
 
+        /// <summary>Include the report's charts, where it has any</summary>
+        public bool IncludeCharts { get; set; } = true;
+
         /// <summary>Parameters set in the app.  The rest take the procedure's defaults, or come from the scope and period</summary>
         public List<ReportParameterValue> Parameters { get; set; } = new();
 
@@ -99,26 +102,45 @@ namespace DBADash.Reports
 
     /// <summary>
     /// The reports that can be scheduled.  The service runs a scheduled report with its own permissions, so it's limited to user reports and
-    /// these system reports, whatever is saved in the schedule.  Left out: reports with colours worked out in the GUI's code, reports of charts,
-    /// and community tools, which run on the monitored instance.
+    /// these system reports, whatever is saved in the schedule.  Left out: community tools, which run on the monitored instance, and reports
+    /// that only make sense as part of something else in the app (one session's cursors, one alert's notifications...).
     /// </summary>
     public static class SchedulableReports
     {
         public const string UserReportSchema = "UserReport";
 
+        /// <summary>
+        /// What the Performance report is saved as.  Its charts load their own data rather than from a procedure, and this is the first one's,
+        /// so it's also what someone needs access to for the report
+        /// </summary>
+        public const string PerformanceReportProcedure = "CPU_Get";
+
+        /// <summary>Parameters set from the schedule's period</summary>
+        public static readonly string[] PeriodParameters = { "@FromDate", "@ToDate", "@EventsFromDate", "@EventsToDate" };
+
         private static readonly HashSet<string> SystemReports = new(StringComparer.OrdinalIgnoreCase)
         {
-            "AgentJobsReport_Get", "BackupReport_Get", "DatabaseExtendedProperties_Get", "DatabaseFinder_Get", "DeadlockSummary_Get", "DeletedDatabases_Get",
-            "ElasticJobsReport_Get", "FailedLogins_Get", "FlushPlanLog_Get", "IdentityColumnsReport_Get", "KillSessionLog_Get", "LastBackup_Get",
-            "LogShippingReport_Get", "NewDatabases_Get", "OSLoadedModulesReport_Get", "OSLoadedModuleSummaryReport_Get", "QueryStats_Get", "ServerRoleMembers_Get",
-            "ServerServices_Get", "ServiceBrokerReport_Get", "SQLLoginPasswordAge_Get", "TableSize_Get", "UserActionLog_Get"
+            "Alert.ActiveAlerts_Get", "Alert.ClosedAlerts_Get", "Alert.Rules_Get",
+            "dbo.AgentJobsReport_Get", "dbo.AvailabilityGroup_Get", "dbo.AvailabilityGroupSummary_Get", "dbo.BackupReport_Get", "dbo.CollectionErrorLog_Get",
+            "dbo.CollectionHealth_Get", "dbo.CollectionPerformance_Get", "dbo." + PerformanceReportProcedure, "dbo.DatabaseExtendedProperties_Get",
+            "dbo.DatabaseExtendedPropertiesHistory_Get", "dbo.DatabaseFinder_Get", "dbo.DBFilesReport_Get", "dbo.DBOptionsDetail_Get", "dbo.DBOptionsSummary_Get",
+            "dbo.DBSpace_Get", "dbo.DeadlockCharts_Get", "dbo.DeadlockSummary_Get", "dbo.DeletedDatabases_Get", "dbo.DeletedInstances_Get", "dbo.DrivesReport_Get",
+            "dbo.ElasticJobHistory_Get", "dbo.ElasticJobsReport_Get", "dbo.ElasticJobSteps_Get", "dbo.FailedLogins_Get", "dbo.FlushPlanLog_Get",
+            "dbo.IdentityColumnsReport_Get", "dbo.JobHistory_Get", "dbo.KillSessionLog_Get", "dbo.LastBackup_Get", "dbo.LastGoodCheckDBReport_Get", "dbo.LatchStats_Get",
+            "dbo.LogShippingReport_Get", "dbo.NewDatabases_Get", "dbo.OfflineInstances_Get", "dbo.OSLoadedModulesReport_Get", "dbo.OSLoadedModuleSummaryReport_Get",
+            "dbo.QueryStats_Get", "dbo.QueryStatsCharts_Get", "dbo.RunningJobsReport_Get", "dbo.ServerRoleMembers_Get", "dbo.ServerServices_Get",
+            "dbo.ServiceBrokerReport_Get", "dbo.ServiceStats_Get", "dbo.SpinlockStats_Get", "dbo.SQLLoginPasswordAge_Get", "dbo.SQLPatchingReport_Get", "dbo.TableSize_Get",
+            "dbo.TableSizeHistory_Get", "dbo.TempDBConfigReport_Get", "dbo.TLSCertificate_Get", "dbo.UserActionLog_Get"
         };
 
         public static bool IsSchedulable(string schemaName, string procedureName) =>
             !string.IsNullOrEmpty(procedureName) &&
-            (string.Equals(schemaName, UserReportSchema, StringComparison.OrdinalIgnoreCase) ||
-             (string.Equals(schemaName, "dbo", StringComparison.OrdinalIgnoreCase) && SystemReports.Contains(procedureName)));
+            (string.Equals(schemaName, UserReportSchema, StringComparison.OrdinalIgnoreCase) || SystemReports.Contains($"{schemaName}.{procedureName}"));
 
-        public static IReadOnlyCollection<string> SystemReportProcedures => SystemReports.ToList();
+        public static bool IsPerformanceReport(string schemaName, string procedureName) =>
+            string.Equals($"{schemaName}.{procedureName}", "dbo." + PerformanceReportProcedure, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Schema and name</summary>
+        public static IReadOnlyCollection<string> SystemReportProcedures => SystemReports;
     }
 }
