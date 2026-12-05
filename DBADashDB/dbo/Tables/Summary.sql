@@ -72,5 +72,7 @@
     LogShippingNACount INT NULL,
     LogShippingMaxTotalTimeBehind DECIMAL(19,1) NULL,
     LogShippingNoRestoreCount INT NULL,
+    TLSCertificateStatus INT NOT NULL CONSTRAINT DF_Summary_TLSCertificateStatus DEFAULT(3),
+    TLSCertificateStatusDescription NVARCHAR(500) NULL,
 	CONSTRAINT PK_Summary PRIMARY KEY(InstanceID)
 );

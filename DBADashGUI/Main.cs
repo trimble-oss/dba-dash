@@ -47,6 +47,15 @@ namespace DBADashGUI
 
             /// <summary>With no instance, stay on the selected node (the group the Summary page shows) rather than moving up from it</summary>
             public bool GroupLevel = false;
+
+            /// <summary>
+            /// Open this system report (by qualified procedure name) in the tree instead of a tab: in the instance's Reports folder, or with no
+            /// instance, the Reports folder of the group the selected node is for.  See <see cref="SelectSystemReport"/>.
+            /// </summary>
+            public string SystemReport;
+
+            /// <summary>Open <see cref="SystemReport"/> in a window of its own (Ctrl+click), leaving the tree where it is</summary>
+            public bool NewWindow;
         }
 
         private void RefreshAllowedTabsForCurrentNode()
@@ -1115,6 +1124,42 @@ namespace DBADashGUI
             newNode.EnsureVisible();
             tv1.SelectedNode = newNode;
             return true;
+        }
+
+        /// <summary>
+        /// The report in the instance's Reports folder, or with no instance, the Reports folder of the group the selected node is for (the
+        /// root or a tag group).  See <see cref="SQLTreeItem.FindSystemReportNodeInScope"/>.
+        /// </summary>
+        private void SelectSystemReport(SQLTreeItem root, InstanceSelectedEventArgs e)
+        {
+            var instance = e.InstanceID > 0 ? root.FindInstance(e.InstanceID) : string.IsNullOrEmpty(e.Instance) ? null : root.FindInstance(e.Instance);
+            if (instance == null && (e.InstanceID > 0 || !string.IsNullOrEmpty(e.Instance)))
+            {
+                MessageBox.Show("Instance not found: " + (e.InstanceID > 0 ? e.InstanceID.ToString() : e.Instance), "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            // An instance's Reports folder is added when it's expanded
+            var wasExpanded = instance?.IsExpanded ?? true;
+            instance?.Expand();
+            var reportNode = (instance ?? root).FindSystemReportNodeInScope(e.SystemReport);
+            if (reportNode == null)
+            {
+                MessageBox.Show("Report not found in the tree.  You might not have access to it, or it might be hidden by its visibility rules.",
+                    "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (e.NewWindow)
+            {
+                if (!wasExpanded) instance.Collapse();
+                // The node's context, as the report tab would get it: its instances, and the report as it's been configured.  The copy is
+                // made through JSON, which doesn't keep what a system report sets in code (its procedure), so it gets the report itself.
+                var context = reportNode.Context.DeepCopy();
+                context.Report = reportNode.Context.Report;
+                new CustomReportViewer { Context = context }.Show();
+                return;
+            }
+            reportNode.EnsureVisible();
+            tv1.SelectedNode = reportNode;
         }
 
         private static void UpdateReportNameInTreeView(TreeNodeCollection nodes)
@@ -2871,6 +2916,11 @@ namespace DBADashGUI
         public async void Instance_Selected(object sender, InstanceSelectedEventArgs e)
         {
             var root = e.SearchFromRoot ? tv1.Nodes[0].AsSQLTreeItem() : tv1.SelectedSQLTreeItem();
+            if (e.SystemReport != null)
+            {
+                SelectSystemReport(root, e);
+                return;
+            }
 
             SQLTreeItem nInstance;
 

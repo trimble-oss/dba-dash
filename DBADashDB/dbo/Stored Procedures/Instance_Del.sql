@@ -535,6 +535,9 @@ BEGIN
 	DELETE dbo.ServerServices
 	WHERE InstanceID = @InstanceID
 
+	DELETE dbo.TLSCertificate
+	WHERE InstanceID = @InstanceID
+
 	DELETE CTK 
 	FROM Alert.CustomThreadKey CTK
 	WHERE EXISTS(

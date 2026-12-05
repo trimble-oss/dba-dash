@@ -28,6 +28,9 @@ namespace DBADashGUI.AgentJobs
         /// <summary>A link into the app was clicked.  The link isn't followed in the control; the handler gets the whole link</summary>
         public event Action<string> AppLinkRequested;
 
+        /// <summary>True while <see cref="AppLinkRequested"/> is raised for a link opened as a new window (Ctrl+click, Shift+click or middle click)</summary>
+        public bool AppLinkInNewWindow { get; private set; }
+
         public Microsoft.Web.WebView2.WinForms.WebView2 WebView2 { get; private set; }
 
         /// <summary>
@@ -48,6 +51,7 @@ namespace DBADashGUI.AgentJobs
             if (!_navigationHandlerAttached)
             {
                 WebView2.CoreWebView2.NavigationStarting += CoreWebView2_NavigationStarting;
+                WebView2.CoreWebView2.NewWindowRequested += CoreWebView2_NewWindowRequested;
                 _navigationHandlerAttached = true;
             }
             pnlWebView2Required.Visible = false;
@@ -73,10 +77,32 @@ namespace DBADashGUI.AgentJobs
             }
 
             e.Cancel = true;
+            OpenLink(uri, false);
+        }
 
+        /// <summary>
+        /// A link opened as a new window, or by target="_blank".  It never gets a window of its own (a browser window the navigation rules
+        /// above don't apply to); it's opened the same way as a click, as a new window where it's a link into the app.
+        /// </summary>
+        private void CoreWebView2_NewWindowRequested(object sender, Microsoft.Web.WebView2.Core.CoreWebView2NewWindowRequestedEventArgs e)
+        {
+            e.Handled = true;
+            OpenLink(e.Uri ?? string.Empty, true);
+        }
+
+        private void OpenLink(string uri, bool newWindow)
+        {
             if (uri.StartsWith(AppLinkScheme + ":", StringComparison.OrdinalIgnoreCase))
             {
-                AppLinkRequested?.Invoke(uri);
+                AppLinkInNewWindow = newWindow;
+                try
+                {
+                    AppLinkRequested?.Invoke(uri);
+                }
+                finally
+                {
+                    AppLinkInNewWindow = false;
+                }
                 return;
             }
 

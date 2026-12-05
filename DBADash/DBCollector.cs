@@ -98,7 +98,8 @@ namespace DBADash
         LatchStats,
         SpinlockStats,
         ServiceBroker,
-        ElasticJobs
+        ElasticJobs,
+        TLSCertificate
     }
 
     public enum HostPlatform
@@ -1248,6 +1249,11 @@ namespace DBADash
             {
                 return false;
             }
+            else if (collectionType == CollectionType.TLSCertificate && (engineEdition == DatabaseEngineEdition.SqlManagedInstance || SQLVersion.Major < 10))
+            {
+                // Microsoft manages the certificate of a managed instance.  CONNECTIONPROPERTY was added in SQL 2008.
+                return false;
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 // Azure only (see above).  The job database of an elastic job agent is an ordinary Azure SQL database
@@ -2040,6 +2046,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             else if (collectionType == CollectionType.InstanceMetadata)
             {
                 await CollectInstanceMetadataAsync();
+            }
+            else if (collectionType == CollectionType.TLSCertificate)
+            {
+                Data.Tables.Add(await TLSCertificateCollector.CollectAsync(ConnectionString, collectionType.GetCommandTimeout(), activeMeter));
             }
             else
             {

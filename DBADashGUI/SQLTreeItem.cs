@@ -788,15 +788,33 @@ namespace DBADashGUI
         }
 
         /// <summary>Find the node for a report under this top level Reports folder</summary>
-        public SQLTreeItem FindReportNode(CustomReport report) => FindReportNode(Nodes, report);
+        public SQLTreeItem FindReportNode(CustomReport report) => FindReportNode(Nodes, r => ReferenceEquals(r, report));
 
-        private static SQLTreeItem FindReportNode(TreeNodeCollection nodes, CustomReport report)
+        private static SQLTreeItem FindReportNode(TreeNodeCollection nodes, Func<CustomReport, bool> match)
         {
             foreach (var node in nodes.OfType<SQLTreeItem>())
             {
-                if (ReferenceEquals(node.Report, report)) return node;
+                if (node.Report != null && match(node.Report)) return node;
                 if (node.Type != TreeType.ReportsFolder) continue;
-                var found = FindReportNode(node.Nodes, report);
+                var found = FindReportNode(node.Nodes, match);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The node for a system report in the Reports folder of this node, or of the nearest node above it that has the report (where it's
+        /// hidden by its visibility rules here, say).  Sub folders are searched, so it's found where the report has been moved.  Null if the
+        /// report isn't in the tree (no access).  An instance's Reports folder is only there once it's been expanded.
+        /// </summary>
+        public SQLTreeItem FindSystemReportNodeInScope(string qualifiedProcedureName)
+        {
+            bool Match(CustomReport r) => r is SystemReport && string.Equals(r.QualifiedProcedureName, qualifiedProcedureName, StringComparison.OrdinalIgnoreCase);
+            for (var node = this; node != null; node = node.SQLTreeItemParent)
+            {
+                var found = node.Nodes.OfType<SQLTreeItem>().Where(n => n.IsReportsRoot)
+                    .Select(reports => FindReportNode(reports.Nodes, Match))
+                    .FirstOrDefault(n => n != null);
                 if (found != null) return found;
             }
             return null;
