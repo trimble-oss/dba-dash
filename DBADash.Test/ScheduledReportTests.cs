@@ -252,6 +252,69 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void Email_OfChartsAttachesTheirRows()
+        {
+            var content = RenderCharts(ChartLayout(), new ScheduledReportOptions { AttachExcel = true });
+
+            Assert.IsFalse(content.HtmlBody.Contains("dr-grid\""));
+            using var workbook = new XLWorkbook(new MemoryStream(content.Attachments.Single().Content));
+            Assert.AreEqual(49, workbook.Worksheets.Single().LastRowUsed()!.RowNumber());
+        }
+
+        [TestMethod]
+        public void Email_AttachesResultsOnlyThereForACharts()
+        {
+            var ds = new DataSet();
+            ds.Tables.Add(Table());
+            ds.Tables.Add(Table());
+            var layout = Layout();
+            layout.Results[1] = new ReportResultLayout { Name = "Chart data", ShowWithAllResults = false };
+            var config = new DailyReportConfig { ReportName = "Space", TimeZone = "UTC" };
+            var content = ScheduledReportRenderer.Render(config, new ScheduledReportOptions { AttachExcel = true }, ReportLayout.FromJson(layout.ToJson()), ds, Now, false, false);
+
+            Assert.AreEqual("Space: 3 rows", content.Subject, "The email shows the first result only");
+            using var workbook = new XLWorkbook(new MemoryStream(content.Attachments.Single().Content));
+            CollectionAssert.AreEqual(new[] { "Space", "Chart data" }, workbook.Worksheets.Select(w => w.Name).ToArray());
+        }
+
+        [TestMethod]
+        public void Highlighting_ReadsValuesInTheCultureOfTheApp()
+        {
+            var previous = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                // A service in the US, for an app in Germany
+                System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("en-US");
+                var rule = new ReportHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.GreaterThan, Value1 = "0,9", Culture = "de-DE" };
+                rule = ReportLayout.FromJson(new ReportLayout { Results = { [0] = new ReportResultLayout { Columns = { ["A"] = new ReportColumnLayout { Highlighting = new ReportHighlighting { Rules = { rule } } } } } } }.ToJson())
+                    .Results[0].Columns["A"].Highlighting.Rules.Single();
+                Assert.IsTrue(rule.IsMet(0.95m));
+                Assert.IsFalse(rule.IsMet(0.5m));
+
+                var dates = new ReportHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.LessThan, Value1 = "01/02/2026", Culture = "en-GB" };
+                Assert.IsTrue(dates.IsMet(new DateTime(2026, 1, 31)), "1 February, not 2 January");
+
+                // The cell's number is read without its text, which would be 0,95 in Germany
+                System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Assert.IsTrue(new ReportHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.GreaterThan, Value1 = "0.9", Culture = "en-US" }.IsMet(0.95m));
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = previous;
+            }
+        }
+
+        [TestMethod]
+        public void DBOptions_HistoryHasNoCellsOfItsOwn()
+        {
+            var history = new DataTable();
+            history.Columns.Add("database_id", typeof(int));
+            history.Columns.Add("OldValue");
+            history.Rows.Add(4, "1");
+            Assert.AreEqual(0, SystemReportCells.GetDBOption(history.Rows[0]).Count);
+        }
+
+        [TestMethod]
         [DataRow(false, false)]
         [DataRow(true, true)]
         public void Email_WithoutChartsHasTheTables(bool includeCharts, bool plainTextOnly)

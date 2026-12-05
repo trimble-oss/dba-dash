@@ -1,6 +1,7 @@
 using DBADashSharedGUI;
 using Newtonsoft.Json;
 using System;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace DBADash.Reports
@@ -25,10 +26,30 @@ namespace DBADash.Reports
             }
         }
 
-        private bool value1IsNumeric;
-        private bool value2IsNumeric;
-        private bool value1IsDateTime;
-        private bool value2IsDateTime;
+        /// <summary>A rule's value as a number or date, read in <see cref="ValueCulture"/></summary>
+        private readonly record struct ParsedValue(bool IsNumeric, decimal Number, bool IsDateTime, DateTime DateTime);
+
+        private ParsedValue? parsed1;
+        private ParsedValue? parsed2;
+        private ParsedValue Parsed1 => parsed1 ??= Parse(value1String);
+        private ParsedValue Parsed2 => parsed2 ??= Parse(value2String);
+
+        /// <summary>The culture a number or date in the rule's values was written in: the user's, unless the rule says where it came from</summary>
+        protected virtual CultureInfo ValueCulture => CultureInfo.CurrentCulture;
+
+        /// <summary>Reads the values again, after <see cref="ValueCulture"/> changes</summary>
+        protected void ResetParsedValues()
+        {
+            parsed1 = null;
+            parsed2 = null;
+        }
+
+        private ParsedValue Parse(string value)
+        {
+            var isNumeric = decimal.TryParse(value, NumberStyles.Number, ValueCulture, out var number);
+            var isDateTime = DateTime.TryParse(value, ValueCulture, DateTimeStyles.None, out var dateTime);
+            return new ParsedValue(isNumeric, number, isDateTime, dateTime);
+        }
 
         /// <summary>
         /// Value associated with the condition.  Used for all conditions except IsNull, IsNotNull, and All.
@@ -38,9 +59,8 @@ namespace DBADash.Reports
             get => ShouldValue1BeNull ? null : value1String;
             set
             {
-                value1IsNumeric = decimal.TryParse(value, out value1Decimal);
-                value1IsDateTime = DateTime.TryParse(value, out value1DateTime);
                 value1String = value;
+                parsed1 = null;
             }
         }
 
@@ -52,9 +72,8 @@ namespace DBADash.Reports
             get => ShouldValue2BeNull ? null : value2String;
             set
             {
-                value2IsNumeric = decimal.TryParse(value, out value2Decimal);
-                value2IsDateTime = DateTime.TryParse(value, out value2DateTime);
                 value2String = value;
+                parsed2 = null;
             }
         }
 
@@ -68,10 +87,6 @@ namespace DBADash.Reports
 
         private string value1String;
         private string value2String;
-        private decimal value1Decimal;
-        private decimal value2Decimal;
-        private DateTime value1DateTime;
-        private DateTime value2DateTime;
 
         private bool ShouldValue1BeNull => ConditionType is ConditionTypes.IsNull or ConditionTypes.IsNotNull or ConditionTypes.All;
 
@@ -132,7 +147,7 @@ namespace DBADash.Reports
                     return Value1 != null;
 
                 case ConditionTypes.Between:
-                    return Value1 != null && Value2 != null && (string.Compare(Value2, Value1, StringComparison) > 0 || value1IsDateTime && value2IsDateTime && value2DateTime > value1DateTime || value2IsNumeric && value1IsNumeric && value2Decimal > value1Decimal);
+                    return Value1 != null && Value2 != null && (string.Compare(Value2, Value1, StringComparison) > 0 || Parsed1.IsDateTime && Parsed2.IsDateTime && Parsed2.DateTime > Parsed1.DateTime || Parsed2.IsNumeric && Parsed1.IsNumeric && Parsed2.Number > Parsed1.Number);
 
                 default:
                     throw new ArgumentOutOfRangeException();
@@ -173,13 +188,12 @@ namespace DBADash.Reports
                 case ConditionTypes.LessThanOrEqual:
                 case ConditionTypes.Between:
                 default:
-                    if (value.GetType().IsNumericType() &&
-                        decimal.TryParse(value.DBNullToNull()?.ToString(), out var cellValueDecimal) && value1IsNumeric)
+                    if (Parsed1.IsNumeric && TryGetNumber(value, out var cellValueDecimal))
                     {
                         // Do a numeric comparision is cell is numeric and condition is numeric
                         return CheckConditionNumeric(cellValueDecimal);
                     }
-                    else if (value is DateTime && value1IsDateTime)
+                    else if (value is DateTime && Parsed1.IsDateTime)
                     {
                         // Do a date comparision is cell is date and condition is date
                         if (value is DateTime cellValueDateTime)
@@ -197,6 +211,22 @@ namespace DBADash.Reports
             }
         }
 
+        /// <summary>The number in a cell.  Read from the value rather than its text, which depends on the culture</summary>
+        private static bool TryGetNumber(object value, out decimal number)
+        {
+            number = 0;
+            if (value == null || !value.GetType().IsNumericType()) return false;
+            try
+            {
+                number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// Evaluates if the condition is met for the given value that is DateTime.
         /// </summary>
@@ -206,12 +236,12 @@ namespace DBADash.Reports
         {
             return ConditionType switch
             {
-                ConditionTypes.Equals => cellValue == value1DateTime,
-                ConditionTypes.GreaterThan => cellValue > value1DateTime,
-                ConditionTypes.GreaterThanOrEqual => cellValue >= value1DateTime,
-                ConditionTypes.LessThan => cellValue < value1DateTime,
-                ConditionTypes.LessThanOrEqual => cellValue <= value1DateTime,
-                ConditionTypes.Between => cellValue >= value1DateTime && cellValue <= value2DateTime,
+                ConditionTypes.Equals => cellValue == Parsed1.DateTime,
+                ConditionTypes.GreaterThan => cellValue > Parsed1.DateTime,
+                ConditionTypes.GreaterThanOrEqual => cellValue >= Parsed1.DateTime,
+                ConditionTypes.LessThan => cellValue < Parsed1.DateTime,
+                ConditionTypes.LessThanOrEqual => cellValue <= Parsed1.DateTime,
+                ConditionTypes.Between => cellValue >= Parsed1.DateTime && cellValue <= Parsed2.DateTime,
                 _ => false
             };
         }
@@ -226,12 +256,12 @@ namespace DBADash.Reports
         {
             return ConditionType switch
             {
-                ConditionTypes.Equals => cellValue == value1Decimal,
-                ConditionTypes.GreaterThan => cellValue > value1Decimal,
-                ConditionTypes.GreaterThanOrEqual => cellValue >= value1Decimal,
-                ConditionTypes.LessThan => cellValue < value1Decimal,
-                ConditionTypes.LessThanOrEqual => cellValue <= value1Decimal,
-                ConditionTypes.Between => cellValue >= value1Decimal && cellValue <= value2Decimal,
+                ConditionTypes.Equals => cellValue == Parsed1.Number,
+                ConditionTypes.GreaterThan => cellValue > Parsed1.Number,
+                ConditionTypes.GreaterThanOrEqual => cellValue >= Parsed1.Number,
+                ConditionTypes.LessThan => cellValue < Parsed1.Number,
+                ConditionTypes.LessThanOrEqual => cellValue <= Parsed1.Number,
+                ConditionTypes.Between => cellValue >= Parsed1.Number && cellValue <= Parsed2.Number,
                 _ => false
             };
         }

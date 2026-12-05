@@ -5,6 +5,7 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 
 namespace DBADash.Reports
@@ -117,6 +118,35 @@ namespace DBADash.Reports
         public Color ForeColor { get; set; }
         public bool Bold { get; set; }
         public int? Status { get; set; }
+
+        private string culture;
+
+        /// <summary>The culture of the app the rule was saved from: a number or date in its values is read as the app reads it, whatever the service's culture</summary>
+        public string Culture
+        {
+            get => culture;
+            set
+            {
+                culture = value;
+                ResetParsedValues();
+            }
+        }
+
+        protected override CultureInfo ValueCulture
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(culture)) return CultureInfo.CurrentCulture;
+                try
+                {
+                    return CultureInfo.GetCultureInfo(culture);
+                }
+                catch (CultureNotFoundException)
+                {
+                    return CultureInfo.CurrentCulture;
+                }
+            }
+        }
 
         public ReportCellStyle GetStyle()
         {
