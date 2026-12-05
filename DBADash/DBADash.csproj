@@ -48,6 +48,7 @@
     <EmbeddedResource Include="WeakPasswordsDefault.txt" />
     <EmbeddedResource Include="SQL\SQLMissingIndexes.sql" />
     <EmbeddedResource Include="SQL\SQLIndexDefinitions.sql" />
+    <EmbeddedResource Include="SQL\SQLIndexUsage.sql" />
     <EmbeddedResource Include="SQL\SQLElasticJobs.sql" />
     <EmbeddedResource Include="SQL\SQLAvailableCounters.sql" />
     <EmbeddedResource Include="SQL\SQLAvailableProcs.sql" />

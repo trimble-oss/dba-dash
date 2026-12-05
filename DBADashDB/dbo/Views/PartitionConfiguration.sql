@@ -61,6 +61,7 @@ VALUES -- Daily Partitions
 	('dbo','IdentityColumnsHistory','m',3,CAST(1 AS BIT)),
 	('dbo','TableSize','m',3,CAST(1 AS BIT)),
 	('dbo','MissingIndexStatsDaily','m',3,CAST(1 AS BIT)),
+	('dbo','IndexUsageDaily','m',3,CAST(1 AS BIT)),
 	('dbo','AvailabilityGroupHealthEvents','m',3,CAST(1 AS BIT)),
 	('dbo','CollectionRuns_60MIN','m',3,CAST(1 AS BIT))
 	) T(SchemaName,TableName,PeriodType,PeriodCount,IsSystem)

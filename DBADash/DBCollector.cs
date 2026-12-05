@@ -102,7 +102,8 @@ namespace DBADash
         TLSCertificate,
         SecurityConfig,
         MissingIndexes,
-        IndexDefinitions
+        IndexDefinitions,
+        IndexUsage
     }
 
     public enum HostPlatform
@@ -148,7 +149,7 @@ namespace DBADash
             = new(StringComparer.OrdinalIgnoreCase);
 
         private string computerName;
-        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs, CollectionType.MissingIndexes, CollectionType.IndexDefinitions };
+        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs, CollectionType.MissingIndexes, CollectionType.IndexDefinitions, CollectionType.IndexUsage };
         private readonly CollectionType[] azureOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceGovernance, CollectionType.ElasticJobs };
         private readonly CollectionType[] azureMasterOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats };
         public DBADashSource Source;
@@ -287,6 +288,12 @@ namespace DBADash
         /// runs; null sends them all.  Replaced by each IndexDefinitions collection.
         /// </summary>
         public IReadOnlyDictionary<string, IndexDefinitionsSent> IndexDefinitionsSent { get; set; }
+
+        /// <summary>
+        /// What the IndexUsage collection last sent - so only the rows that changed since are sent.  Held by the service between
+        /// runs; null sends every row.  Replaced by each IndexUsage collection.
+        /// </summary>
+        public IndexUsageSent IndexUsageSent { get; set; }
 
         /// <summary>
         /// Elastic job executions created since this time (UTC) are collected.  Held by the service between runs - null for the
@@ -1270,6 +1277,11 @@ namespace DBADash
                 // Filtered indexes (filter_definition) are SQL 2008 and later.  No user indexes in the Azure master database.
                 return !isAzureMasterDB && SQLVersion.Major >= 10;
             }
+            else if (collectionType == CollectionType.IndexUsage)
+            {
+                // sys.dm_os_sys_info.sqlserver_start_time is SQL 2008 and later.  No user indexes in the Azure master database.
+                return !isAzureMasterDB && SQLVersion.Major >= 10;
+            }
             else if (collectionType == CollectionType.SpinlockStats && SQLVersion.Major < 10)
             {
                 return false; // sys.dm_os_spinlock_stats was added in SQL 2008
@@ -2081,6 +2093,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             {
                 await CollectIndexDefinitionsAsync();
             }
+            else if (collectionType == CollectionType.IndexUsage)
+            {
+                await CollectIndexUsageAsync();
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 await CollectElasticJobsAsync();
@@ -2738,6 +2754,35 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             }
             using var result = session.InvokeMethod(stdRegProv, method, parameters);
             return (Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters[outParameter]?.Value);
+        }
+
+        /// <summary>
+        /// How often each index has been read and written - one instance wide query (SQLIndexUsage.sql).  The rows of the
+        /// databases the connection's IndexDatabases leaves out, and those not used since the previous collection, are removed
+        /// here - see <see cref="IndexUsageTables.Apply"/>.  The repository diffs the cumulative counters (dbo.IndexUsage_Upd).
+        /// </summary>
+        private async Task CollectIndexUsageAsync()
+        {
+            await using var cn = new SqlConnection(ConnectionString);
+            await using var cmd = new SqlCommand(SqlStrings.IndexUsage, cn) { CommandTimeout = CollectionType.IndexUsage.GetCommandTimeout() };
+            using var da = new SqlDataAdapter(cmd);
+            await cn.OpenAsync();
+            await using var usage = await MeasureAsync(cn);
+            var ds = new DataSet();
+            da.Fill(ds);
+            if (ds.Tables.Count != IndexUsageTables.TableNames.Length)
+            {
+                throw new Exception($"Index usage collection returned {ds.Tables.Count} result sets.  Expected {IndexUsageTables.TableNames.Length}.");
+            }
+
+            IndexUsageSent = IndexUsageTables.Apply(ds.Tables[0], ds.Tables[1], ds.Tables[2], DatabaseNameFilter.Parse(Source.IndexDatabases), IndexUsageSent);
+            for (var i = 0; i < IndexUsageTables.TableNames.Length; i++)
+            {
+                var dt = ds.Tables[0];
+                ds.Tables.Remove(dt);
+                dt.TableName = IndexUsageTables.TableNames[i];
+                AddDT(dt);
+            }
         }
 
         /// <summary>

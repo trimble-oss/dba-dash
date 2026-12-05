@@ -1,0 +1,3 @@
+CREATE PARTITION SCHEME [PS_IndexUsageDaily]
+    AS PARTITION [PF_IndexUsageDaily]
+    ALL TO ([PRIMARY])

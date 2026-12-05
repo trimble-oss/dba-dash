@@ -120,6 +120,7 @@ namespace DBADash
                 { CollectionType.MissingIndexes, 120 },
                 /* For each database the collection visits, not the whole run - see IndexDefinitionLimits */
                 { CollectionType.IndexDefinitions, 60 },
+                { CollectionType.IndexUsage, 120 },
                 { CollectionType.ElasticJobs, 120 },
                 // Set timeouts for hourly schedules to 120, and midnight and elevenPM schedules to 300
                 { CollectionType.ServerProperties, 120 },

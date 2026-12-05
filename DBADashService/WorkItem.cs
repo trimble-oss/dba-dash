@@ -110,6 +110,7 @@ namespace DBADashService
                     collector.ElasticJobsDefinitionsHash = State.ElasticJobsDefinitionsHash;
                     collector.ElasticJobsDefinitionsSentUtc = State.ElasticJobsDefinitionsSentUtc;
                     collector.IndexDefinitionsSent = State.IndexDefinitionsSent;
+                    collector.IndexUsageSent = State.IndexUsageSent;
                     collector.IsExtendedEventsNotSupportedException = State.IsExtendedEventsNotSupportedException;
                     collector.FailedLoginsBackfillMinutes = config.FailedLoginsBackfillMinutes ??
                         CollectionConfig.DefaultFailedLoginsBackfillMinutes;
@@ -196,6 +197,11 @@ namespace DBADashService
                         if (collector.Data.Tables.Contains(IndexDefinitionTables.DatabasesTableName))
                         {
                             State.IndexDefinitionsSent = collector.IndexDefinitionsSent;
+                        }
+                        // And the index usage: rows not sent are the ones unchanged since the last collection written
+                        if (collector.Data.Tables.Contains(IndexUsageTables.CollectionTableName))
+                        {
+                            State.IndexUsageSent = collector.IndexUsageSent;
                         }
                         written = true;
                     }

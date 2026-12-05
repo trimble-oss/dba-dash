@@ -27,6 +27,7 @@ namespace DBADashGUI.CustomReports
             Add(TableSizeHistoryReport.Instance);
             Add(TableSizeReport.Instance);
             Add(TLSCertificateReport.Instance);
+            Add(UnusedIndexesReport.Instance);
         }
     }
 }
