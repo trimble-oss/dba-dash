@@ -5,4 +5,4 @@
 	CONSTRAINT FK_InstanceIDsTags_Instances FOREIGN KEY(InstanceID) REFERENCES dbo.Instances(InstanceID)
 )
 GO
-CREATE UNIQUE NONCLUSTERED INDEX InstanceIDsTags_TagID_InstanceID ON InstanceIDsTags(InstanceID,TagID)
+CREATE UNIQUE NONCLUSTERED INDEX InstanceIDsTags_TagID_InstanceID ON InstanceIDsTags(TagID,InstanceID)
