@@ -100,6 +100,8 @@ namespace DBADashService
                             {CollectionType.SpinlockStats, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
                             /* Service Broker monitoring - enable where Service Broker is in use.  every5min is the suggested schedule. */
                             {CollectionType.ServiceBroker, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
+                            /* Missing index suggestions from the DMVs - enable to track what the workload wants over time.  every1hour is the suggested schedule. */
+                            {CollectionType.MissingIndexes, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
 
                             {CollectionType.ScheduleInfo, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = true} },
         };

@@ -131,7 +131,7 @@ namespace DBADash.Reports
             "dbo.DatabaseExtendedPropertiesHistory_Get", "dbo.DatabaseFinder_Get", "dbo.DBFilesReport_Get", "dbo.DBOptionsDetail_Get", "dbo.DBOptionsSummary_Get",
             "dbo.DBSpace_Get", "dbo.DeadlockCharts_Get", "dbo.DeadlockSummary_Get", "dbo.DeletedDatabases_Get", "dbo.DeletedInstances_Get", "dbo.DrivesReport_Get",
             "dbo.ElasticJobHistory_Get", "dbo.ElasticJobsReport_Get", "dbo.ElasticJobSteps_Get", "dbo.FailedLogins_Get", "dbo.FlushPlanLog_Get",
-            "dbo.IdentityColumnsReport_Get", "dbo.JobHistory_Get", "dbo.KillSessionLog_Get", "dbo.LastBackup_Get", "dbo.LastGoodCheckDBReport_Get", "dbo.LatchStats_Get",
+            "dbo.IdentityColumnsReport_Get", "dbo.JobHistory_Get", "dbo.KillSessionLog_Get", "dbo.LastBackup_Get", "dbo.LastGoodCheckDBReport_Get", "dbo.LatchStats_Get", "dbo.MissingIndexes_Get",
             "dbo.LogShippingReport_Get", "dbo.NewDatabases_Get", "dbo.OfflineInstances_Get", "dbo.OSLoadedModulesReport_Get", "dbo.OSLoadedModuleSummaryReport_Get",
             "dbo.QueryStats_Get", "dbo.QueryStatsCharts_Get", "dbo.RunningJobsReport_Get", "dbo.SecurityCheckReport_Get", "dbo.ServerRoleMembers_Get", "dbo.ServerServices_Get",
             "dbo.ServiceBrokerReport_Get", "dbo.ServiceStats_Get", "dbo.SpinlockStats_Get", "dbo.SQLLoginPasswordAge_Get", "dbo.SQLPatchingReport_Get", "dbo.TableSize_Get",

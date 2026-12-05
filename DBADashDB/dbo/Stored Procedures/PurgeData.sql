@@ -122,6 +122,16 @@ IF @@ROWCOUNT =1 OR @Force=1
 BEGIN
 	/*	Statements first: a statement that has aged out is what releases its text to be purged below, so
 		running these the other way round would leave the text behind for a day. */
+	/*	Missing index statistics first: a suggestion they no longer hold is released for dbo.PurgeQueryStatements to
+		remove, once no plan wants it either.  Kept as long as their daily history. */
+	PRINT 'Cleanup MissingIndexStats'
+	DECLARE @MissingIndexDays INT
+	SELECT @MissingIndexDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 90)
+	FROM dbo.DataRetention
+	WHERE SchemaName = 'dbo'
+	AND TableName = 'MissingIndexStatsDaily'
+	EXEC dbo.MissingIndexStats_Del @DaysToKeep = @MissingIndexDays
+
 	PRINT 'Cleanup QueryStatements'
 	EXEC dbo.PurgeQueryStatements
 

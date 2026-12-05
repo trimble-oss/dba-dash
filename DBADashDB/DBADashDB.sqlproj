@@ -510,6 +510,16 @@
     <Build Include="dbo\User Defined Types\QueryStatsPlan.sql" />
     <Build Include="dbo\Tables\MissingIndexes.sql" />
     <Build Include="dbo\Tables\QueryStatsPlanMissingIndexes.sql" />
+    <Build Include="dbo\Tables\MissingIndexStats.sql" />
+    <Build Include="dbo\Tables\MissingIndexStatsDaily.sql" />
+    <Build Include="dbo\Tables\MissingIndexQueries.sql" />
+    <Build Include="dbo\User Defined Types\MissingIndexStats.sql" />
+    <Build Include="dbo\User Defined Types\MissingIndexQueries.sql" />
+    <Build Include="dbo\Stored Procedures\MissingIndexStats_Upd.sql" />
+    <Build Include="dbo\Stored Procedures\MissingIndexStats_Del.sql" />
+    <Build Include="dbo\Stored Procedures\MissingIndexes_Get.sql" />
+    <Build Include="Storage\PF_MissingIndexStatsDaily.sql" />
+    <Build Include="Storage\PS_MissingIndexStatsDaily.sql" />
     <Build Include="dbo\Tables\ObjectExecutionStats.sql" />
     <Build Include="Storage\PF_ObjectExecutionStats.sql" />
     <Build Include="Storage\PS_ObjectExecutionStats.sql" />

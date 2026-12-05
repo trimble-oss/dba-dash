@@ -1335,6 +1335,7 @@ FROM (VALUES('dbo','ObjectExecutionStats',120),
 				('dbo','ServiceBrokerQueueHistory',90),
 				('dbo','ServiceBrokerStats',180),
 				('dbo','ServiceBrokerDatabaseStats',90),
+				('dbo','MissingIndexStatsDaily',90),
 				/* Elastic job executions - a row for each step against each target, so more rows than SQL Agent job history.  More than the
 				   7 days the collection goes back to after a service restart - ElasticJobs_Upd won't add executions older than this, as
 				   they would be counted in the stats again. */

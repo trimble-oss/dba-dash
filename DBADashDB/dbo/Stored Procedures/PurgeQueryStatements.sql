@@ -63,7 +63,9 @@ END
 
 /*
     Missing index suggestions no plan wants any more, whatever the retention: a plan read again replaces its
-    suggestions, so these are left behind even when every statement is kept.  A day old at least: one stored by an
+    suggestions, so these are left behind even when every statement is kept.  Nor the MissingIndexes collection: its
+    statistics hold a suggestion until they age out - see dbo.MissingIndexStats_Del, which keeps them while the
+    suggestion has daily history, so that history needs no check of its own here.  A day old at least: one stored by an
     import that has not committed yet has no plan referring to it, as far as this can see.  An import can still
     take up an old one in the moment between this finding it unused and deleting it - the foreign key then stops
     the delete, which is left for the next purge rather than failing this one.
@@ -76,6 +78,14 @@ BEGIN TRY
                     FROM dbo.QueryStatsPlanMissingIndexes MI
                     WHERE MI.InstanceID = M.InstanceID
                     AND MI.MissingIndexID = M.MissingIndexID)
+    AND NOT EXISTS (SELECT 1
+                    FROM dbo.MissingIndexStats S
+                    WHERE S.InstanceID = M.InstanceID
+                    AND S.MissingIndexID = M.MissingIndexID)
+    AND NOT EXISTS (SELECT 1
+                    FROM dbo.MissingIndexQueries Q
+                    WHERE Q.InstanceID = M.InstanceID
+                    AND Q.MissingIndexID = M.MissingIndexID)
 END TRY
 BEGIN CATCH
     IF ERROR_NUMBER() <> 547

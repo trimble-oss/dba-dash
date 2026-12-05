@@ -100,7 +100,8 @@ namespace DBADash
         ServiceBroker,
         ElasticJobs,
         TLSCertificate,
-        SecurityConfig
+        SecurityConfig,
+        MissingIndexes
     }
 
     public enum HostPlatform
@@ -146,7 +147,7 @@ namespace DBADash
             = new(StringComparer.OrdinalIgnoreCase);
 
         private string computerName;
-        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs };
+        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs, CollectionType.MissingIndexes };
         private readonly CollectionType[] azureOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceGovernance, CollectionType.ElasticJobs };
         private readonly CollectionType[] azureMasterOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats };
         public DBADashSource Source;
@@ -269,6 +270,12 @@ namespace DBADash
         /// Most databases the Service Broker collection will visit - see <see cref="CollectionConfig.ServiceBrokerMaxDatabases"/>.  0 is no limit.
         /// </summary>
         public int ServiceBrokerMaxDatabases { get; set; } = CollectionConfig.DefaultServiceBrokerMaxDatabases;
+
+        /// <summary>
+        /// The most queries kept for each missing index suggestion, by estimated benefit - on SQL 2019 and later, where the
+        /// optimizer records which queries wanted it.
+        /// </summary>
+        public int MissingIndexMaxQueriesPerIndex { get; set; } = 10;
 
         /// <summary>
         /// Elastic job executions created since this time (UTC) are collected.  Held by the service between runs - null for the
@@ -1242,6 +1249,11 @@ namespace DBADash
                 // += in the same script also fails the whole collection on SQL Server 2005.
                 return false;
             }
+            else if (collectionType == CollectionType.MissingIndexes)
+            {
+                // Instance wide DMVs - nothing to account for in the Azure master database.  SQL 2008 and later.
+                return !isAzureMasterDB && SQLVersion.Major >= 10;
+            }
             else if (collectionType == CollectionType.SpinlockStats && SQLVersion.Major < 10)
             {
                 return false; // sys.dm_os_spinlock_stats was added in SQL 2008
@@ -2045,6 +2057,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             {
                 await CollectSecurityConfigAsync();
             }
+            else if (collectionType == CollectionType.MissingIndexes)
+            {
+                await CollectMissingIndexesAsync();
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 await CollectElasticJobsAsync();
@@ -2504,6 +2520,36 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 {
                     CollectSecurityConfigWMI(dt);
                 }
+                AddDT(dt);
+            }
+        }
+
+        /// <summary>
+        /// Missing index suggestions and their cumulative statistics - see <see cref="MissingIndexTables"/> for the table
+        /// names, which DBImporter keys off.  The DMVs are instance wide, so they are read whole and the database filter
+        /// (<see cref="DBADashSource.IndexDatabases"/>) applied here.
+        /// </summary>
+        private async Task CollectMissingIndexesAsync()
+        {
+            await using var cn = new SqlConnection(ConnectionString);
+            await using var cmd = new SqlCommand(SqlStrings.MissingIndexes, cn) { CommandTimeout = CollectionType.MissingIndexes.GetCommandTimeout() };
+            cmd.Parameters.AddWithValue("MaxQueriesPerIndex", MissingIndexMaxQueriesPerIndex);
+            using var da = new SqlDataAdapter(cmd);
+            await cn.OpenAsync();
+            await using var usage = await MeasureAsync(cn);
+            var ds = new DataSet();
+            da.Fill(ds);
+            if (ds.Tables.Count != MissingIndexTables.TableNames.Length)
+            {
+                throw new Exception($"Missing indexes collection returned {ds.Tables.Count} result sets.  Expected {MissingIndexTables.TableNames.Length}.");
+            }
+
+            MissingIndexTables.ApplyFilter(ds.Tables[0], ds.Tables[1], DatabaseNameFilter.Parse(Source.IndexDatabases));
+            for (var i = 0; i < MissingIndexTables.TableNames.Length; i++)
+            {
+                var dt = ds.Tables[0];
+                ds.Tables.Remove(dt);
+                dt.TableName = MissingIndexTables.TableNames[i];
                 AddDT(dt);
             }
         }

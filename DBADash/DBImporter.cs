@@ -646,6 +646,11 @@ namespace DBADash
             {
                 await TryUpdateAsync(async _ => await UpdateSecurityConfigAsync(), CollectionType.SecurityConfig.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(MissingIndexTables.StatsTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateMissingIndexesAsync(data.Tables[MissingIndexTables.StatsTableName], data.Tables[MissingIndexTables.QueriesTableName],
+                    instanceID!.Value, snapshotDate, connectionString, CommandTimeout, activeMeter), CollectionType.MissingIndexes.ToString(), exceptions);
+            }
 
             // After everything else, so the runs of a collection whose data couldn't be imported are recorded as failures
             if (tablesInDataSet.Contains(CollectionRunsTable.TableName))
@@ -839,6 +844,30 @@ namespace DBADash
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             await cmd.ExecuteNonQueryWithTvpFallbackAsync();
+        }
+
+        /// <summary>
+        /// Imports the MissingIndexes collection: the suggestions and, on SQL 2019 and later, the queries that wanted them,
+        /// written together by dbo.MissingIndexStats_Upd.  The statistics are cumulative since the instance started and
+        /// are diffed in the repository against the previous collection.
+        ///
+        /// <para>Keyed on the suggestions table, sent for every collection that ran - empty where the instance has none,
+        /// which still marks what was there before as no longer suggested and advances the collection date.</para>
+        /// </summary>
+        public static async Task UpdateMissingIndexesAsync(DataTable stats, DataTable queries, int instanceID, DateTime snapshotDate,
+            string connectionString, int commandTimeout = 60, CollectionRunMeter meter = null)
+        {
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("dbo.MissingIndexStats_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, meter);
+
+            // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
+            if (stats is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.StatsTableName, stats);
+            if (queries is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.QueriesTableName, queries);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryAsync();
         }
 
         /// <summary>

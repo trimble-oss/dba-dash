@@ -422,6 +422,9 @@ BEGIN
 	/* Before dbo.QueryStats_Del, which removes the statements these rows refer to */
 	EXEC dbo.QueryStats_60MIN_Del @InstanceID=@InstanceID,@DaysToKeep=0
 
+	/* Before dbo.QueryStats_Del, which removes the missing index suggestions these rows refer to */
+	EXEC dbo.MissingIndexStats_Del @InstanceID=@InstanceID,@DaysToKeep=0
+
 	/* Removes the statement dimension for the instance as well, since @DaysToKeep is 0 */
 	EXEC dbo.QueryStats_Del @InstanceID=@InstanceID,@DaysToKeep=0
 
