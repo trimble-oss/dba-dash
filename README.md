@@ -57,6 +57,7 @@ DBA Dash is a tool for SQL Server DBAs to assist with daily checks, performance 
   - Log Shipping
   - Mirroring
   - Identity Columns
+  - TLS certificate expiry
   - [Failed Logins](https://dbadash.com/docs/help/failed-logins/)
   - [OS Loaded Modules](https://dbadash.com/docs/help/os-loaded-modules/)
   - [Custom Checks](https://dbadash.com/docs/help/custom-checks/) and more

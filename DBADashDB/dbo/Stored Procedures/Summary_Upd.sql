@@ -373,7 +373,9 @@ SELECT I.InstanceID,
 	LS.LogShippingOKCount,
 	LS.LogShippingNACount,
 	LS.LogShippingMaxTotalTimeBehind,
-	LS.LogShippingNoRestoreCount
+	LS.LogShippingNoRestoreCount,
+	ISNULL(TLS.Status,3) AS TLSCertificateStatus,
+	LEFT(TLS.StatusDescription,500) AS TLSCertificateStatusDescription
 INTO #Summary
 FROM dbo.Instances I 
 OUTER APPLY(
@@ -418,6 +420,7 @@ LEFT JOIN #QueryStoreStatus QS ON QS.InstanceID = I.InstanceID
 LEFT JOIN #IdentityStatus Ident ON Ident.InstanceID = I.InstanceID
 LEFT JOIN #DatabaseStateStatus DBState ON I.InstanceID = DBState.InstanceID
 LEFT JOIN #ServiceBrokerStatus SB ON I.InstanceID = SB.InstanceID
+LEFT JOIN dbo.TLSCertificateInfo TLS ON I.InstanceID = TLS.InstanceID
 OUTER APPLY(
 			SELECT TOP(1)	FirstFail,
 							LastFail,
@@ -501,7 +504,9 @@ SELECT I.InstanceID,
 	NULL AS LogShippingOKCount,
 	NULL AS LogShippingNACount,
 	NULL AS LogShippingMaxTotalTimeBehind,
-	NULL AS LogShippingNoRestoreCount
+	NULL AS LogShippingNoRestoreCount,
+	3 AS TLSCertificateStatus,
+	NULL AS TLSCertificateStatusDescription
 FROM dbo.Instances I
 LEFT JOIN #CollectionErrorStatus errSummary  ON I.InstanceID = errSummary.InstanceID
 LEFT JOIN #CollectionHealth CH ON I.InstanceID = CH.InstanceID
@@ -605,7 +610,9 @@ INSERT INTO dbo.Summary(
 	LogShippingOKCount,
 	LogShippingNACount,
 	LogShippingMaxTotalTimeBehind,
-	LogShippingNoRestoreCount
+	LogShippingNoRestoreCount,
+	TLSCertificateStatus,
+	TLSCertificateStatusDescription
 )
 SELECT InstanceID,
 	Instance,
@@ -679,7 +686,9 @@ SELECT InstanceID,
 	LogShippingOKCount,
 	LogShippingNACount,
 	LogShippingMaxTotalTimeBehind,
-	LogShippingNoRestoreCount
+	LogShippingNoRestoreCount,
+	TLSCertificateStatus,
+	TLSCertificateStatusDescription
 FROM #Summary
 
 COMMIT

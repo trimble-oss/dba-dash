@@ -1,6 +1,7 @@
 ﻿using DBADash.DailyReport;
 using DBADashGUI.AgentJobs;
 using DBADashGUI.Checks;
+using DBADashGUI.CustomReports;
 using Humanizer;
 using Microsoft.Data.SqlClient;
 using System;
@@ -79,7 +80,19 @@ namespace DBADashGUI
                                                             { "JobStatus", Tabs.Jobs }, { "CollectionErrorStatus", Tabs.CollectionHealth}, { "AGStatus", Tabs.AG }, {"LastGoodCheckDBStatus", Tabs.LastGood}, {"SnapshotAgeStatus",Tabs.CollectionDates  },
                                                             {"MemoryDumpStatus", null}, {"UptimeStatus",null}, {"CorruptionStatus",null }, {"AlertStatus",Tabs.SQLAgentAlerts }, {"FileFreeSpaceStatus", Tabs.Files },
                                                             {"CustomCheckStatus",Tabs.CustomChecks  }, {"MirroringStatus",Tabs.Mirroring },{"ElasticPoolStorageStatus",Tabs.AzureSummary},{"PctMaxSizeStatus",Tabs.Files}, {"QueryStoreStatus",Tabs.QS },
-                                                            {"LogFreeSpaceStatus",Tabs.Files},{"DBMailStatus",null },{"IdentityStatus",Tabs.IdentityColumns }, {"IsAgentRunningStatus",null },{"DatabaseStateStatus",Tabs.DBOptions }, {"ServiceBrokerStatus",Tabs.ServiceBroker }};
+                                                            {"LogFreeSpaceStatus",Tabs.Files},{"DBMailStatus",null },{"IdentityStatus",Tabs.IdentityColumns }, {"IsAgentRunningStatus",null },{"DatabaseStateStatus",Tabs.DBOptions }, {"ServiceBrokerStatus",Tabs.ServiceBroker }, {"TLSCertificateStatus",null }};
+
+        /// <summary>Ctrl+click opens a report link in a new window</summary>
+        private static bool IsCtrlClick => ModifierKeys.HasFlag(Keys.Control);
+
+        /// <summary>
+        /// Columns that link to a system report in the tree rather than a tab: the instance's for an instance, and the group's from the test summary.
+        /// The report is found where it's been moved to.
+        /// </summary>
+        private static readonly Dictionary<string, string> systemReportMapping = new()
+        {
+            { "TLSCertificateStatus", TLSCertificateReport.Instance.QualifiedProcedureName }
+        };
 
         private void ResetStatusCols()
         {
@@ -87,7 +100,7 @@ namespace DBADashGUI
                                                             { "JobStatus", false }, { "CollectionErrorStatus", false }, { "AGStatus", false }, {"LastGoodCheckDBStatus",false}, {"SnapshotAgeStatus",false },
                                                             {"MemoryDumpStatus",false }, {"UptimeStatus",false }, {"CorruptionStatus",false }, {"AlertStatus",false }, {"FileFreeSpaceStatus",false },
                                                             {"CustomCheckStatus",false }, {"MirroringStatus",false },{"ElasticPoolStorageStatus",false},{"PctMaxSizeStatus",false}, {"QueryStoreStatus",false },
-                                                            {"LogFreeSpaceStatus",false },{"DBMailStatus",false },{"IdentityStatus",false },{"IsAgentRunningStatus",false },{"DatabaseStateStatus",false}, {"ServiceBrokerStatus",false}};
+                                                            {"LogFreeSpaceStatus",false },{"DBMailStatus",false },{"IdentityStatus",false },{"IsAgentRunningStatus",false },{"DatabaseStateStatus",false}, {"ServiceBrokerStatus",false}, {"TLSCertificateStatus",false}};
         }
 
         private Task<DataTable> GetSummaryAsync(bool forceRefresh, DateTime? forceRefreshDate)
@@ -442,11 +455,13 @@ namespace DBADashGUI
                 var DBMailStatus = Convert.ToString(row["DBMailStatusDescription"]);
                 dgvSummary.Rows[idx].Cells["DBMailStatus"].ToolTipText = DBMailStatus;
                 dgvSummary.Rows[idx].Cells["ServiceBrokerStatus"].ToolTipText = Convert.ToString(row["ServiceBrokerStatusDescription"]);
+                dgvSummary.Rows[idx].Cells["TLSCertificateStatus"].ToolTipText = Convert.ToString(row["TLSCertificateStatusDescription"]);
 
                 dgvSummary.Rows[idx].Cells["FullBackupStatus"].Value = isAzure ? "" : "View";
                 dgvSummary.Rows[idx].Cells["DiffBackupStatus"].Value = isAzure ? "" : "View";
                 dgvSummary.Rows[idx].Cells["LogBackupStatus"].Value = isAzure ? "" : "View";
                 dgvSummary.Rows[idx].Cells["DriveStatus"].Value = isAzure ? "" : "View";
+                dgvSummary.Rows[idx].Cells["TLSCertificateStatus"].Value = isAzure ? "" : "View";
                 // Azure: the status of elastic jobs, where a database on the server is the job database of an elastic job agent
                 var hasElasticJobStatus = isAzure && Convert.ToInt32(row["JobStatus"]) != 3;
                 dgvSummary.Rows[idx].Cells["JobStatus"].Value = !isAzure || hasElasticJobStatus ? "View" : "";
@@ -740,14 +755,25 @@ namespace DBADashGUI
         };
 
         /// <summary>
-        /// A link into the app for a report section: the tab for the section, on the instance (or the whole fleet when null), and the database
-        /// when the item is one.  Null when the section has no tab, so it isn't a link.
+        /// A link into the app for a report section: the tab for the section (or its system report in the tree), on the instance (or the whole
+        /// fleet when null), and the database when the item is one.  Null when the section has neither, so it isn't a link.
         /// </summary>
         private string ReportSectionLink(string section, string instance, string database)
         {
             Tabs? tab = ReportSectionTabs.TryGetValue(section, out var groupTab) ? groupTab : tabMapping.TryGetValue(section, out var columnTab) ? columnTab : null;
-            if (tab == null) return null;
-            var link = $"{WebView2Wrapper.AppLinkScheme}://open?tab={Uri.EscapeDataString(tab.Value.ToString())}";
+            string link;
+            if (systemReportMapping.TryGetValue(section, out var systemReport))
+            {
+                link = $"{WebView2Wrapper.AppLinkScheme}://open?report={Uri.EscapeDataString(systemReport)}";
+            }
+            else if (tab != null)
+            {
+                link = $"{WebView2Wrapper.AppLinkScheme}://open?tab={Uri.EscapeDataString(tab.Value.ToString())}";
+            }
+            else
+            {
+                return null;
+            }
             if (!string.IsNullOrEmpty(instance)) link += "&instance=" + Uri.EscapeDataString(instance);
             if (!string.IsNullOrEmpty(database)) link += "&database=" + Uri.EscapeDataString(database);
             return link;
@@ -757,9 +783,15 @@ namespace DBADashGUI
         private void ReportView_AppLinkRequested(string link)
         {
             var query = System.Web.HttpUtility.ParseQueryString(new Uri(link).Query);
+            var instance = query["instance"];
+            var systemReport = query["report"];
+            if (!string.IsNullOrEmpty(systemReport) && systemReportMapping.ContainsValue(systemReport))
+            {
+                Instance_Selected?.Invoke(this, new InstanceSelectedEventArgs() { Instance = instance, SystemReport = systemReport, NewWindow = reportView.AppLinkInNewWindow });
+                return;
+            }
             if (!Enum.TryParse(query["tab"], out Tabs tab)) return;
             // Links without an instance are for the group this page shows (the root, or a tag group): the tab's node under it, such as its HA/DR
-            var instance = query["instance"];
             Instance_Selected?.Invoke(this, new InstanceSelectedEventArgs() { Instance = instance, Database = query["database"], Tab = tab, GroupLevel = string.IsNullOrEmpty(instance) });
         }
 
@@ -826,6 +858,12 @@ namespace DBADashGUI
             {
                 ShowCorruptionViewer((string)row["InstanceGroupName"], (int)row["InstanceID"]);
             }
+            else if (systemReportMapping.TryGetValue(col, out var systemReport))
+            {
+                // Not checked for Azure DB
+                if (row["InstanceID"] == DBNull.Value) return;
+                Instance_Selected?.Invoke(this, new InstanceSelectedEventArgs() { InstanceID = (int)row["InstanceID"], SystemReport = systemReport, NewWindow = IsCtrlClick });
+            }
             else if (tab != null)
             {
                 Instance_Selected?.Invoke(this,
@@ -850,6 +888,7 @@ namespace DBADashGUI
             DBADashContext ctx = new() { RegularInstanceIDsWithHidden = new HashSet<int>() { instanceID }, InstanceID = instanceID, InstanceName = instance };
             ShowCorruptionViewer(ctx);
         }
+
 
         private void ShowCorruptionViewer(DBADashContext ctx)
         {
@@ -951,6 +990,11 @@ namespace DBADashGUI
             {
                 case 0 when test == CorruptionStatus.Name:
                     ShowCorruptionViewer(context);
+                    break;
+
+                // The report at the level of this summary: the instance's, or the group's (the root or a tag group)
+                case 0 when systemReportMapping.TryGetValue(test, out var systemReport):
+                    Instance_Selected?.Invoke(this, new InstanceSelectedEventArgs() { InstanceID = context.InstanceID, Instance = context.InstanceName, SystemReport = systemReport, NewWindow = IsCtrlClick });
                     break;
 
                 case 0 when !tab.HasValue:

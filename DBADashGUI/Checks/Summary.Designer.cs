@@ -71,6 +71,7 @@ namespace DBADashGUI
             IdentityStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             DatabaseStateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             ServiceBrokerStatus = new System.Windows.Forms.DataGridViewLinkColumn();
+            TLSCertificateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             UptimeStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             toolStrip1 = new System.Windows.Forms.ToolStrip();
             tsRefresh = new System.Windows.Forms.ToolStripButton();
@@ -140,7 +141,7 @@ namespace DBADashGUI
             dataGridViewCellStyle1.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
             dgvSummary.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle1;
             dgvSummary.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, UptimeStatus });
+            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, TLSCertificateStatus, UptimeStatus });
             dataGridViewCellStyle7.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
             dataGridViewCellStyle7.BackColor = System.Drawing.Color.FromArgb(241, 241, 246);
             dataGridViewCellStyle7.Font = new System.Drawing.Font("Segoe UI", 9F);
@@ -492,6 +493,16 @@ namespace DBADashGUI
             ServiceBrokerStatus.ToolTipText = "Service Broker queues, transmission queue, conversations and activation.  Requires the ServiceBroker collection, which is off by default.";
             ServiceBrokerStatus.UseColumnTextForLinkValue = true;
             ServiceBrokerStatus.Width = 70;
+            // 
+            // TLSCertificateStatus
+            // 
+            TLSCertificateStatus.HeaderText = "TLS Certificate";
+            TLSCertificateStatus.LinkColor = System.Drawing.Color.FromArgb(0, 79, 131);
+            TLSCertificateStatus.MinimumWidth = 6;
+            TLSCertificateStatus.Name = "TLSCertificateStatus";
+            TLSCertificateStatus.ReadOnly = true;
+            TLSCertificateStatus.ToolTipText = "Expiry of the certificate SQL Server uses to encrypt connections.  N/A if it's the self-signed certificate SQL Server generates.  Opens Reports > TLS Certificates in the tree, or Ctrl+click for a new window.";
+            TLSCertificateStatus.Width = 70;
             // 
             // UptimeStatus
             // 
@@ -1018,6 +1029,7 @@ namespace DBADashGUI
         private System.Windows.Forms.DataGridViewLinkColumn IdentityStatus;
         private System.Windows.Forms.DataGridViewLinkColumn DatabaseStateStatus;
         private System.Windows.Forms.DataGridViewLinkColumn ServiceBrokerStatus;
+        private System.Windows.Forms.DataGridViewLinkColumn TLSCertificateStatus;
         private System.Windows.Forms.DataGridViewLinkColumn UptimeStatus;
     }
 }

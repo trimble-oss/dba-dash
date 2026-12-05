@@ -1,0 +1,9 @@
+CREATE TYPE dbo.TLSCertificate AS TABLE(
+	Subject NVARCHAR(1000) NULL,
+	Issuer NVARCHAR(1000) NULL,
+	ValidFrom DATETIME2(0) NULL,
+	ValidTo DATETIME2(0) NULL,
+	Thumbprint CHAR(40) NULL,
+	IsSelfGenerated BIT NOT NULL,
+	UnavailableReason NVARCHAR(1000) NULL
+)

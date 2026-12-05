@@ -104,6 +104,7 @@ $TableCountGreaterThanZeroTestCases = @(
 	  @{TableName="dbo.BuildReference"}
 	  @{TableName="dbo.IdentityColumns"}
 	  @{TableName="dbo.ServerServices"}
+	  @{TableName="dbo.TLSCertificate"}
 )
 
 # Only add SQL Server 2017+ tables if not SQL Server 2016 or lower

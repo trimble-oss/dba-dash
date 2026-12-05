@@ -24,6 +24,7 @@ namespace DBADashGUI.CustomReports
             Add(SQLLoginPasswordAgeReport.Instance);
             Add(TableSizeHistoryReport.Instance);
             Add(TableSizeReport.Instance);
+            Add(TLSCertificateReport.Instance);
         }
     }
 }

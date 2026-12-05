@@ -49,7 +49,9 @@ namespace DBADashGUI.Options_Menu
             ("ExcludeClosedAlertsWithNotesFromPurge","Exclude closed alerts with notes from data retention",typeof(bool),true),
             ("CollectionTriggerLimit","Maximum number of collections that can be triggered on Collection Dates tab.",typeof(int), Config.CollectionTriggerLimit),
             ("CollectionTriggerWarningLimit","Maximum number of collections that can be triggered before warning icon is displayed on Collection Dates tab.",typeof(int), Config.CollectionTriggerWarningLimit),
-            ("InstanceMetadataTags","Tags to create from Instance Metadata.  Use * for ALL.",typeof(string),Config.InstanceMetadataTags)
+            ("InstanceMetadataTags","Tags to create from Instance Metadata.  Use * for ALL.",typeof(string),Config.InstanceMetadataTags),
+            ("TLSCertificateWarningDays","TLS certificate warning threshold (days until it expires)",typeof(int?),Config.TLSCertificateWarningDays),
+            ("TLSCertificateCriticalDays","TLS certificate critical threshold (days until it expires)",typeof(int?),Config.TLSCertificateCriticalDays)
         };
 
         private void Options_Load(object sender, EventArgs e)

@@ -39,6 +39,8 @@ namespace DBADashGUI
         public static int CriticalWaitCriticalThreshold;
         public static int CriticalWaitWarningThreshold;
         public static int? HardDeleteThresholdDays;
+        public static int? TLSCertificateWarningDays;
+        public static int? TLSCertificateCriticalDays;
         public static int SlowQueriesDrillDownMaxRows;
         public static int CollectionTriggerWarningLimit;
         public static int CollectionTriggerLimit;
@@ -111,6 +113,8 @@ namespace DBADashGUI
             CriticalWaitCriticalThreshold = settings.GetValueAsInt("CriticalWaitCriticalThreshold", -1);
             CriticalWaitWarningThreshold = settings.GetValueAsInt("CriticalWaitWarningThreshold", -1);
             HardDeleteThresholdDays = settings.GetValueAsNullableInt("HardDeleteThresholdDays");
+            TLSCertificateWarningDays = settings.GetValueAsNullableInt("TLSCertificateWarningDays");
+            TLSCertificateCriticalDays = settings.GetValueAsNullableInt("TLSCertificateCriticalDays");
             SlowQueriesDrillDownMaxRows = settings.GetValueAsInt("GUISlowQueriesDrillDownMaxRows", 1000);
             CollectionTriggerLimit = settings.GetValueAsInt("CollectionTriggerLimit", 500);
             CollectionTriggerWarningLimit = settings.GetValueAsInt("CollectionTriggerWarningLimit", 100);

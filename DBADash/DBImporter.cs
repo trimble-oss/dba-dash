@@ -451,7 +451,7 @@ namespace DBADash
             "RunningQueries", "QueryText", "QueryPlans", "RunningQueryLiveProfiles", "InternalPerformanceCounters", "MemoryUsage",
             "SessionWaits", "IdentityColumns", "RunningJobs", "TableSize", "ServerServices","ObjectExecutionStatsLegacy",
             "AvailableProcs", "FailedLogins", "RunningQueriesCursors","ResourceGovernorWorkloadGroups", "ResourceGovernorResourcePools",
-            "DatabaseExtendedProperties", "AGHealthEvents", "LatchStats", "SpinlockStats"
+            "DatabaseExtendedProperties", "AGHealthEvents", "LatchStats", "SpinlockStats", TLSCertificateCollector.TableName
         ];
 
         private async Task UpdateOfflineAsync()

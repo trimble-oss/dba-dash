@@ -141,7 +141,9 @@ SELECT 	InstanceID,
 		LogShippingOKCount,
 		LogShippingNACount,
 		LogShippingMaxTotalTimeBehind,
-		LogShippingNoRestoreCount
+		LogShippingNoRestoreCount,
+		TLSCertificateStatus,
+		TLSCertificateStatusDescription
 FROM dbo.Summary S
 /* Live rather than from the cached summary, so a pause shows straight away and disappears when it ends */
 OUTER APPLY(SELECT CASE WHEN I.CollectionsPausedUntil > SYSUTCDATETIME() THEN I.CollectionsPausedUntil END AS CollectionsPausedUntil
@@ -229,7 +231,9 @@ SELECT 	NULL AS InstanceID,
 		NULL AS LogShippingOKCount,
 		NULL AS LogShippingNACount,
 		NULL AS LogShippingMaxTotalTimeBehind,
-		NULL AS LogShippingNoRestoreCount
+		NULL AS LogShippingNoRestoreCount,
+		3 AS TLSCertificateStatus,
+		NULL AS TLSCertificateStatusDescription
 FROM dbo.Summary S
 OUTER APPLY(SELECT CASE WHEN I.CollectionsPausedUntil > SYSUTCDATETIME() THEN I.CollectionsPausedUntil END AS CollectionsPausedUntil
 			FROM dbo.Instances I
