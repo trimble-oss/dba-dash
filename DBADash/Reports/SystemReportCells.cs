@@ -49,12 +49,19 @@ namespace DBADash.Reports
         public static Dictionary<string, SystemReportCell> GetDBOption(DataRow row)
         {
             const int msdb = 4;
-            var maxCompatibilityLevel = row["MaxSupportedCompatibilityLevel"] is DBNull ? 0 : Convert.ToInt32(row["MaxSupportedCompatibilityLevel"]);
-            return new Dictionary<string, SystemReportCell>
+            var columns = row.Table.Columns;
+            var cells = new Dictionary<string, SystemReportCell>();
+            // The history result has neither
+            if (columns.Contains("compatibility_level") && columns.Contains("MaxSupportedCompatibilityLevel"))
             {
-                ["compatibility_level"] = new(row["compatibility_level"] is not DBNull && Convert.ToInt32(row["compatibility_level"]) < maxCompatibilityLevel ? Warning : OK),
-                ["is_trustworthy_on"] = new(row["database_id"] is not DBNull && Convert.ToInt32(row["database_id"]) == msdb ? NA : row["is_trustworthy_on"] is false ? OK : Critical)
-            };
+                var maxCompatibilityLevel = row["MaxSupportedCompatibilityLevel"] is DBNull ? 0 : Convert.ToInt32(row["MaxSupportedCompatibilityLevel"]);
+                cells["compatibility_level"] = new(row["compatibility_level"] is not DBNull && Convert.ToInt32(row["compatibility_level"]) < maxCompatibilityLevel ? Warning : OK);
+            }
+            if (columns.Contains("is_trustworthy_on") && columns.Contains("database_id"))
+            {
+                cells["is_trustworthy_on"] = new(row["database_id"] is not DBNull && Convert.ToInt32(row["database_id"]) == msdb ? NA : row["is_trustworthy_on"] is false ? OK : Critical);
+            }
+            return cells;
         }
 
         public static Dictionary<string, SystemReportCell> GetPatching(DataRow row, PatchingThresholds thresholds)

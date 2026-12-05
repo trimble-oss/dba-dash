@@ -50,11 +50,11 @@ AS SELECT I.Instance, @Name AS Name, @Top AS [Top], DATEDIFF(mi,@FromDate,@ToDat
             StringAssert.Contains(text, "Instance: AppRunsA;");
             Assert.IsFalse(text.Contains("AppRunsAzure"));
 
-            // For one instance, which the report doesn't apply to - not for every instance
+            // For one instance, which the report doesn't apply to: not run, as a procedure that takes @InstanceID would still be given it
             config.Settings.Report.InstanceID = azure;
             config.Settings.Report.InstanceName = "AppRunsAzure";
-            var content = (await DailyReportRunner.BuildAsync(config, ConnectionString, DateTime.UtcNow)).Content;
-            StringAssert.Contains(content.Subject, "no rows");
+            var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => DailyReportRunner.BuildAsync(config, ConnectionString, DateTime.UtcNow));
+            StringAssert.Contains(error.Message, "no longer applies to AppRunsAzure");
 
             config.Settings.Report.InstanceID = 999999;
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => DailyReportRunner.BuildAsync(config, ConnectionString, DateTime.UtcNow));

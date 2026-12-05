@@ -58,14 +58,12 @@ namespace DBADash.Reports
                 ? ReportChart.FromLayout(layout, tables, options, TimeZoneInfo.ConvertTimeFromUtc(nowUtc.AddMinutes(-options.PeriodMinutes), timeZone), TimeZoneInfo.ConvertTimeFromUtc(nowUtc, timeZone))
                 : new List<ReportChart>();
 
-            var results = new List<ReportResult>();
+            // Every result goes in the workbook, including the ones the email doesn't show
+            var allResults = tables.Select((t, i) => new ReportResult(t, layout.Results?.GetValueOrDefault(i), tables.Count == 1 ? "Results" : $"Result {i + 1}", getCells?.Invoke(t))).ToList();
             // A report that only has charts in the app still needs its tables where there are no charts
-            for (var i = 0; i < tables.Count && (layout.ShowTables || charts.Count == 0); i++)
-            {
-                var resultLayout = layout.Results?.GetValueOrDefault(i);
-                if (resultLayout?.ShowWithAllResults == false) continue;
-                results.Add(new ReportResult(tables[i], resultLayout, tables.Count == 1 ? "Results" : $"Result {i + 1}", getCells?.Invoke(tables[i])));
-            }
+            var results = layout.ShowTables || charts.Count == 0
+                ? allResults.Where((_, i) => layout.Results?.GetValueOrDefault(i)?.ShowWithAllResults != false).ToList()
+                : new List<ReportResult>();
 
             var rowCount = results.Sum(r => r.Table.Rows.Count);
             var subject = results.Count == 0 && charts.Count > 0 ? config.ReportName : $"{config.ReportName}: {RowsText(rowCount)}";
@@ -79,9 +77,9 @@ namespace DBADash.Reports
 
             var attachments = new List<DailyReportAttachment>();
             string attachmentNote = null;
-            if (options.AttachExcel && rowCount > 0)
+            if (options.AttachExcel && allResults.Any(r => r.Table.Rows.Count > 0))
             {
-                var workbook = ReportWorkbook.Create(results);
+                var workbook = ReportWorkbook.Create(allResults);
                 if (workbook.Length > MaxAttachmentBytes)
                 {
                     attachmentNote = $"The workbook is too large to attach ({workbook.Length / 1048576} MB).";
@@ -89,7 +87,7 @@ namespace DBADash.Reports
                 else
                 {
                     attachments.Add(new DailyReportAttachment { FileName = FileName(config.ReportName, nowUtc), Content = workbook });
-                    if (results.Any(r => r.Table.Rows.Count > ReportWorkbook.MaxRows))
+                    if (allResults.Any(r => r.Table.Rows.Count > ReportWorkbook.MaxRows))
                     {
                         attachmentNote = string.Create(CultureInfo.InvariantCulture, $"The attached workbook has the first {ReportWorkbook.MaxRows:N0} rows of each result.");
                     }

@@ -140,6 +140,11 @@ namespace DBADash.Reports
                                   ReportVisibilityRules.AppliesTo(layout.AppliesTo, layout.VisibleTags, layout.IncludeConnectionIDs, layout.ExcludeConnectionIDs,
                                       i.Edition, i.ConnectionID, () => tags.GetValueOrDefault(id) ?? new List<ReportTag>()))
                 .ToList();
+            // @InstanceID and the Performance report's charts use the saved instance rather than these
+            if (options.InstanceID.HasValue && ids.Count == 0)
+            {
+                throw new InvalidOperationException($"Report '{config.ReportName}' no longer applies to {options.InstanceName}. Delete this scheduled report, or schedule it again for another instance.");
+            }
             return ids.Count > 0 ? ids : new List<int> { NoInstance };
         }
 

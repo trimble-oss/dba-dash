@@ -140,8 +140,8 @@ namespace DBADash.Reports
         private async Task<ReportChart> GetExecutionStatsAsync()
         {
             var group = GetGroup(65);
-            // Its dates already have the offset applied
-            var table = await LoadAsync("dbo.ObjectExecutionStats_Get", convertDates: false, ("@InstanceID", instanceID), ("@FromDateUTC", fromUtc), ("@ToDateUTC", toUtc), ("@DateGroupingMin", group), ("@UTCOffset", UtcOffset),
+            // It groups by the offset, as the others do, but returns its dates with the offset added.  Taken off again so each date is converted with its own offset
+            var table = await LoadAsync("dbo.ObjectExecutionStats_Get", datesOffsetMinutes: UtcOffset, ("@InstanceID", instanceID), ("@FromDateUTC", fromUtc), ("@ToDateUTC", toUtc), ("@DateGroupingMin", group), ("@UTCOffset", UtcOffset),
                 ("@DatabaseID", databaseID), ("@Measure", "duration_ms_per_sec"), ("@Top", 5), ("@IncludeOther", true));
             table.Columns.Add("ObjectName", typeof(string));
             foreach (DataRow row in table.Rows) row["ObjectName"] = string.IsNullOrEmpty(row["DatabaseName"] as string) ? row["object_name"] : row["DatabaseName"] + " | " + row["object_name"];
@@ -164,9 +164,10 @@ namespace DBADash.Reports
             DateUnit = TimeSpan.FromMinutes(Math.Max(group, 1))
         };
 
-        private Task<DataTable> LoadAsync(string procedure, params (string Name, object Value)[] parameters) => LoadAsync(procedure, true, parameters);
+        private Task<DataTable> LoadAsync(string procedure, params (string Name, object Value)[] parameters) => LoadAsync(procedure, 0, parameters);
 
-        private async Task<DataTable> LoadAsync(string procedure, bool convertDates, params (string Name, object Value)[] parameters)
+        /// <param name="datesOffsetMinutes">The offset the procedure has already added to its dates</param>
+        private async Task<DataTable> LoadAsync(string procedure, int datesOffsetMinutes, params (string Name, object Value)[] parameters)
         {
             await using var cmd = new SqlCommand(procedure, cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
             foreach (var (name, value) in parameters)
@@ -176,7 +177,18 @@ namespace DBADash.Reports
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             var table = new DataTable();
             table.Load(reader);
-            if (convertDates) ReportResult.ConvertDates(table, null, timeZone);
+            if (datesOffsetMinutes != 0)
+            {
+                foreach (var column in table.Columns.Cast<DataColumn>().Where(c => c.DataType == typeof(DateTime)))
+                {
+                    column.ReadOnly = false;
+                    foreach (DataRow row in table.Rows)
+                    {
+                        if (row[column] is DateTime date) row[column] = date.AddMinutes(-datesOffsetMinutes);
+                    }
+                }
+            }
+            ReportResult.ConvertDates(table, null, timeZone);
             return table;
         }
     }

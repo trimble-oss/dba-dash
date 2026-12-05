@@ -472,8 +472,19 @@ namespace DBADashGUI.CustomReports
         {
             try
             {
+                var chartsNotEmailed = ScheduledReport.GetChartsNotEmailed(Report);
+                if (chartsNotEmailed.Count > 0 && MessageBox.Show(this,
+                        $"Emails can't include these charts, which load their own data:\n\n{string.Join("\n", chartsNotEmailed)}\n\nSchedule the report without them?",
+                        "Email this report", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                {
+                    return;
+                }
                 var period = tsDateRange != null ? tsDateRange.DateToUtc - tsDateRange.DateFromUtc : DateRange.ToUTC - DateRange.FromUTC;
-                var config = ScheduledReport.Create(Report, context, customParams, period);
+                // As it looks now, saved or not
+                var live = new ScheduledReport.LiveView(!IsChartPanelCollapsed(), !IsTablePanelCollapsed(),
+                    Grids.GroupBy(g => g.ResultSetID).ToDictionary(g => g.Key, g => g.First().Columns.Cast<DataGridViewColumn>()
+                        .Select(c => (string.IsNullOrEmpty(c.DataPropertyName) ? c.Name : c.DataPropertyName, c.Visible, c.DisplayIndex)).ToList()));
+                var config = ScheduledReport.Create(Report, context, customParams, period, live);
                 using var frm = new DBADashAlerts.DailyReports.DailyReportEditForm(config, Common.ConnectionString);
                 if (frm.ShowDialog(this) == DialogResult.OK)
                 {
