@@ -45,6 +45,43 @@ namespace DBADash.Test
             Assert.AreEqual(expected, TLSCertificateCollector.ToTcpDataSource(dataSource));
         }
 
+        private static readonly IPAddress Listener = IPAddress.Parse("10.0.0.10");
+        private static readonly IPAddress Secondary = IPAddress.Parse("10.0.0.12");
+        private static readonly IPAddress Internal = IPAddress.Parse("172.17.0.2");
+
+        [TestMethod]
+        public void ChooseTarget_ServerAddressIsTheHosts()
+        {
+            Assert.AreEqual((Listener, 1435), TLSCertificateCollector.ChooseTarget([Listener, IPAddress.Parse("10.1.0.10")], 1435, Listener, 1433, false));
+            Assert.AreEqual((Listener, 1433), TLSCertificateCollector.ChooseTarget([Listener], null, Listener, 1433, true));
+        }
+
+        [TestMethod]
+        public void ChooseTarget_ReadOnlyRoutedToASecondary()
+        {
+            // The listener's port is in the data source, but the secondary's routing URL can be on another
+            Assert.AreEqual((Secondary, 1450), TLSCertificateCollector.ChooseTarget([Listener], 1433, Secondary, 1450, true));
+        }
+
+        [TestMethod]
+        public void ChooseTarget_ServerAddressIsntTheOneClientsUse()
+        {
+            // NAT or a container: the host name and its published port
+            Assert.AreEqual(((IPAddress?)null, 14330), TLSCertificateCollector.ChooseTarget([Listener], 14330, Internal, 1433, false));
+        }
+
+        [TestMethod]
+        public void ChooseTarget_Alias()
+        {
+            Assert.AreEqual((Internal, 1433), TLSCertificateCollector.ChooseTarget(null, null, Internal, 1433, false));
+        }
+
+        [TestMethod]
+        public void ChooseTarget_NotTcpEndpoint()
+        {
+            Assert.AreEqual(((IPAddress?)null, 1433), TLSCertificateCollector.ChooseTarget([], null, null, null, false));
+        }
+
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
