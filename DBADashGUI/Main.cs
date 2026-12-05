@@ -393,7 +393,8 @@ namespace DBADashGUI
             CollectionHealth,
             ElasticJobs,
             ElasticJobTimeline,
-            ElasticJobStats
+            ElasticJobStats,
+            Security
         }
 
         private static readonly List<Main.Tabs> InstanceOnlyTabs = new() { Main.Tabs.PerformanceSummary, Tabs.Metrics, Tabs.Waits, Tabs.Memory, Tabs.RunningQueries };
@@ -465,6 +466,11 @@ namespace DBADashGUI
         /// so at instance level the tab is only shown where it's enabled or has data (see <see cref="DBADashContext.HasServiceBroker"/>).
         /// </summary>
         private TabPage tabServiceBroker;
+
+        /// <summary>
+        /// Security health check (see <see cref="SecurityView"/>).  Limited to the SecurityReports role, as the report it shows is.
+        /// </summary>
+        private TabPage tabSecurity;
 
         /// <summary>
         /// Elastic jobs - status, timeline and stats - on the Elastic Jobs folder of an Azure DB that is the job database of an
@@ -669,6 +675,9 @@ namespace DBADashGUI
 
             tabServiceBroker = new TabPage("Service Broker") { Name = Tabs.ServiceBroker.TabName() };
             tabServiceBroker.Controls.Add(new ServiceBrokerView { Dock = DockStyle.Fill });
+
+            tabSecurity = new TabPage("Security") { Name = Tabs.Security.TabName() };
+            tabSecurity.Controls.Add(new SecurityView { Dock = DockStyle.Fill });
 
             tabElasticJobs = new TabPage("Elastic Jobs") { Name = Tabs.ElasticJobs.TabName() };
             tabElasticJobs.Controls.Add(new ElasticJobs.ElasticJobsView { Dock = DockStyle.Fill });
@@ -2210,6 +2219,10 @@ namespace DBADashGUI
                 if (!IsAzureOnly && parent.Type != SQLTreeItem.TreeType.AzureInstance && n.Context.HasServiceBroker)
                 {
                     allowedTabs.Add(tabServiceBroker);
+                }
+                if (!IsAzureOnly && parent.Type != SQLTreeItem.TreeType.AzureInstance && SecurityView.ReportInstance.HasAccess())
+                {
+                    allowedTabs.Add(tabSecurity);
                 }
             }
             else if (n.Type == SQLTreeItem.TreeType.Tags)

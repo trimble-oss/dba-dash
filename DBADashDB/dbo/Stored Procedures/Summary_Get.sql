@@ -14,6 +14,9 @@ AS
 SET NOCOUNT ON
 SET XACT_ABORT ON
 
+/* The security status is only for those who can see the security health check */
+DECLARE @CanViewSecurity BIT = CASE WHEN IS_ROLEMEMBER('SecurityReports') = 1 OR IS_ROLEMEMBER('db_owner') = 1 THEN 1 ELSE 0 END
+
 /*******************************
 * Summary Refresh             
 * Summary data is cached to improve performance.  This can be useful on installations with a large number of instances/databases.
@@ -143,8 +146,14 @@ SELECT 	InstanceID,
 		LogShippingMaxTotalTimeBehind,
 		LogShippingNoRestoreCount,
 		TLSCertificateStatus,
-		TLSCertificateStatusDescription
+		TLSCertificateStatusDescription,
+		ISNULL(SEC.SecurityStatus, 3) AS SecurityStatus,
+		SEC.SecurityStatusDescription
 FROM dbo.Summary S
+OUTER APPLY(SELECT SS.SecurityStatus, SS.SecurityStatusDescription
+			FROM SecurityCheck.Summary SS
+			WHERE SS.InstanceID = S.InstanceID
+			AND @CanViewSecurity = 1) SEC
 /* Live rather than from the cached summary, so a pause shows straight away and disappears when it ends */
 OUTER APPLY(SELECT CASE WHEN I.CollectionsPausedUntil > SYSUTCDATETIME() THEN I.CollectionsPausedUntil END AS CollectionsPausedUntil
 			FROM dbo.Instances I
@@ -233,7 +242,9 @@ SELECT 	NULL AS InstanceID,
 		NULL AS LogShippingMaxTotalTimeBehind,
 		NULL AS LogShippingNoRestoreCount,
 		3 AS TLSCertificateStatus,
-		NULL AS TLSCertificateStatusDescription
+		NULL AS TLSCertificateStatusDescription,
+		3 AS SecurityStatus,
+		NULL AS SecurityStatusDescription
 FROM dbo.Summary S
 OUTER APPLY(SELECT CASE WHEN I.CollectionsPausedUntil > SYSUTCDATETIME() THEN I.CollectionsPausedUntil END AS CollectionsPausedUntil
 			FROM dbo.Instances I

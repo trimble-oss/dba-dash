@@ -99,7 +99,8 @@ namespace DBADash
         SpinlockStats,
         ServiceBroker,
         ElasticJobs,
-        TLSCertificate
+        TLSCertificate,
+        SecurityConfig
     }
 
     public enum HostPlatform
@@ -1254,6 +1255,11 @@ namespace DBADash
                 // Microsoft manages the certificate of a managed instance.  CONNECTIONPROPERTY was added in SQL 2008.
                 return false;
             }
+            else if (collectionType == CollectionType.SecurityConfig && SQLVersion.Major < 10)
+            {
+                // Not Azure DB (see above).  SQLSecurityConfig.sql reads sys.server_audits, which was added in SQL 2008.
+                return false;
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 // Azure only (see above).  The job database of an elastic job agent is an ordinary Azure SQL database
@@ -2035,6 +2041,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             {
                 await CollectServiceBrokerAsync();
             }
+            else if (collectionType == CollectionType.SecurityConfig)
+            {
+                await CollectSecurityConfigAsync();
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 await CollectElasticJobsAsync();
@@ -2460,6 +2470,36 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 var dt = ds.Tables[0];
                 ds.Tables.Remove(dt);
                 dt.TableName = ServiceBrokerTables.TableNames[i];
+                AddDT(dt);
+            }
+        }
+
+        /// <summary>
+        /// Security settings the other collections don't cover, for the security health check: registry settings, SQL login password
+        /// options, keys & certificates, server audits, linked server logins and endpoints.  One query returning a result set for each -
+        /// see <see cref="SecurityConfigTables"/> for the table names, which DBImporter keys off.
+        /// </summary>
+        private async Task CollectSecurityConfigAsync()
+        {
+            await using var cn = new SqlConnection(ConnectionString);
+            await using var cmd = new SqlCommand(SetArithAbortOn + SqlStrings.SecurityConfig, cn) { CommandTimeout = CollectionType.SecurityConfig.GetCommandTimeout() };
+            var today = DateTime.Today;
+            cmd.Parameters.Add(new SqlParameter("WeakPasswords", SqlDbType.Xml) { Value = WeakPasswords.ToXml(WeakPasswords.Load(today), WeakPasswords.Suffixes(today.Year)) });
+            using var da = new SqlDataAdapter(cmd);
+            await cn.OpenAsync();
+            await using var usage = await MeasureAsync(cn);
+            var ds = new DataSet();
+            da.Fill(ds);
+            if (ds.Tables.Count != SecurityConfigTables.TableNames.Length)
+            {
+                throw new Exception($"Security configuration collection returned {ds.Tables.Count} result sets.  Expected {SecurityConfigTables.TableNames.Length}.");
+            }
+
+            for (var i = 0; i < SecurityConfigTables.TableNames.Length; i++)
+            {
+                var dt = ds.Tables[0];
+                ds.Tables.Remove(dt);
+                dt.TableName = SecurityConfigTables.TableNames[i];
                 AddDT(dt);
             }
         }

@@ -590,6 +590,11 @@ namespace DBADash.DailyReport
             var dt = new DataTable();
             cn.Open();
             da.Fill(dt);
+            // Removed here so no part of the report (or the AI summary) can show them - see RestrictedSummaryColumns
+            foreach (var column in DailyReportRenderer.RestrictedSummaryColumns.Where(dt.Columns.Contains).ToList())
+            {
+                dt.Columns.Remove(column);
+            }
             return dt;
         }
     }

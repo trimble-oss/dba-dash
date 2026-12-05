@@ -168,6 +168,16 @@ namespace DBADash.DailyReport
         };
 
         /// <summary>
+        /// Summary columns that are never reported.  The security health check is restricted to the SecurityReports role, but the service
+        /// that sends the report reads the summary as db_owner, and the report goes to recipients who might not be in the role.
+        /// </summary>
+        public static readonly HashSet<string> RestrictedSummaryColumns = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "SecurityStatus",
+            "SecurityStatusDescription"
+        };
+
+        /// <summary>
         /// The section for the jobs of elastic job agents.  An Azure server's JobStatus in the summary is the status of its elastic jobs, so
         /// it feeds this section rather than Agent jobs.  The jobs are listed against the server, as the summary shows Azure.
         /// </summary>
@@ -1043,7 +1053,7 @@ namespace DBADash.DailyReport
             if (summary == null) return issues;
 
             var statusColumns = summary.Columns.Cast<DataColumn>()
-                .Where(c => c.ColumnName.EndsWith("Status", StringComparison.Ordinal) && c.DataType != typeof(string))
+                .Where(c => c.ColumnName.EndsWith("Status", StringComparison.Ordinal) && c.DataType != typeof(string) && !RestrictedSummaryColumns.Contains(c.ColumnName))
                 .ToList();
 
             var hasIsAzure = summary.Columns.Contains("IsAzure");
