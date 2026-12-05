@@ -29,10 +29,17 @@ namespace DBADash.Reports
 
             await using var cn = new SqlConnection(connectionString);
             await cn.OpenAsync(cancellationToken);
+            if (SchedulableReports.IsPerformanceReport(config.ReportSchemaName, config.ReportProcedureName))
+            {
+                // Also checks that the instance is still monitored
+                await GetInstanceIDsAsync(cn, connectionString, config, options, layout, cancellationToken);
+                var charts = await PerformanceReportCharts.GetAsync(cn, options, nowUtc, ScheduledReportRenderer.FindTimeZone(config.TimeZone), CommandTimeout, cancellationToken);
+                return ScheduledReportRenderer.Render(config, options, layout, new DataSet(), nowUtc, usesScope: false, hasPeriod: true, charts);
+            }
             var procedure = $"{config.ReportSchemaName.SqlQuoteName()}.{config.ReportProcedureName.SqlQuoteName()}";
             var procedureParameters = await GetProcedureParametersAsync(cn, procedure, cancellationToken);
             var usesScope = options.InstanceID == null && procedureParameters.Contains("@InstanceIDs");
-            var hasPeriod = procedureParameters.Contains("@FromDate") || procedureParameters.Contains("@ToDate");
+            var hasPeriod = SchedulableReports.PeriodParameters.Any(procedureParameters.Contains);
             var instanceIDs = options.InstanceID == null && !usesScope
                 ? new List<int> { NoInstance }
                 : await GetInstanceIDsAsync(cn, connectionString, config, options, layout, cancellationToken);
@@ -59,6 +66,8 @@ namespace DBADash.Reports
             AddContext("@ShowHidden", SqlDbType.Bit, options.InstanceID.HasValue);
             AddContext("@FromDate", SqlDbType.DateTime2, nowUtc.AddMinutes(-options.PeriodMinutes));
             AddContext("@ToDate", SqlDbType.DateTime2, nowUtc);
+            AddContext("@EventsFromDate", SqlDbType.DateTime2, nowUtc.AddMinutes(-options.PeriodMinutes));
+            AddContext("@EventsToDate", SqlDbType.DateTime2, nowUtc);
 
             var ds = new DataSet();
             using (var da = new SqlDataAdapter(cmd))
@@ -66,7 +75,9 @@ namespace DBADash.Reports
                 await using var registration = cancellationToken.Register(cmd.Cancel);
                 da.Fill(ds);
             }
-            return ScheduledReportRenderer.Render(config, options, layout, ds, nowUtc, usesScope, hasPeriod);
+            var now = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, ScheduledReportRenderer.FindTimeZone(config.TimeZone));
+            return ScheduledReportRenderer.Render(config, options, layout, ds, nowUtc, usesScope, hasPeriod, null,
+                string.Equals(config.ReportSchemaName, "dbo", StringComparison.OrdinalIgnoreCase) ? table => SystemReportCells.Find(config.ReportProcedureName, table, connectionString, now) : null);
         }
 
         private static async Task<HashSet<string>> GetProcedureParametersAsync(SqlConnection cn, string procedure, CancellationToken cancellationToken)

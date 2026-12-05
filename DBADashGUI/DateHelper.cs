@@ -11,24 +11,7 @@ namespace DBADashGUI
         /// <summary>
         /// List of date groups to use for charts
         /// </summary>
-        public static readonly Dictionary<int, string> DateGroups = new() {
-                {0,"None" },
-                { 1, "1min" },
-                { 2, "2min" },
-                { 5, "5min" },
-                { 10, "10min" },
-                { 15, "15min" },
-                { 30, "30min" },
-                { 60, "1hr" },
-                { 120, "2hrs" },
-                { 240, "4hrs" },
-                { 360, "6hrs" },
-                { 720, "12hrs" },
-                { 1440, "1 Day" },
-                { 2880, "2 Days" },
-                { 10080, "7 Days" },
-                { 20160, "14 Days" }
-            };
+        public static readonly Dictionary<int, string> DateGroups = Charts.ChartDateGroups.Groups;
 
         /// <summary>
         /// Time zone of the application.  Default to OS time zone
@@ -113,27 +96,7 @@ namespace DBADashGUI
         /// <param name="MaxPoints">Max points for chart</param>
         /// <returns>Int value for the date grouping in minutes</returns>
         public static int DateGrouping(int Mins, int MaxPoints, int minGrouping = 0)
-        {
-            int lastMins = 0;
-
-            foreach (var mins in DateGroups.OrderBy(k => k.Key)
-                .Select(k => k.Key)
-                .ToList())
-            {
-                double div = mins == 0 ? 0.2 : mins; // Use a fractional value for 0 (None).  0.2 = Assume 5 points per min.
-                if (Mins / div < MaxPoints)
-                {
-                    lastMins = mins;
-                    break;
-                }
-                lastMins = mins;
-            }
-            if (lastMins < minGrouping)
-            {
-                return minGrouping; // If the optimal grouping is less than the minimum grouping specified, return the minimum grouping.
-            }
-            return lastMins; // We are over MaxPoints but have ran out of date groups so return the last date group.
-        }
+            => Charts.ChartDateGroups.GetGrouping(Mins, MaxPoints, minGrouping);
 
         public static string DateGroupString(int mins)
         {

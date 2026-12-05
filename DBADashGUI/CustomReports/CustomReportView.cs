@@ -1860,7 +1860,7 @@ namespace DBADashGUI.CustomReports
             // shape rather than putting the wide one in a row of its own with a gap beside it.
             var hiddenCharts = Report.Charts.Count - shownCharts.Count;
             var layoutColumns = Report.ChartLayoutColumns > 0 ? Math.Max(1, Report.ChartLayoutColumns - hiddenCharts) : Report.ChartLayoutColumns;
-            var layout = ChartHelper.CalculateLayout(shownCharts.Count, Report.ChartLayoutRows, layoutColumns);
+            var layout = ChartBuilder.CalculateLayout(shownCharts.Count, Report.ChartLayoutRows, layoutColumns);
 
             // Configure TableLayoutPanel
             chartLayout.Controls.Clear();

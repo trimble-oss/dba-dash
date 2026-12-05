@@ -508,7 +508,7 @@ namespace DBADashGUI.Performance
                 var xUnit = TimeSpan.FromMinutes(xStepMinutes);
                 chartBlocking.XAxes = new Axis[]
                 {
-                    new DateTimeAxis(xUnit, date => ChartHelper.FormatDateForChartLabel(date, duration))
+                    new DateTimeAxis(xUnit, date => ChartBuilder.FormatDateForChartLabel(date, duration))
                     {
                         MinLimit = fromDate.Ticks,
                         MaxLimit = toDate.Ticks,

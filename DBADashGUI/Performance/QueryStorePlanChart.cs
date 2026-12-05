@@ -204,7 +204,7 @@ namespace DBADashGUI.Performance
 
             planChart.XAxes =
             [
-                new DateTimeAxis(unit, date => Charts.ChartHelper.FormatDateForChartLabel(date, to.Subtract(from)))
+                new DateTimeAxis(unit, date => Charts.ChartBuilder.FormatDateForChartLabel(date, to.Subtract(from)))
                 {
                     LabelsPaint = labelPaint,
                     TextSize = labelFontSize,

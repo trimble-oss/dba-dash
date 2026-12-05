@@ -15,12 +15,14 @@ namespace DBADash.Reports
         public DataTable Table { get; }
         public List<ReportColumn> Columns { get; }
 
-        public ReportResult(DataTable table, ReportResultLayout layout, string defaultName)
+        /// <param name="getCells">The colours and formats that depend on the row, for a report that has any</param>
+        public ReportResult(DataTable table, ReportResultLayout layout, string defaultName, Func<DataRow, Dictionary<string, SystemReportCell>> getCells = null)
         {
+            var cells = getCells == null ? null : table.Rows.Cast<DataRow>().ToDictionary(r => r, getCells);
             Table = table;
             Name = string.IsNullOrEmpty(layout?.Name) ? defaultName : layout.Name;
             var columns = table.Columns.Cast<DataColumn>()
-                .Select(c => new ReportColumn(c, layout?.Columns?.GetValueOrDefault(c.ColumnName)))
+                .Select(c => new ReportColumn(c, layout?.Columns?.GetValueOrDefault(c.ColumnName), cells))
                 .ToList();
             // As the grid does it: the columns with a saved position are moved to it, lowest first
             foreach (var column in columns.Where(c => c.Layout.DisplayIndex >= 0).OrderBy(c => c.Layout.DisplayIndex).ToList())
@@ -29,6 +31,27 @@ namespace DBADash.Reports
                 columns.Insert(Math.Min(column.Layout.DisplayIndex, columns.Count), column);
             }
             Columns = columns.Where(c => c.Layout.Visible && !IsButton(c)).ToList();
+        }
+
+        /// <summary>Changes UTC dates to the report's time zone, as the app shows them in its own</summary>
+        public static void ConvertDates(DataTable table, ReportResultLayout layout, TimeZoneInfo timeZone)
+        {
+            if (timeZone.Equals(TimeZoneInfo.Utc)) return;
+            foreach (DataColumn column in table.Columns)
+            {
+                if (column.DataType != typeof(DateTime) && column.DataType != typeof(DateTimeOffset)) continue;
+                if (layout?.Columns?.GetValueOrDefault(column.ColumnName)?.ConvertToLocalTimeZone == false) continue;
+                column.ReadOnly = false;
+                foreach (DataRow row in table.Rows)
+                {
+                    row[column] = row[column] switch
+                    {
+                        DateTime d => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(d, DateTimeKind.Utc), timeZone),
+                        DateTimeOffset o => TimeZoneInfo.ConvertTime(o, timeZone),
+                        var other => other
+                    };
+                }
+            }
         }
 
         /// <summary>A link to somewhere else in the app with no data of its own - "Files" on every row of the Files column</summary>
@@ -40,6 +63,7 @@ namespace DBADash.Reports
     {
         public const string DefaultDateFormat = "yyyy-MM-dd HH:mm:ss";
 
+        private readonly IReadOnlyDictionary<DataRow, Dictionary<string, SystemReportCell>> cells;
         private (double Min, double Max)? scale;
 
         public DataColumn Column { get; }
@@ -47,15 +71,22 @@ namespace DBADash.Reports
         public string Header => string.IsNullOrEmpty(Layout.Alias) ? Column.Caption : Layout.Alias;
         public bool IsNumeric => Column.DataType.IsNumericType();
 
-        public ReportColumn(DataColumn column, ReportColumnLayout layout)
+        public ReportColumn(DataColumn column, ReportColumnLayout layout, IReadOnlyDictionary<DataRow, Dictionary<string, SystemReportCell>> cells = null)
         {
+            this.cells = cells;
             Column = column;
             Layout = layout ?? new ReportColumnLayout();
         }
 
+        private SystemReportCell GetCell(DataRow row) => cells?.GetValueOrDefault(row)?.GetValueOrDefault(Column.ColumnName);
+
+        /// <summary>The row's value as the grid shows it</summary>
+        public string GetText(DataRow row) => Format(row[Column], GetCell(row)?.Format);
+
         /// <summary>The value as the grid shows it</summary>
-        public string Format(object value)
+        public string Format(object value, string formatString = null)
         {
+            formatString ??= Layout.FormatString;
             switch (value)
             {
                 case null or DBNull:
@@ -70,11 +101,11 @@ namespace DBADash.Reports
             }
 
             if (value is not IFormattable formattable) return value.ToString();
-            if (!string.IsNullOrEmpty(Layout.FormatString))
+            if (!string.IsNullOrEmpty(formatString))
             {
                 try
                 {
-                    return formattable.ToString(Layout.FormatString, CultureInfo.InvariantCulture);
+                    return formattable.ToString(formatString, CultureInfo.InvariantCulture);
                 }
                 catch (FormatException)
                 {
@@ -93,6 +124,7 @@ namespace DBADash.Reports
         /// <summary>The cell's highlighting, or null for none</summary>
         public ReportCellStyle GetStyle(DataRow row)
         {
+            if (GetCell(row)?.Status is { } status) return ReportStatusColors.Get(status);
             var highlighting = Layout.Highlighting;
             if (highlighting == null) return null;
             var target = string.IsNullOrEmpty(highlighting.TargetColumn) ? Column.ColumnName : highlighting.TargetColumn;

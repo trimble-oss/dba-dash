@@ -7,7 +7,7 @@ namespace DBADashGUI.Charts
     /// palette, as <c>LiveCharts.Configure(s => s.UseDefaults())</c> gives them), so a chart looks as it does by default and a comparison
     /// line can be drawn in its series' colour as the chart is drawn - the theme only gives colours once the chart is painted.
     /// </summary>
-    internal static class ChartSeriesPalette
+    public static class ChartSeriesPalette
     {
         private static readonly Color[] Colours =
         {

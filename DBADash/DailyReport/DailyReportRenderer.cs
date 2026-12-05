@@ -226,6 +226,7 @@ namespace DBADash.DailyReport
             ".dr-grid td,.dr-grid th{font-size:12px;vertical-align:top;border-bottom:1px solid " + Gray0 + "}" +
             ".dr-grid .dr-bar td{font-size:2px;line-height:3px;border:0;padding:0}" +
             "@media only screen and (max-width:620px){" +
+            ".dr-chart{display:block!important;width:100%!important}" +
             ".dr-pad{padding-left:14px!important;padding-right:14px!important}" +
             ".dr-tile{display:inline-block!important;width:33.3%!important;box-sizing:border-box;padding:0 3px 6px 3px!important}" +
             "tr.dr-row{display:block!important;padding:6px 0!important;border-bottom:1px solid " + GrayLight + "}" +

@@ -28,7 +28,7 @@ namespace DBADashGUI.CustomReports
         {
             if (suppressEvents) return;
             suppressEvents = true;
-            var layout = ChartHelper.CalculateLayout(ChartCount, Convert.ToInt32(numRows.Value), null);
+            var layout = ChartBuilder.CalculateLayout(ChartCount, Convert.ToInt32(numRows.Value), null);
             numColumns.Value = layout.columns;
             UpdateSpan();
             suppressEvents = false;
@@ -38,7 +38,7 @@ namespace DBADashGUI.CustomReports
         {
             if (suppressEvents) return;
             suppressEvents = true;
-            var layout = ChartHelper.CalculateLayout(ChartCount, null, Convert.ToInt32(numColumns.Value));
+            var layout = ChartBuilder.CalculateLayout(ChartCount, null, Convert.ToInt32(numColumns.Value));
             numRows.Value = layout.rows;
             UpdateSpan();
             suppressEvents = false;
@@ -56,7 +56,7 @@ namespace DBADashGUI.CustomReports
             chkAuto.Checked = Rows == 0 && Columns == 0;
             numRows.Maximum = ChartCount;
             numColumns.Maximum = ChartCount;
-            var layout = ChartHelper.CalculateLayout(ChartCount, Rows, Columns);
+            var layout = ChartBuilder.CalculateLayout(ChartCount, Rows, Columns);
             numRows.Value = layout.rows;
             numColumns.Value = layout.columns;
             UpdateSpan();
@@ -86,7 +86,7 @@ namespace DBADashGUI.CustomReports
             numColumns.Enabled = !chkAuto.Checked;
             if (chkAuto.Checked)
             {
-                var layout = ChartHelper.CalculateLayout(ChartCount, null, null);
+                var layout = ChartBuilder.CalculateLayout(ChartCount, null, null);
                 numRows.Value = layout.rows;
                 numColumns.Value = layout.columns;
                 UpdateSpan();

@@ -1,7 +1,9 @@
 using DBADash;
+using DBADash.Reports;
 using DBADashGUI.HA;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -127,31 +129,7 @@ namespace DBADashGUI.CustomReports
             for (var idx = e.RowIndex; idx < e.RowIndex + e.RowCount; idx += 1)
             {
                 if (idx >= dgv.Rows.Count) break;
-                var r = dgv.Rows[idx];
-
-                // compatibility_level vs MaxSupportedCompatibilityLevel (cross-column comparison)
-                if (dgv.Columns.Contains("compatibility_level") && dgv.Columns.Contains("MaxSupportedCompatibilityLevel"))
-                {
-                    var maxCompatLevel = r.Cells["MaxSupportedCompatibilityLevel"].Value == DBNull.Value ? 0 : Convert.ToInt16(r.Cells["MaxSupportedCompatibilityLevel"].Value);
-                    r.Cells["compatibility_level"].SetStatusColor(Convert.ToInt16(r.Cells["compatibility_level"].Value) < maxCompatLevel
-                        ? DBADashStatus.DBADashStatusEnum.Warning
-                        : DBADashStatus.DBADashStatusEnum.OK);
-                }
-
-                // is_trustworthy_on: NA for msdb (database_id=4), otherwise rule-based
-                if (dgv.Columns.Contains("is_trustworthy_on") && dgv.Columns.Contains("database_id"))
-                {
-                    if (Convert.ToInt32(r.Cells["database_id"].Value) == 4) // msdb
-                    {
-                        r.Cells["is_trustworthy_on"].SetStatusColor(DBADashStatus.DBADashStatusEnum.NA);
-                    }
-                    else
-                    {
-                        r.Cells["is_trustworthy_on"].SetStatusColor(r.Cells["is_trustworthy_on"].Value as bool? == false
-                            ? DBADashStatus.DBADashStatusEnum.OK
-                            : DBADashStatus.DBADashStatusEnum.Critical);
-                    }
-                }
+                if (dgv.Rows[idx].DataBoundItem is DataRowView drv) dgv.Rows[idx].ApplyCells(SystemReportCells.GetDBOption(drv.Row));
             }
         }
 

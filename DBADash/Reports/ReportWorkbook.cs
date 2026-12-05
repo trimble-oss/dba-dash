@@ -54,7 +54,7 @@ namespace DBADash.Reports
                     var value = row[column.Column];
                     SetValue(cell, column, value);
                     if (numberFormat != null) cell.Style.NumberFormat.Format = numberFormat;
-                    width = Math.Max(width, column.Format(value).Length);
+                    width = Math.Max(width, column.GetText(row).Length);
                     var style = column.GetStyle(row);
                     if (style == null) continue;
                     if (!style.BackColor.IsEmpty) cell.Style.Fill.SetBackgroundColor(XLColor.FromColor(style.BackColor));

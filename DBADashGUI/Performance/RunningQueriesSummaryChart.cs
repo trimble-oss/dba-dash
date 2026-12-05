@@ -368,7 +368,7 @@ namespace DBADashGUI.Performance
             var seriesName = point.Context?.Series?.Name;
             // Only the bars and peak marker can be clicked - not the line
             var isPeak = seriesName == PeakSeriesName;
-            if (!isPeak && ChartHelper.IsOverlaySeries(point.Context?.Series)) return (null, false);
+            if (!isPeak && ChartBuilder.IsOverlaySeries(point.Context?.Series)) return (null, false);
 
             var x = point.Coordinate.SecondaryValue;
             if (double.IsNaN(x)) return (null, false);

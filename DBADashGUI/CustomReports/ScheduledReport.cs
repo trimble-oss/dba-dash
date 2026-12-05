@@ -1,6 +1,7 @@
 using DBADash;
 using DBADash.DailyReport;
 using DBADash.Reports;
+using DBADashGUI.Charts;
 using DBADashGUI.CommunityTools;
 using System;
 using System.Collections.Generic;
@@ -16,21 +17,31 @@ namespace DBADashGUI.CustomReports
         private const int MaxNameLength = 100;
 
         public static bool CanSchedule(CustomReport report) =>
-            report is not null and not DirectExecutionReport && SchedulableReports.IsSchedulable(report.SchemaName, report.ProcedureName);
+            report is not null and not DirectExecutionReport && SchedulableReports.IsSchedulable(report.SchemaName, GetProcedureName(report));
+
+        /// <summary>The procedure a report is saved with.  The Performance report has none: its charts load their own data</summary>
+        private static string GetProcedureName(CustomReport report) =>
+            string.IsNullOrEmpty(report.ProcedureName) && report.Charts?.Count > 0 && report.Charts.All(c => c.Metric != null)
+                ? SchedulableReports.PerformanceReportProcedure
+                : report.ProcedureName;
 
         /// <summary>A schedule for the report as it's open now, to be completed by the user.  The date range becomes a period up to when it runs</summary>
         public static DailyReportConfig Create(CustomReport report, DBADashContext context, IEnumerable<CustomSqlParameter> parameters, TimeSpan period)
         {
+            var isPerformanceReport = SchedulableReports.IsPerformanceReport(report.SchemaName, GetProcedureName(report));
+            if (isPerformanceReport && context.InstanceID <= 0) throw new InvalidOperationException("Select an instance to email its performance report.");
             var explicitParameters = parameters.Where(p => !p.UseDefaultValue).Select(p => p.Param).ToList();
             var options = new ScheduledReportOptions
             {
                 PeriodMinutes = ScheduledReportOptions.NearestPeriod(period),
-                HasPeriod = HasParameter(report, "@FromDate") || HasParameter(report, "@ToDate"),
+                HasPeriod = isPerformanceReport || SchedulableReports.PeriodParameters.Any(p => HasParameter(report, p)),
+                IncludeCharts = report.ChartVisible,
                 HasScope = HasParameter(report, "@InstanceIDs")
             };
             SetInstance(options, report, context, GetDrillDownInstanceID(explicitParameters));
 
             options.Parameters = explicitParameters
+                .Where(p => !SchedulableReports.PeriodParameters.Contains(p.ParameterName, StringComparer.OrdinalIgnoreCase))
                 .Where(p => !CustomReport.SystemParamNames.Contains(p.ParameterName, StringComparer.OrdinalIgnoreCase) ||
                             p.ParameterName.Equals("@DatabaseID", StringComparison.OrdinalIgnoreCase) || p.ParameterName.Equals("@ObjectID", StringComparison.OrdinalIgnoreCase))
                 .Select(ReportParameterValue.FromParameter)
@@ -47,7 +58,7 @@ namespace DBADashGUI.CustomReports
                 ReportType = DailyReportType.Report,
                 ReportName = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                 ReportSchemaName = report.SchemaName,
-                ReportProcedureName = report.ProcedureName,
+                ReportProcedureName = GetProcedureName(report),
                 ReportLayout = GetLayout(report).ToJson(),
                 Settings = new DailyReportSettings { Report = options }
             };
@@ -98,12 +109,27 @@ namespace DBADashGUI.CustomReports
             VisibleTags = report.VisibleTags ?? new List<ReportTag>(),
             IncludeConnectionIDs = report.IncludeConnectionIDs ?? new List<string>(),
             ExcludeConnectionIDs = report.ExcludeConnectionIDs ?? new List<string>(),
+            ChartColumns = report.ChartLayoutColumns,
+            ChartRows = report.ChartLayoutRows,
+            ShowTables = report.TableVisible,
+            Charts = report.Charts?.Where(c => c.Config != null).Select(GetLayout).ToList() ?? new List<ReportChartLayout>(),
             Results = report.CustomReportResults?.ToDictionary(r => r.Key, r => new ReportResultLayout
             {
                 Name = r.Value.ResultName,
                 ShowWithAllResults = r.Value.ShowWithAllResults,
                 Columns = r.Value.Columns.ToDictionary(c => c.Key, c => GetLayout(c.Value))
             }) ?? new Dictionary<int, ReportResultLayout>()
+        };
+
+        private static ReportChartLayout GetLayout(CustomReportChart chart) => new()
+        {
+            Title = chart.Config.ChartTitle ?? chart.Title,
+            TableIndex = chart.TableIndex,
+            Cartesian = chart.Config as ChartConfiguration,
+            Pie = chart.Config as PieChartConfiguration,
+            Overlays = chart.Overlays?.Select(o => new ReportChartOverlayLayout { TableIndex = o.TableIndex, Overlay = o.Overlay }).ToList(),
+            BindXAxisToDateRange = chart.BindXAxisToDateRange,
+            HideWhenParameterSet = chart.HideWhenParameterSet
         };
 
         private static ReportColumnLayout GetLayout(ColumnMetadata column) => new()
