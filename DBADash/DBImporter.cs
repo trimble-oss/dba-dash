@@ -651,6 +651,11 @@ namespace DBADash
                 await TryUpdateAsync(async _ => await UpdateMissingIndexesAsync(data.Tables[MissingIndexTables.StatsTableName], data.Tables[MissingIndexTables.QueriesTableName],
                     instanceID!.Value, snapshotDate, connectionString, CommandTimeout, activeMeter), CollectionType.MissingIndexes.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(IndexDefinitionTables.DatabasesTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateIndexDefinitionsAsync(data.Tables[IndexDefinitionTables.DatabasesTableName], data.Tables[IndexDefinitionTables.IndexesTableName],
+                    data.Tables[IndexDefinitionTables.ColumnsTableName], instanceID!.Value, snapshotDate, connectionString, CommandTimeout, activeMeter), CollectionType.IndexDefinitions.ToString(), exceptions);
+            }
 
             // After everything else, so the runs of a collection whose data couldn't be imported are recorded as failures
             if (tablesInDataSet.Contains(CollectionRunsTable.TableName))
@@ -865,6 +870,29 @@ namespace DBADash
             // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
             if (stats is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.StatsTableName, stats);
             if (queries is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.QueriesTableName, queries);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// Imports the IndexDefinitions collection, written together by dbo.IndexDefinitions_Upd: how each database visited went,
+        /// and the indexes and their columns of the databases whose definitions changed.  Keyed on the databases table, sent
+        /// for every collection that ran.
+        /// </summary>
+        public static async Task UpdateIndexDefinitionsAsync(DataTable databases, DataTable indexes, DataTable columns, int instanceID, DateTime snapshotDate,
+            string connectionString, int commandTimeout = 60, CollectionRunMeter meter = null)
+        {
+            await using var cn = new SqlConnection(connectionString);
+            // Tens of thousands of indexes on a busy instance - longer than the usual import
+            await using var cmd = new SqlCommand("dbo.IndexDefinitions_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = Math.Max(commandTimeout, 300) };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, meter);
+
+            // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
+            if (databases is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexDefinitionTables.DatabasesTableName, databases);
+            if (indexes is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexDefinitionTables.IndexesTableName, indexes);
+            if (columns is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexDefinitionTables.ColumnsTableName, columns);
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             await cmd.ExecuteNonQueryAsync();

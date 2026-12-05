@@ -101,7 +101,8 @@ namespace DBADash
         ElasticJobs,
         TLSCertificate,
         SecurityConfig,
-        MissingIndexes
+        MissingIndexes,
+        IndexDefinitions
     }
 
     public enum HostPlatform
@@ -147,7 +148,7 @@ namespace DBADash
             = new(StringComparer.OrdinalIgnoreCase);
 
         private string computerName;
-        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs, CollectionType.MissingIndexes };
+        private readonly CollectionType[] azureCollectionTypes = new[] { CollectionType.SlowQueries, CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceStats, CollectionType.CPU, CollectionType.DBFiles, CollectionType.Databases, CollectionType.DBConfig, CollectionType.TraceFlags, CollectionType.ObjectExecutionStats, CollectionType.BlockingSnapshot, CollectionType.IOStats, CollectionType.Waits, CollectionType.ServerProperties, CollectionType.DBTuningOptions, CollectionType.SysConfig, CollectionType.DatabasePrincipals, CollectionType.DatabaseRoleMembers, CollectionType.DatabasePermissions, CollectionType.OSInfo, CollectionType.CustomChecks, CollectionType.PerformanceCounters, CollectionType.VLF, CollectionType.DatabaseQueryStoreOptions, CollectionType.AzureDBResourceGovernance, CollectionType.RunningQueries, CollectionType.IdentityColumns, CollectionType.TableSize, CollectionType.AvailableProcs, CollectionType.DatabaseExtendedProperties, CollectionType.Deadlocks, CollectionType.QueryStats, CollectionType.LatchStats, CollectionType.SpinlockStats, CollectionType.ElasticJobs, CollectionType.MissingIndexes, CollectionType.IndexDefinitions };
         private readonly CollectionType[] azureOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats, CollectionType.AzureDBResourceStats, CollectionType.AzureDBServiceObjectives, CollectionType.AzureDBResourceGovernance, CollectionType.ElasticJobs };
         private readonly CollectionType[] azureMasterOnlyCollectionTypes = new[] { CollectionType.AzureDBElasticPoolResourceStats };
         public DBADashSource Source;
@@ -276,6 +277,16 @@ namespace DBADash
         /// optimizer records which queries wanted it.
         /// </summary>
         public int MissingIndexMaxQueriesPerIndex { get; set; } = 10;
+
+        /// <summary>The IndexDefinitions collection's limits - see <see cref="CollectionConfig.GetIndexDefinitionLimits"/>.</summary>
+        public IndexDefinitionLimits IndexDefinitionLimits { get; set; } = new();
+
+        /// <summary>
+        /// What the IndexDefinitions collection last sent for each database, and when it last visited each - so definitions that
+        /// haven't changed aren't sent again, and the databases visited least recently go first.  Held by the service between
+        /// runs; null sends them all.  Replaced by each IndexDefinitions collection.
+        /// </summary>
+        public IReadOnlyDictionary<string, IndexDefinitionsSent> IndexDefinitionsSent { get; set; }
 
         /// <summary>
         /// Elastic job executions created since this time (UTC) are collected.  Held by the service between runs - null for the
@@ -1254,6 +1265,11 @@ namespace DBADash
                 // Instance wide DMVs - nothing to account for in the Azure master database.  SQL 2008 and later.
                 return !isAzureMasterDB && SQLVersion.Major >= 10;
             }
+            else if (collectionType == CollectionType.IndexDefinitions)
+            {
+                // Filtered indexes (filter_definition) are SQL 2008 and later.  No user indexes in the Azure master database.
+                return !isAzureMasterDB && SQLVersion.Major >= 10;
+            }
             else if (collectionType == CollectionType.SpinlockStats && SQLVersion.Major < 10)
             {
                 return false; // sys.dm_os_spinlock_stats was added in SQL 2008
@@ -2061,6 +2077,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             {
                 await CollectMissingIndexesAsync();
             }
+            else if (collectionType == CollectionType.IndexDefinitions)
+            {
+                await CollectIndexDefinitionsAsync();
+            }
             else if (collectionType == CollectionType.ElasticJobs)
             {
                 await CollectElasticJobsAsync();
@@ -2718,6 +2738,43 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             }
             using var result = session.InvokeMethod(stdRegProv, method, parameters);
             return (Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters[outParameter]?.Value);
+        }
+
+        /// <summary>
+        /// The indexes of each database - see <see cref="IndexDefinitionCollector"/>, which visits them within
+        /// <see cref="IndexDefinitionLimits"/> and sends only the definitions that changed.  The status table is always sent, so
+        /// the repository knows how each database went; a database that failed or was skipped, and any not reached, are also
+        /// logged as collection errors.
+        /// </summary>
+        private async Task CollectIndexDefinitionsAsync()
+        {
+            await using var cn = new SqlConnection(ConnectionString);
+            await cn.OpenAsync();
+            await using var usage = await MeasureAsync(cn);
+            var result = await IndexDefinitionCollector.CollectAsync(cn, IsAzureDB, DatabaseNameFilter.Parse(Source.IndexDatabases), IndexDefinitionLimits,
+                IndexDefinitionsSent, DateTime.UtcNow);
+            IndexDefinitionsSent = result.Sent;
+
+            var source = CollectionType.IndexDefinitions.ToString();
+            foreach (DataRow row in result.Databases.Rows)
+            {
+                var status = (IndexDefinitionStatus)(byte)row["status"];
+                if (status is IndexDefinitionStatus.Error or IndexDefinitionStatus.TooManyIndexes)
+                {
+                    LogDBError(source, $"{row[IndexDefinitionTables.DatabaseNameColumn]}: {row["status_message"]}");
+                }
+            }
+
+            if (result.NotVisited > 0)
+            {
+                LogDBError(source, result.TimeLimitReached
+                    ? $"{result.NotVisited:N0} databases not visited: the collection's time limit ({IndexDefinitionLimits.TimeLimitSeconds:N0}s) was reached.  They are visited first next time."
+                    : $"{result.NotVisited:N0} databases not visited: more than the {IndexDefinitionLimits.MaxDatabases:N0} the collection visits in a run.  They are visited first next time.");
+            }
+
+            AddDT(result.Databases);
+            AddDT(result.Indexes);
+            AddDT(result.Columns);
         }
 
         /// <summary>

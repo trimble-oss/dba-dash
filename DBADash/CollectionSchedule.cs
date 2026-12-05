@@ -102,6 +102,8 @@ namespace DBADashService
                             {CollectionType.ServiceBroker, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
                             /* Missing index suggestions from the DMVs - enable to track what the workload wants over time.  every1hour is the suggested schedule. */
                             {CollectionType.MissingIndexes, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
+                            /* Index definitions, for duplicate and overlapping indexes - visits every database, so enable with care.  Daily is the suggested schedule. */
+                            {CollectionType.IndexDefinitions, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = false} },
 
                             {CollectionType.ScheduleInfo, new CollectionSchedule() {Schedule = disabled, RunOnServiceStart = true} },
         };
