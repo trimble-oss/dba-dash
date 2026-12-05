@@ -45,7 +45,18 @@ namespace DBADash.Test
             Assert.AreEqual(expected, TLSCertificateCollector.ToTcpDataSource(dataSource));
         }
 
-        private static readonly IPAddress Listener = IPAddress.Parse("10.0.0.10");
+        [TestMethod]
+        [DataRow(1433, 1433)]
+        [DataRow(32767, 32767)]
+        [DataRow(-15413, 50123)] // A named instance's dynamic port
+        [DataRow(-1, 65535)]
+        [DataRow(50123, 50123)] // If CONNECTIONPROPERTY is fixed
+        public void ToPort(int localTcpPort, int expected)
+        {
+            Assert.AreEqual(expected, TLSCertificateCollector.ToPort(localTcpPort));
+        }
+
+        private static readonly IPAddress Listener =IPAddress.Parse("10.0.0.10");
         private static readonly IPAddress Secondary = IPAddress.Parse("10.0.0.12");
         private static readonly IPAddress Internal = IPAddress.Parse("172.17.0.2");
 

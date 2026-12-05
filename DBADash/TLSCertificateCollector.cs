@@ -66,8 +66,14 @@ namespace DBADash
             await rdr.ReadAsync();
             var isTcp = !rdr.IsDBNull(0) && rdr.GetString(0).Equals("TCP", StringComparison.OrdinalIgnoreCase);
             var address = !rdr.IsDBNull(1) && IPAddress.TryParse(rdr.GetString(1), out var ip) ? ip : null;
-            return new ServerEndpoint(isTcp, address, rdr.IsDBNull(2) ? null : rdr.GetInt32(2));
+            return new ServerEndpoint(isTcp, address, rdr.IsDBNull(2) ? null : ToPort(rdr.GetInt32(2)));
         }
+
+        /// <summary>
+        /// The port from CONNECTIONPROPERTY('local_tcp_port'), which is 65536 less than the port where that's over 32767: the dynamic ports
+        /// named instances listen on.  A port is 16 bits, so the mask gives it back exactly.
+        /// </summary>
+        internal static int ToPort(int localTcpPort) => localTcpPort & 0xFFFF;
 
         /// <summary>The host's addresses, or null if it isn't a host name (a SQL client alias).  Not looked up where there's no server address to compare.</summary>
         private static async Task<IPAddress[]> GetHostAddressesAsync(string host, IPAddress serverAddress, CancellationToken cancellationToken)
