@@ -25,6 +25,9 @@ AS
     from the primary where it is in scope.  Tracked from when the last of the replicas collected was; the replicas not
     collected are counted, as their reads aren't known.
 
+    Queries: where the Query Stats collection has captured plans that read an index, they are counted (dbo.IndexPlanUse),
+    and an index a captured query names in a hint has no drop script - that query fails once it is gone.
+
     The second result is how far each database is tracked, or why it isn't listed.
 */
 SET NOCOUNT ON
@@ -171,50 +174,34 @@ WHERE DB.IsShown = 1
 AND DB.UsageSince IS NOT NULL
 GROUP BY M.InstanceID, M.DatabaseID, U.object_id, U.index_id;
 
+/* The indexes to list, before anything is looked up for them */
 SELECT DB.InstanceID,
        DB.DatabaseID,
-       Inst.InstanceDisplayName AS Instance,
-       D.name AS [Database],
-       TableName = I.SchemaName + N'.' + I.ObjectName,
-       Kind = CASE WHEN R.Reads = 0 THEN 'Unused' ELSE 'Rarely used' END,
-       IndexName = I.IndexName,
-       IndexType = CASE I.type WHEN 2 THEN 'Nonclustered' WHEN 6 THEN 'Nonclustered columnstore' END,
-       IndexKeys = I.KeyColumns,
-       IndexIncludes = I.IncludedColumns,
-       IndexFilter = I.filter_definition,
-       IndexUnique = I.is_unique,
-       IndexSizeMB = I.used_pages / 128.0,
-       Rows = I.row_count,
+       I.SchemaName,
+       I.ObjectName,
+       I.IndexName,
+       I.type,
+       I.KeyColumns,
+       I.IncludedColumns,
+       I.filter_definition,
+       I.is_unique,
+       I.used_pages,
+       I.row_count,
        R.Reads,
        Seeks = ISNULL(U.Seeks, 0),
        Scans = ISNULL(U.Scans, 0),
        Lookups = ISNULL(U.Lookups, 0),
-       Writes = R.Writes,
+       R.Writes,
        U.LastRead,
        U.LastWrite,
        TrackedSince = T.Since,
        DaysTracked = T.Days,
        DB.Replicas,
        DB.ReplicasCollected,
-       Advice = CASE WHEN R.Reads = 0 AND R.Writes = 0
-                     THEN N'Neither read nor written since its usage has been tracked: it costs only its space.'
-                     WHEN R.Reads = 0
-                     THEN N'Not read since its usage has been tracked, but maintained by every write to its table.'
-                     ELSE N'Read fewer times than the days its usage has been tracked, and written more often than read: does what reads it justify its upkeep?' END
-                + CASE WHEN DB.ReplicasCollected < DB.Replicas
-                       THEN N'  ' + CAST(DB.Replicas - DB.ReplicasCollected AS NVARCHAR(10)) + N' of the database''s availability group replicas aren''t collected: reads there aren''t known.'
-                       ELSE N'' END
-                + CASE WHEN I.is_unique = 1
-                       THEN N'  It is unique, so it enforces uniqueness without being read: keep it unless that is enforced some other way.'
-                       ELSE N'  Before dropping it, check it isn''t needed by something that runs less often than it has been tracked - a month end, a year end - or named in an index hint.  Script it first: dropping it is only undone by creating it again.' END,
-       DropScript = CASE WHEN I.is_unique = 0
-                         THEN CONCAT(N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
-                                     N'DROP INDEX ', QUOTENAME(I.IndexName), N' ON ', QUOTENAME(I.SchemaName), N'.', QUOTENAME(I.ObjectName), N';') END,
-       UsageCollected = DB.UsageCollected,
+       DB.UsageCollected,
        DefinitionsCollected = DD.CollectedDate
+INTO #Unused
 FROM #DB DB
-JOIN dbo.Instances Inst ON Inst.InstanceID = DB.InstanceID
-JOIN dbo.Databases D ON D.DatabaseID = DB.DatabaseID
 JOIN dbo.IndexDefinitionDatabases DD ON DD.InstanceID = DB.InstanceID AND DD.DatabaseID = DB.DatabaseID
 JOIN dbo.IndexDefinitions I WITH (FORCESEEK) ON I.InstanceID = DB.InstanceID AND I.DatabaseID = DB.DatabaseID
 LEFT JOIN #Usage U ON U.InstanceID = I.InstanceID AND U.DatabaseID = I.DatabaseID AND U.object_id = I.object_id AND U.index_id = I.index_id
@@ -233,8 +220,69 @@ AND I.is_primary_key = 0
 AND I.is_unique_constraint = 0
 AND T.Days >= @MinDaysTracked
 AND (R.Reads = 0
-     OR (@IncludeRarelyUsed = 1 AND R.Reads < T.Days AND R.Writes > R.Reads))
-ORDER BY CASE WHEN R.Reads = 0 THEN 0 ELSE 1 END, R.Writes DESC, I.used_pages DESC, Inst.InstanceDisplayName, D.name, TableName, I.IndexName;
+     OR (@IncludeRarelyUsed = 1 AND R.Reads < T.Days AND R.Writes > R.Reads));
+
+/*  With the queries whose captured plans read each, on any replica - see dbo.IndexPlanUse.  One that hints it gets no
+    drop script: the query fails once the index is gone.  A plan reading an index its usage says is unread is one
+    that ran before the usage was tracked, or on a replica that isn't collected. */
+SELECT X.InstanceID,
+       X.DatabaseID,
+       Inst.InstanceDisplayName AS Instance,
+       D.name AS [Database],
+       TableName = X.SchemaName + N'.' + X.ObjectName,
+       Kind = CASE WHEN X.Reads = 0 THEN 'Unused' ELSE 'Rarely used' END,
+       IndexName = X.IndexName,
+       IndexType = CASE X.type WHEN 2 THEN 'Nonclustered' WHEN 6 THEN 'Nonclustered columnstore' END,
+       IndexKeys = X.KeyColumns,
+       IndexIncludes = X.IncludedColumns,
+       IndexFilter = X.filter_definition,
+       IndexUnique = X.is_unique,
+       IndexSizeMB = X.used_pages / 128.0,
+       Rows = X.row_count,
+       X.Reads,
+       X.Seeks,
+       X.Scans,
+       X.Lookups,
+       X.Writes,
+       X.LastRead,
+       X.LastWrite,
+       X.TrackedSince,
+       X.DaysTracked,
+       X.Replicas,
+       X.ReplicasCollected,
+       PlanQueries = NULLIF(PU.ReplicaQueries, 0),
+       HintedQueries = NULLIF(PU.HintedQueries, 0),
+       PU.LastHintedRun,
+       Advice = CASE WHEN X.Reads = 0 AND X.Writes = 0
+                     THEN N'Neither read nor written since its usage has been tracked: it costs only its space.'
+                     WHEN X.Reads = 0
+                     THEN N'Not read since its usage has been tracked, but maintained by every write to its table.'
+                     ELSE N'Read fewer times than the days its usage has been tracked, and written more often than read: does what reads it justify its upkeep?' END
+                + CASE WHEN X.ReplicasCollected < X.Replicas
+                       THEN N'  ' + CAST(X.Replicas - X.ReplicasCollected AS NVARCHAR(10)) + N' of the database''s availability group replicas aren''t collected: reads there aren''t known.'
+                       ELSE N'' END
+                + CASE WHEN PU.HintedQueries > 0
+                       THEN N'  ' + CAST(PU.HintedQueries AS NVARCHAR(10)) + N' captured ' + CASE WHEN PU.HintedQueries = 1 THEN N'query names' ELSE N'queries name' END
+                            + N' it in a hint, so ' + CASE WHEN PU.HintedQueries = 1 THEN N'it fails' ELSE N'they fail' END + N' once it is gone: change ' + CASE WHEN PU.HintedQueries = 1 THEN N'it' ELSE N'them' END + N' first.'
+                       WHEN X.Reads = 0 AND PU.ReplicaQueries > 0
+                       THEN N'  Yet ' + CAST(PU.ReplicaQueries AS NVARCHAR(10)) + N' captured ' + CASE WHEN PU.ReplicaQueries = 1 THEN N'query has a plan that reads' ELSE N'queries have a plan that reads' END
+                            + N' it: one that ran before its usage was tracked, or where reads aren''t collected.'
+                       ELSE N'' END
+                + CASE WHEN X.is_unique = 1
+                       THEN N'  It is unique, so it enforces uniqueness without being read: keep it unless that is enforced some other way.'
+                       WHEN PU.HintedQueries > 0
+                       THEN N''
+                       ELSE N'  Before dropping it, check it isn''t needed by something that runs less often than it has been tracked - a month end, a year end - or named in an index hint by a query the Query Stats collection hasn''t captured.  Script it first: dropping it is only undone by creating it again.' END,
+       DropScript = CASE WHEN X.is_unique = 0 AND ISNULL(PU.HintedQueries, 0) = 0
+                         THEN CONCAT(N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
+                                     N'DROP INDEX ', QUOTENAME(X.IndexName), N' ON ', QUOTENAME(X.SchemaName), N'.', QUOTENAME(X.ObjectName), N';') END,
+       X.UsageCollected,
+       X.DefinitionsCollected
+FROM #Unused X
+JOIN dbo.Instances Inst ON Inst.InstanceID = X.InstanceID
+JOIN dbo.Databases D ON D.DatabaseID = X.DatabaseID
+OUTER APPLY dbo.IndexPlanUse(X.InstanceID, X.DatabaseID, X.SchemaName, X.ObjectName, X.IndexName) PU
+ORDER BY CASE WHEN X.Reads = 0 THEN 0 ELSE 1 END, X.Writes DESC, X.used_pages DESC, Inst.InstanceDisplayName, D.name, TableName, X.IndexName;
 
 /*  How far each database is tracked: those with index definitions, shown once, and those with usage but no definitions -
     which can't be listed, as there is nothing to say which indexes there are */

@@ -23,7 +23,8 @@ AS
                                  are none of the above.  Often one index could serve both; a judgement, not a duplicate.
 
     A nonclustered index holds the clustered index's keys as well as its own columns, so they count as held.  The drop
-    script is for an index that isn't a constraint; check it isn't named in an index hint before running it.
+    script is for an index that isn't a constraint, and that no query the Query Stats collection captured names in a
+    hint - that query fails once it is gone (dbo.IndexPlanUse).  One it hasn't captured can, so check before running it.
 
     The second result is how the collection went for each database: one skipped or failing has no duplicates found.
 */
@@ -230,10 +231,17 @@ SELECT P.InstanceID,
        OtherIndexFilter = B.filter_definition,
        OtherIndexSizeMB = B.used_pages / 128.0,
        Rows = A.row_count,
+       PlanQueries = NULLIF(PU.ReplicaQueries, 0),
+       HintedQueries = NULLIF(PU.HintedQueries, 0),
+       PU.LastHintedRun,
        Advice = CASE WHEN A.is_primary_key = 1 OR A.is_unique_constraint = 1
                      THEN K.Advice + N'  It is a constraint: drop it with ALTER TABLE ... DROP CONSTRAINT only once nothing - a foreign key, say - relies on it.'
-                     ELSE K.Advice END,
-       DropScript = CASE WHEN P.Kind IN (1, 2, 4) AND A.is_primary_key = 0 AND A.is_unique_constraint = 0
+                     ELSE K.Advice END
+                + CASE WHEN PU.HintedQueries > 0
+                       THEN N'  ' + CAST(PU.HintedQueries AS NVARCHAR(10)) + N' captured ' + CASE WHEN PU.HintedQueries = 1 THEN N'query names' ELSE N'queries name' END
+                            + N' it in a hint, so ' + CASE WHEN PU.HintedQueries = 1 THEN N'it fails' ELSE N'they fail' END + N' once it is gone: change ' + CASE WHEN PU.HintedQueries = 1 THEN N'it' ELSE N'them' END + N' to name the other index first.'
+                       ELSE N'' END,
+       DropScript = CASE WHEN P.Kind IN (1, 2, 4) AND A.is_primary_key = 0 AND A.is_unique_constraint = 0 AND ISNULL(PU.HintedQueries, 0) = 0
                          THEN CONCAT(N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
                                      N'DROP INDEX ', QUOTENAME(A.IndexName), N' ON ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N';') END,
        IndexFirstSeen = A.FirstSeen,
@@ -244,6 +252,8 @@ JOIN dbo.IndexDefinitions B ON B.InstanceID = P.InstanceID AND B.DatabaseID = P.
 JOIN dbo.Instances Inst ON Inst.InstanceID = P.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = P.DatabaseID
 LEFT JOIN dbo.IndexDefinitionDatabases DS ON DS.InstanceID = P.InstanceID AND DS.DatabaseID = P.DatabaseID
+/* The queries whose captured plans read the index that could go, on any replica */
+OUTER APPLY dbo.IndexPlanUse(P.InstanceID, P.DatabaseID, A.SchemaName, A.ObjectName, A.IndexName) PU
 CROSS APPLY (SELECT KindName = CASE P.Kind WHEN 1 THEN 'Exact duplicate'
                                            WHEN 2 THEN 'Covered by a wider index'
                                            WHEN 3 THEN 'Covered, but unique'

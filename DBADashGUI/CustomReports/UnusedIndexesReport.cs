@@ -61,21 +61,36 @@ namespace DBADashGUI.CustomReports
                         ["DaysTracked"] = new ColumnMetadata { DisplayIndex = 21, Alias = "Days Tracked", FormatString = "N1" },
                         ["Replicas"] = new ColumnMetadata { DisplayIndex = 22, Description = "Availability group replicas of the database - 1 if it isn't in one." },
                         ["ReplicasCollected"] = new ColumnMetadata { DisplayIndex = 23, Alias = "Replicas Collected", Description = "Replicas whose usage is collected.  Reads on the others aren't known." },
-                        ["Advice"] = new ColumnMetadata
+                        ["PlanQueries"] = new ColumnMetadata
                         {
                             DisplayIndex = 24,
+                            Alias = "Plan Queries",
+                            FormatString = "N0",
+                            Description = "Statements, on any availability group replica, whose plans captured by the Query Stats collection read the index - for an unused index, ones that ran before its usage was tracked, or where reads aren't collected.  Blank where none did: Query Stats only captures the plans of the heaviest queries."
+                        },
+                        ["HintedQueries"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 25,
+                            Alias = "Hinted Queries",
+                            FormatString = "N0",
+                            Description = "Captured statements that name the index in a hint: an INDEX hint, which fails once the index is gone, or FORCESEEK, which fails where no other index can be sought.  No drop script where there are any."
+                        },
+                        ["LastHintedRun"] = new ColumnMetadata { DisplayIndex = 26, Alias = "Last Hinted Run", Description = "When the last of the queries hinting it was last seen to run.  UTC." },
+                        ["Advice"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 27,
                             Description = "What to weigh before dropping it.  Click to view.",
                             Link = new TextLinkColumnInfo { TargetColumn = "Advice" }
                         },
                         ["DropScript"] = new ColumnMetadata
                         {
-                            DisplayIndex = 25,
+                            DisplayIndex = 28,
                             Alias = "Drop Script",
-                            Description = "A script to drop the index, to review and run - not for a unique index.  Script the index first, so it can be created again.  Click to view.",
+                            Description = "A script to drop the index, to review and run - not for a unique index, or one a captured query names in a hint.  Script the index first, so it can be created again.  Click to view.",
                             Link = new TextLinkColumnInfo { TargetColumn = "DropScript", TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL }
                         },
-                        ["UsageCollected"] = new ColumnMetadata { DisplayIndex = 26, Alias = "Usage Collected", Description = "When the usage was last collected - the earliest of the replicas.  UTC." },
-                        ["DefinitionsCollected"] = new ColumnMetadata { DisplayIndex = 27, Alias = "Definitions Collected", Description = "When the database's index definitions were last known to be current.  UTC." }
+                        ["UsageCollected"] = new ColumnMetadata { DisplayIndex = 29, Alias = "Usage Collected", Description = "When the usage was last collected - the earliest of the replicas.  UTC." },
+                        ["DefinitionsCollected"] = new ColumnMetadata { DisplayIndex = 30, Alias = "Definitions Collected", Description = "When the database's index definitions were last known to be current.  UTC." }
                     }
                 },
                 [1] = new CustomReportResult

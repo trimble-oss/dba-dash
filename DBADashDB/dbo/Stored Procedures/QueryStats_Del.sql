@@ -43,6 +43,29 @@ BEGIN
             BREAK
     END
 
+    WHILE 1 = 1
+    BEGIN
+        DELETE TOP (@BatchSize)
+        FROM dbo.QueryStatsPlanIndexes
+        WHERE InstanceID = @InstanceID
+        OPTION (RECOMPILE)
+
+        IF @@ROWCOUNT < @BatchSize
+            BREAK
+    END
+
+    /* The indexes the instance's plans read, as for its suggestions below */
+    WHILE 1 = 1
+    BEGIN
+        DELETE TOP (@BatchSize)
+        FROM dbo.PlanIndexes
+        WHERE InstanceID = @InstanceID
+        OPTION (RECOMPILE)
+
+        IF @@ROWCOUNT < @BatchSize
+            BREAK
+    END
+
     /*  The instance's suggestions, now no plan of it refers to them.  Before its databases and the instance itself
         are deleted, which they refer to - see dbo.Instance_Del. */
     WHILE 1 = 1

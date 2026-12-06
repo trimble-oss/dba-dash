@@ -252,6 +252,38 @@ VALUES(@InstanceID,@Name,@ID,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
         }
 
         [TestMethod]
+        public async Task Report_HasNoDropScriptForADuplicateAQueryNamesInAHint()
+        {
+            var instanceID = AddInstance();
+            await ImportAsync(instanceID, T0, await CollectAsync(Prefix + "*"));
+            var databaseID = (int)Scalar($"SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID AND name = N'{Target}'", instanceID)!;
+
+            // Captured plans: one reading IX_T1_a2 by a seek, one naming it in an INDEX hint; IX_T2_a only read
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $@"INSERT INTO dbo.PlanIndexes(InstanceID, DatabaseID, SchemaName, TableName, IndexName, FirstSeen)
+VALUES({instanceID}, {databaseID}, N'dbo', N'T1', N'IX_T1_a2', SYSUTCDATETIME()), ({instanceID}, {databaseID}, N'dbo', N'T2', N'IX_T2_a', SYSUTCDATETIME());
+INSERT INTO dbo.QueryStatsPlanIndexes(InstanceID, PlanIndexID, StatementID, query_plan_hash, IsSeek, IsScan, IsLookup, ForcedIndex, ForceSeek, ForceScan)
+SELECT InstanceID, PlanIndexID, S.StatementID, 0x01, 1, 0, 0, S.Forced, 0, 0
+FROM dbo.PlanIndexes
+CROSS JOIN (VALUES(-1, 0), (-2, 1)) S(StatementID, Forced)
+WHERE InstanceID = {instanceID} AND (IndexName = N'IX_T1_a2' OR S.Forced = 0);");
+            }
+
+            var (duplicates, _) = Report(instanceID);
+            var hinted = duplicates.Single(r => (string)r["IndexName"] == "IX_T1_a2");
+            Assert.AreEqual(DBNull.Value, hinted["DropScript"], "Dropping it would fail the hinted query");
+            Assert.AreEqual(2, hinted["PlanQueries"]);
+            Assert.AreEqual(1, hinted["HintedQueries"]);
+            StringAssert.Contains((string)hinted["Advice"], "1 captured query names it in a hint");
+            var onlyRead = duplicates.Single(r => (string)r["IndexName"] == "IX_T2_a");
+            StringAssert.Contains((string)onlyRead["DropScript"], "DROP INDEX [IX_T2_a]", "Read by a query, but not hinted: its plan can change");
+            Assert.AreEqual(1, onlyRead["PlanQueries"]);
+            Assert.AreEqual(DBNull.Value, onlyRead["HintedQueries"]);
+        }
+
+        [TestMethod]
         public async Task Import_RewritesOnlyWhatChanged()
         {
             var instanceID = AddInstance();

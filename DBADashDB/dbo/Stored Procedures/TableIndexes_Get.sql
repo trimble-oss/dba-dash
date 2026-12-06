@@ -8,6 +8,9 @@ AS
     The indexes of one table - the heap too - with their sizes, from the IndexDefinitions collection, and how each has
     been used, from the IndexUsage collection where it is enabled: added up across restarts and the database's
     availability group replicas, as dbo.UnusedIndexes_Get does.  Sizes are as last collected; times are UTC.
+
+    And the queries whose plans read each index, from the plans the Query Stats collection captured - see
+    dbo.IndexPlanUse: those on this instance, to drill down to, and those on any replica that name it in a hint.
 */
 SET NOCOUNT ON
 
@@ -103,6 +106,11 @@ SELECT I.InstanceID,
        UsageTrackedSince = @UsageSince,
        Replicas = @Replicas,
        ReplicasCollected = @ReplicasCollected,
+       /* Blank rather than 0 where none: the link would otherwise list every query */
+       PlanQueries = NULLIF(PU.Queries, 0),
+       PU.PlanIndexID,
+       HintedQueries = NULLIF(PU.HintedQueries, 0),
+       PU.LastHintedRun,
        I.FirstSeen,
        DefinitionsCollected = DD.CollectedDate
 FROM dbo.IndexDefinitions I
@@ -110,6 +118,10 @@ JOIN dbo.IndexDefinitionDatabases DD ON DD.InstanceID = I.InstanceID AND DD.Data
 JOIN dbo.Instances Inst ON Inst.InstanceID = I.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = I.DatabaseID
 LEFT JOIN #Usage U ON U.index_id = I.index_id
+/* A heap has no name for a plan to read it by */
+OUTER APPLY (SELECT P.PlanIndexID, P.Queries, P.HintedQueries, P.LastHintedRun
+             FROM dbo.IndexPlanUse(I.InstanceID, I.DatabaseID, I.SchemaName, I.ObjectName, I.IndexName) P
+             WHERE I.IndexName IS NOT NULL) PU
 WHERE I.InstanceID = @InstanceID
 AND I.DatabaseID = @DatabaseID
 AND I.object_id = @object_id
