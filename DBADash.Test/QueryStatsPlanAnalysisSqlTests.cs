@@ -398,7 +398,111 @@ namespace DBADash.Test
             Assert.AreEqual(1, Scalar($"SELECT COUNT(*) FROM dbo.MissingIndexes WHERE DatabaseID = {databaseId} AND TableName = N'Orders'"), "Still wanted by a plan");
         }
 
+        [TestMethod]
+        public void ImportStoresTheIndexesEachPlanReads_AndTheGridFiltersToThem()
+        {
+            var instanceId = CreateInstance();
+            Import(instanceId, Snapshot,
+                Statement("GetOrdersHinted", 0x91, HintedIndexPlan()),
+                Statement("GetOrders", 0x92, MissingIndexPlan("[CustomerID]", 50)),
+                Statement("GetCustomer", 0x93, PlanWithoutIndex()));
+
+            var indexes = Rows($"""
+                SELECT P.TableName, P.IndexName, S.ObjectName, QPI.IsSeek, QPI.IsScan, QPI.IsLookup, QPI.ForcedIndex, QPI.ForceSeek, D.name AS DatabaseName
+                FROM dbo.PlanIndexes P
+                JOIN dbo.Databases D ON D.DatabaseID = P.DatabaseID
+                JOIN dbo.QueryStatsPlanIndexes QPI ON QPI.InstanceID = P.InstanceID AND QPI.PlanIndexID = P.PlanIndexID
+                JOIN dbo.QueryStatements S ON S.StatementID = QPI.StatementID
+                WHERE P.InstanceID = {instanceId}
+                """);
+            Assert.AreEqual(4, indexes.Count, "IX_Orders_Customer and PK_Orders for the hinted query, PK_Orders and PK_Customers for the others");
+            Assert.AreEqual(3, Scalar($"SELECT COUNT(*) FROM dbo.PlanIndexes WHERE InstanceID = {instanceId}"), "PK_Orders once, for both plans reading it");
+            var hinted = indexes.Single(r => (string)r["IndexName"] == "IX_Orders_Customer");
+            Assert.AreEqual("Sales", hinted["DatabaseName"]);
+            Assert.AreEqual(true, hinted["IsSeek"]);
+            Assert.AreEqual(true, hinted["ForcedIndex"]);
+            var lookup = indexes.Single(r => (string)r["IndexName"] == "PK_Orders" && (string)r["ObjectName"] == "GetOrdersHinted");
+            Assert.AreEqual(true, lookup["IsLookup"]);
+            Assert.AreEqual(false, lookup["ForcedIndex"]);
+            Assert.AreEqual(true, indexes.Single(r => (string)r["IndexName"] == "PK_Orders" && (string)r["ObjectName"] == "GetOrders")["IsScan"]);
+
+            var pkOrders = Convert.ToInt32(Scalar($"SELECT PlanIndexID FROM dbo.PlanIndexes WHERE InstanceID = {instanceId} AND IndexName = N'PK_Orders'"));
+            var grid = Results(instanceId, planIndexId: pkOrders).Tables[0];
+            CollectionAssert.AreEquivalent(new[] { "dbo.GetOrders", "dbo.GetOrdersHinted" },
+                grid.Rows.Cast<DataRow>().Select(r => r["QueryName"] as string).Where(n => n != null && !n.StartsWith('{')).ToArray(),
+                "Only the queries whose plans read the index: " + string.Join(", ", grid.Rows.Cast<DataRow>().Select(r => r["QueryName"])));
+
+            // A week later, read again with a plan that reads another index: the plan's indexes are replaced
+            Execute($"UPDATE P SET CaptureDate = DATEADD(d, -8, P.CaptureDate) FROM dbo.QueryStatsPlans P JOIN dbo.QueryStatements S ON S.StatementID = P.StatementID WHERE S.InstanceID = {instanceId}");
+            Import(instanceId, Snapshot.AddMinutes(5), Statement("GetCustomer", 0x93, MissingIndexPlan("[CustomerID]", 50)));
+            Assert.AreEqual(0, Scalar($"SELECT COUNT(*) FROM dbo.QueryStatsPlanIndexes QPI JOIN dbo.PlanIndexes P ON P.InstanceID = QPI.InstanceID AND P.PlanIndexID = QPI.PlanIndexID WHERE P.InstanceID = {instanceId} AND P.IndexName = N'PK_Customers'"));
+        }
+
+        [TestMethod]
+        public void DeletingAnInstancesQueryStatsAndThePurgeRemoveThePlanIndexes()
+        {
+            var instanceId = CreateInstance();
+            var otherInstanceId = CreateInstance();
+            Import(instanceId, Snapshot, Statement("GetOrdersHinted", 0xA1, HintedIndexPlan()));
+            Import(otherInstanceId, Snapshot, Statement("GetOrdersHinted", 0xA1, HintedIndexPlan()));
+            var otherDatabaseId = Convert.ToInt32(Scalar($"SELECT DatabaseID FROM dbo.Databases WHERE InstanceID = {otherInstanceId}"));
+
+            Execute($"EXEC dbo.QueryStats_60MIN_Del @InstanceID = {instanceId}, @DaysToKeep = 0; EXEC dbo.QueryStats_Del @InstanceID = {instanceId}, @DaysToKeep = 0;");
+            Assert.AreEqual(0, Scalar($"SELECT COUNT(*) FROM dbo.PlanIndexes WHERE InstanceID = {instanceId}"));
+            Assert.AreEqual(0, Scalar($"SELECT COUNT(*) FROM dbo.QueryStatsPlanIndexes WHERE InstanceID = {instanceId}"));
+            Assert.AreEqual(2, Scalar($"SELECT COUNT(*) FROM dbo.QueryStatsPlanIndexes WHERE InstanceID = {otherInstanceId}"), "Another instance's are left alone");
+
+            // Read by nothing: one a week old, and one stored a moment ago by an import that may not have committed
+            Execute($"""
+                INSERT INTO dbo.PlanIndexes (InstanceID, DatabaseID, SchemaName, TableName, IndexName, FirstSeen)
+                VALUES ({otherInstanceId}, {otherDatabaseId}, N'dbo', N'Old', N'IX_Old', DATEADD(d, -7, SYSUTCDATETIME())),
+                       ({otherInstanceId}, {otherDatabaseId}, N'dbo', N'New', N'IX_New', SYSUTCDATETIME());
+                UPDATE dbo.PlanIndexes SET FirstSeen = DATEADD(d, -7, SYSUTCDATETIME()) WHERE InstanceID = {otherInstanceId};
+                UPDATE dbo.PlanIndexes SET FirstSeen = SYSUTCDATETIME() WHERE InstanceID = {otherInstanceId} AND TableName = N'New';
+                """);
+            Execute("EXEC dbo.PurgeQueryStatements");
+            Assert.AreEqual(0, Scalar($"SELECT COUNT(*) FROM dbo.PlanIndexes WHERE InstanceID = {otherInstanceId} AND TableName = N'Old'"), "Old and unread: purged");
+            Assert.AreEqual(1, Scalar($"SELECT COUNT(*) FROM dbo.PlanIndexes WHERE InstanceID = {otherInstanceId} AND TableName = N'New'"), "Too new to be sure it's unread");
+            Assert.AreEqual(2, Scalar($"SELECT COUNT(*) FROM dbo.PlanIndexes WHERE InstanceID = {otherInstanceId} AND TableName = N'Orders'"), "Still read by a plan");
+        }
+
         // ------------------------------------------------------------------ helpers
+
+        /// <summary>The reading of a plan seeking Sales.dbo.Orders by an index named in an INDEX hint, then looking up the clustered index</summary>
+        private static string HintedIndexPlan() =>
+            PlanAnalysis.Analyse("""
+                <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.4222.2">
+                  <BatchSequence><Batch><Statements>
+                    <StmtSimple StatementId="1" StatementText="SELECT 1" StatementType="SELECT" StatementSubTreeCost="0.1">
+                      <QueryPlan CompileCPU="1">
+                        <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" AvgRowSize="10" EstimatedTotalSubtreeCost="1">
+                          <OutputList /><NestedLoops Optimized="0">
+                            <RelOp NodeId="1" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" AvgRowSize="10" EstimatedTotalSubtreeCost="1">
+                              <OutputList /><IndexScan Ordered="1" ForcedIndex="1" ForceSeek="0" ForceScan="0"><Object Database="[Sales]" Schema="[dbo]" Table="[Orders]" Index="[IX_Orders_Customer]" /></IndexScan>
+                            </RelOp>
+                            <RelOp NodeId="2" PhysicalOp="Clustered Index Seek" LogicalOp="Clustered Index Seek" EstimateRows="1" AvgRowSize="10" EstimatedTotalSubtreeCost="1">
+                              <OutputList /><IndexScan Lookup="1" Ordered="1" ForcedIndex="1" ForceSeek="0" ForceScan="0"><Object Database="[Sales]" Schema="[dbo]" Table="[Orders]" Index="[PK_Orders]" /></IndexScan>
+                            </RelOp>
+                          </NestedLoops>
+                        </RelOp>
+                      </QueryPlan>
+                    </StmtSimple>
+                  </Statements></Batch></BatchSequence>
+                </ShowPlanXML>
+                """)!.ToXml();
+
+        private static List<Dictionary<string, object>> Rows(string sql)
+        {
+            using var cn = Open();
+            using var cmd = new SqlCommand(sql, cn);
+            using var reader = cmd.ExecuteReader();
+            var rows = new List<Dictionary<string, object>>();
+            while (reader.Read())
+            {
+                rows.Add(Enumerable.Range(0, reader.FieldCount).ToDictionary(reader.GetName, reader.GetValue));
+            }
+            return rows;
+        }
 
         private sealed record StatementRow(string ObjectName, byte Id, string? Analysis, long WorkerTime, bool SendPlan, byte[] Plan, byte ShapeId);
 
@@ -522,7 +626,7 @@ namespace DBADash.Test
         private static DataTable Grid(int instanceId, bool missingIndexOnly) => Results(instanceId, missingIndexOnly).Tables[0];
 
         /// <summary>All of the grid's results: the queries, the collection quality and the missing indexes.</summary>
-        private static DataSet Results(int instanceId, bool missingIndexOnly = false, int? missingIndexId = null, string groupBy = "Statement")
+        private static DataSet Results(int instanceId, bool missingIndexOnly = false, int? missingIndexId = null, string groupBy = "Statement", int? planIndexId = null)
         {
             var ids = new DataTable();
             ids.Columns.Add("ID", typeof(int));
@@ -535,6 +639,7 @@ namespace DBADash.Test
             cmd.Parameters.Add("@GroupBy", SqlDbType.VarChar, 20).Value = groupBy;
             cmd.Parameters.Add("@MissingIndexOnly", SqlDbType.Bit).Value = missingIndexOnly;
             cmd.Parameters.Add("@MissingIndexID", SqlDbType.Int).Value = (object?)missingIndexId ?? DBNull.Value;
+            cmd.Parameters.Add("@PlanIndexID", SqlDbType.Int).Value = (object?)planIndexId ?? DBNull.Value;
             var ds = new DataSet();
             using var da = new SqlDataAdapter(cmd);
             da.Fill(ds);

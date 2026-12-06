@@ -29,6 +29,9 @@ CREATE PROC dbo.QueryStats_Get (
         grain was asked for, and a row then counts only those of its plans, so it shows the work the index was wanted
         for rather than all of the query's. */
     @MissingIndexID INT = NULL,
+    /*  Only the plans that read one index (dbo.PlanIndexes) - the index reports' Plan Queries link.  As for
+        @MissingIndexID, a row then counts only those of its plans. */
+    @PlanIndexID INT = NULL,
     @Top INT = 100
 )
 AS
@@ -222,6 +225,30 @@ BEGIN
                                                               AND MI.MissingIndexID = @MissingIndexID;
 END
 
+/*  The plans that read one index, by the index's own range of the clustered key - see @PlanIndexID.  With both, the
+    plans that do both. */
+IF @PlanIndexID IS NOT NULL
+BEGIN
+    IF @MissingIndexID IS NOT NULL
+    BEGIN
+        DELETE IP
+        FROM #IndexPlans IP
+        WHERE NOT EXISTS (SELECT 1
+                          FROM dbo.QueryStatsPlanIndexes PI
+                          WHERE PI.StatementID = IP.StatementID
+                          AND PI.query_plan_hash = IP.query_plan_hash
+                          AND PI.PlanIndexID = @PlanIndexID);
+    END
+    ELSE
+    BEGIN
+        INSERT INTO #IndexPlans (StatementID, query_plan_hash)
+        SELECT PI.StatementID, PI.query_plan_hash
+        FROM #Scope T
+        JOIN dbo.QueryStatsPlanIndexes PI WITH (FORCESEEK) ON PI.InstanceID = T.InstanceID
+                                                          AND PI.PlanIndexID = @PlanIndexID;
+    END
+END
+
 /*
     One pass over the deltas, aggregated at statement and plan grain before anything is joined to them.  The
     statements, their text and the filters on them then apply to a row per statement and plan rather than to
@@ -290,10 +317,10 @@ AND (@QueryHash IS NULL OR F.StatementID IN (SELECT S.StatementID FROM #FamilySt
 /*  The parameter is converted rather than every row's hash.  Not a seek - the plan hash isn't in the key - but a
     filter on the rows the window reads anyway. */
 AND (@PlanHash IS NULL OR F.query_plan_hash = CONVERT(BINARY(8), @PlanHash, 1))
-AND (@MissingIndexID IS NULL OR EXISTS (SELECT 1
-                                        FROM #IndexPlans IP
-                                        WHERE IP.StatementID = F.StatementID
-                                        AND IP.query_plan_hash = F.query_plan_hash))
+AND ((@MissingIndexID IS NULL AND @PlanIndexID IS NULL) OR EXISTS (SELECT 1
+                                                                   FROM #IndexPlans IP
+                                                                   WHERE IP.StatementID = F.StatementID
+                                                                   AND IP.query_plan_hash = F.query_plan_hash))
 GROUP BY F.InstanceID, F.StatementID, F.query_plan_hash
 OPTION (RECOMPILE);
 
@@ -395,7 +422,7 @@ OPTION (RECOMPILE);
     rows it drilled into, so has no instance figures to set the rollup against.  #Facts is from before the
     database filter, so it has them otherwise.
 */
-IF @DatabaseID > 0 AND @StatementID IS NULL AND @QueryHash IS NULL AND @PlanHash IS NULL AND @ObjectName IS NULL AND @MissingIndexID IS NULL
+IF @DatabaseID > 0 AND @StatementID IS NULL AND @QueryHash IS NULL AND @PlanHash IS NULL AND @ObjectName IS NULL AND @MissingIndexID IS NULL AND @PlanIndexID IS NULL
 BEGIN
     DECLARE @Note NVARCHAR(500)
 

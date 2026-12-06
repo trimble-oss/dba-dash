@@ -586,6 +586,8 @@ namespace DBADashGUI.CustomReports
                     new() { ParamName = "@MissingIndexOnly", ParamType = "BIT" },
                     // The Missing Indexes result's Queries link
                     new() { ParamName = "@MissingIndexID", ParamType = "INT" },
+                    // The index reports' Plan Queries link: the plans that read one index
+                    new() { ParamName = "@PlanIndexID", ParamType = "INT" },
                     new() { ParamName = "@Top", ParamType = "INT" }
                 }
             },

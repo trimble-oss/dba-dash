@@ -5,8 +5,9 @@ CREATE PROC dbo.QueryStatsPlans_Upd (
 AS
 /*
     Store query stats plans, each with what the collector read from it: the plan itself and its own columns on
-    dbo.QueryStatsPlans, and the indexes it wanted in dbo.MissingIndexes and dbo.QueryStatsPlanMissingIndexes.  Called
-    by dbo.QueryStats_Upd for the collection's plans, and by dbo.QueryStatsPlan_Add for a plan the grid fetched.
+    dbo.QueryStatsPlans, the indexes it wanted in dbo.MissingIndexes and dbo.QueryStatsPlanMissingIndexes, and the
+    indexes it reads in dbo.PlanIndexes and dbo.QueryStatsPlanIndexes.  Called by dbo.QueryStats_Upd for the
+    collection's plans, and by dbo.QueryStatsPlan_Add for a plan the grid fetched.
 
     The reading is done in the collector, where the plan's text already is - one forward-only pass, about 0.1 ms for
     a typical plan.  Done here with XQuery over the stored plans it measured around a hundred times that, on the one
@@ -121,6 +122,53 @@ AND I.SchemaName IS NOT NULL
 AND I.TableName IS NOT NULL
 AND (I.EqualityColumns IS NOT NULL OR I.InequalityColumns IS NOT NULL);
 
+/*  The indexes each plan reads (version 3 on), by database as the suggestions are.  A plan reads each once - the
+    collector lists every index once with every way it is read - so this is a row per plan and index. */
+CREATE TABLE #PlanIndex (
+    StatementID BIGINT NOT NULL,
+    query_plan_hash BINARY(8) NOT NULL,
+    DatabaseID INT NOT NULL,
+    SchemaName NVARCHAR(128) COLLATE DATABASE_DEFAULT NOT NULL,
+    TableName NVARCHAR(128) COLLATE DATABASE_DEFAULT NOT NULL,
+    IndexName NVARCHAR(128) COLLATE DATABASE_DEFAULT NOT NULL,
+    IsSeek BIT NOT NULL,
+    IsScan BIT NOT NULL,
+    IsLookup BIT NOT NULL,
+    ForcedIndex BIT NOT NULL,
+    ForceSeek BIT NOT NULL,
+    ForceScan BIT NOT NULL,
+    PlanIndexID INT NULL
+);
+
+INSERT INTO #PlanIndex (StatementID, query_plan_hash, DatabaseID, SchemaName, TableName, IndexName, IsSeek, IsScan,
+                        IsLookup, ForcedIndex, ForceSeek, ForceScan)
+SELECT A.StatementID,
+       A.query_plan_hash,
+       D.DatabaseID,
+       I.SchemaName,
+       I.TableName,
+       I.IndexName,
+       ISNULL(N.X.value('@Seek', 'bit'), 0),
+       ISNULL(N.X.value('@Scan', 'bit'), 0),
+       ISNULL(N.X.value('@Lookup', 'bit'), 0),
+       ISNULL(N.X.value('@ForcedIndex', 'bit'), 0),
+       ISNULL(N.X.value('@ForceSeek', 'bit'), 0),
+       ISNULL(N.X.value('@ForceScan', 'bit'), 0)
+FROM #Plans A
+CROSS APPLY A.Analysis.nodes('/PlanAnalysis/Index') N(X)
+CROSS APPLY (SELECT N.X.value('@Database', 'nvarchar(128)') AS DatabaseName,
+                    N.X.value('@Schema', 'nvarchar(128)') AS SchemaName,
+                    N.X.value('@Table', 'nvarchar(128)') AS TableName,
+                    N.X.value('@Name', 'nvarchar(128)') AS IndexName) I
+JOIN dbo.Databases D
+    ON D.InstanceID = @InstanceID
+    AND D.name = I.DatabaseName
+    AND D.IsActive = 1
+WHERE A.Version IS NOT NULL
+AND I.SchemaName IS NOT NULL
+AND I.TableName IS NOT NULL
+AND I.IndexName IS NOT NULL;
+
 /* The plans written, new or replaced: only those take the reading they came with */
 CREATE TABLE #Written (
     StatementID BIGINT NOT NULL,
@@ -226,6 +274,66 @@ JOIN #Written W
     AND W.query_plan_hash = I.query_plan_hash
 WHERE I.MissingIndexID IS NOT NULL
 GROUP BY I.StatementID, I.query_plan_hash, I.MissingIndexID;
+
+/*  Indexes read for the first time, locked while checked for the reason the suggestions are: two imports of plans
+    reading the same new index store it once */
+INSERT INTO dbo.PlanIndexes (InstanceID, DatabaseID, SchemaName, TableName, IndexName, FirstSeen)
+SELECT DISTINCT @InstanceID,
+       I.DatabaseID,
+       I.SchemaName,
+       I.TableName,
+       I.IndexName,
+       SYSUTCDATETIME()
+FROM #PlanIndex I
+WHERE EXISTS (SELECT 1
+              FROM #Written W
+              WHERE W.StatementID = I.StatementID
+              AND W.query_plan_hash = I.query_plan_hash)
+AND NOT EXISTS (SELECT 1
+                FROM dbo.PlanIndexes P WITH (UPDLOCK, HOLDLOCK, FORCESEEK)
+                WHERE P.InstanceID = @InstanceID
+                AND P.DatabaseID = I.DatabaseID
+                AND P.TableName = I.TableName
+                AND P.SchemaName = I.SchemaName
+                AND P.IndexName = I.IndexName);
+
+UPDATE I
+    SET I.PlanIndexID = P.PlanIndexID
+FROM #PlanIndex I
+JOIN dbo.PlanIndexes P WITH (FORCESEEK)
+    ON P.InstanceID = @InstanceID
+    AND P.DatabaseID = I.DatabaseID
+    AND P.TableName = I.TableName
+    AND P.SchemaName = I.SchemaName
+    AND P.IndexName = I.IndexName;
+
+/* The replaced plan's indexes - by the plan, the nonclustered index */
+DELETE C
+FROM dbo.QueryStatsPlanIndexes C WITH (FORCESEEK)
+JOIN #Written W
+    ON W.StatementID = C.StatementID
+    AND W.query_plan_hash = C.query_plan_hash;
+
+/*  Grouped all the same: names the collector kept apart can be one index here - a database's name in another case,
+    on a case insensitive repository */
+INSERT INTO dbo.QueryStatsPlanIndexes (InstanceID, PlanIndexID, StatementID, query_plan_hash, IsSeek, IsScan, IsLookup,
+                                       ForcedIndex, ForceSeek, ForceScan)
+SELECT @InstanceID,
+       I.PlanIndexID,
+       I.StatementID,
+       I.query_plan_hash,
+       MAX(CONVERT(TINYINT, I.IsSeek)),
+       MAX(CONVERT(TINYINT, I.IsScan)),
+       MAX(CONVERT(TINYINT, I.IsLookup)),
+       MAX(CONVERT(TINYINT, I.ForcedIndex)),
+       MAX(CONVERT(TINYINT, I.ForceSeek)),
+       MAX(CONVERT(TINYINT, I.ForceScan))
+FROM #PlanIndex I
+JOIN #Written W
+    ON W.StatementID = I.StatementID
+    AND W.query_plan_hash = I.query_plan_hash
+WHERE I.PlanIndexID IS NOT NULL
+GROUP BY I.StatementID, I.query_plan_hash, I.PlanIndexID;
 
 /*  Every plan written takes its reading's columns - NULL throughout for one sent without a reading, which is then
     read the next time a service that reads plans sends it. */

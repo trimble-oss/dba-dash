@@ -226,6 +226,116 @@ namespace DBADash.Test
             Assert.IsNull(index.Attribute("Equality"));
         }
 
+        [TestMethod]
+        public void IndexesReadMatchAFullParseOfTheSamplePlans()
+        {
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+            var withIndexes = 0;
+            foreach (var file in SamplePlans())
+            {
+                var xml = File.ReadAllText(file);
+                var expected = XDocument.Parse(xml).Descendants(ns + "IndexScan")
+                    .SelectMany(s => s.Elements(ns + "Object"))
+                    .Select(o => (Database: Unquote((string?)o.Attribute("Database")), Schema: Unquote((string?)o.Attribute("Schema")),
+                                  Table: Unquote((string?)o.Attribute("Table")), Index: Unquote((string?)o.Attribute("Index"))))
+                    .Where(o => o.Database != null && o.Schema != null && o.Index != null && o.Table != null && o.Table[0] is not ('#' or '@'))
+                    .Distinct()
+                    .OrderBy(o => o.ToString())
+                    .ToList();
+                var actual = PlanAnalysis.Analyse(xml)!.Indexes
+                    .Select(i => (Database: (string?)i.Database, Schema: (string?)i.Schema, Table: (string?)i.Table, Index: (string?)i.Index))
+                    .OrderBy(o => o.ToString())
+                    .ToList();
+                CollectionAssert.AreEqual(expected, actual, Path.GetFileName(file));
+                if (expected.Count > 0) withIndexes++;
+            }
+            Assert.IsTrue(withIndexes >= 10, "Most sample plans read an index.");
+        }
+
+        [TestMethod]
+        public void AnIndexHintIsOnTheIndexItNamesNotTheLookupItCauses()
+        {
+            var analysis = PlanAnalysis.Analyse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Plans", "AccessSeekLookup.sqlplan")))!;
+            var hinted = analysis.Indexes.Single(i => i.Index == "IX_Orders_Customer");
+            Assert.AreEqual("AccessPaths", hinted.Database);
+            Assert.AreEqual("dbo", hinted.Schema);
+            Assert.AreEqual("Orders", hinted.Table);
+            Assert.IsTrue(hinted.Seek);
+            Assert.IsFalse(hinted.Scan);
+            Assert.IsTrue(hinted.ForcedIndex);
+
+            var lookedUp = analysis.Indexes.Single(i => i.Index == "PK_Orders");
+            Assert.IsTrue(lookedUp.Lookup);
+            Assert.IsFalse(lookedUp.Seek, "A lookup is a lookup, though its operator is a clustered index seek");
+            Assert.IsFalse(lookedUp.ForcedIndex, "The plan marks the lookup forced too, but the hint names the other index");
+        }
+
+        [TestMethod]
+        public void EachIndexIsListedOnceWithEveryWayItIsRead_AndNoneOnTempTablesOrHeaps()
+        {
+            var analysis = PlanAnalysis.Analyse(IndexPlan(
+                IndexOp("Index Seek", """ForceSeek="1" """, """Database="[Sales]" Schema="[dbo]" Table="[Orders]" Index="[IX_Orders_Date]" """),
+                IndexOp("Index Scan", "", """Database="[Sales]" Schema="[dbo]" Table="[Orders]" Index="[IX_Orders_Date]" """),
+                IndexOp("Clustered Index Scan", """ForceScan="1" """, """Database="[Sales]" Schema="[dbo]" Table="[Order]]Lines]" Index="[PK_OrderLines]" """),
+                IndexOp("Index Seek", "", """Database="[tempdb]" Schema="[dbo]" Table="[#Work]" Index="[IX_Work]" """),
+                IndexOp("Index Seek", "", """Table="[@t]" Index="[PK_t]" """),
+                IndexOp("RID Lookup", """Lookup="1" """, """Database="[Sales]" Schema="[dbo]" Table="[Heap]" IndexKind="Heap" """)))!;
+
+            Assert.AreEqual(2, analysis.Indexes.Count, string.Join(", ", analysis.Indexes.Select(i => i.Table + "." + i.Index)));
+            var date = analysis.Indexes.Single(i => i.Index == "IX_Orders_Date");
+            Assert.IsTrue(date.Seek && date.Scan && date.ForceSeek);
+            Assert.IsFalse(date.ForcedIndex);
+            var lines = analysis.Indexes.Single(i => i.Index == "PK_OrderLines");
+            Assert.AreEqual("Order]Lines", lines.Table, "Unquoted as the plan's other names are");
+            Assert.IsTrue(lines.Scan && lines.ForceScan);
+            Assert.IsTrue(analysis.HasKeyLookup);
+
+            var sent = XElement.Parse(analysis.ToXml()).Elements("Index").ToList();
+            Assert.AreEqual(2, sent.Count);
+            var sentDate = sent.Single(e => (string?)e.Attribute("Name") == "IX_Orders_Date");
+            Assert.AreEqual("Sales", (string?)sentDate.Attribute("Database"));
+            Assert.AreEqual("1", (string?)sentDate.Attribute("ForceSeek"));
+            Assert.IsNull(sentDate.Attribute("ForcedIndex"), "Absent where not set");
+        }
+
+        [TestMethod]
+        public void IndexesReadFromOnePlanAreCapped()
+        {
+            var ops = Enumerable.Range(1, PlanAnalysis.MaxIndexes + 10)
+                .Select(i => IndexOp("Index Seek", "", $"""Database="[Sales]" Schema="[dbo]" Table="[T{i}]" Index="[IX]" """))
+                .ToArray();
+            Assert.AreEqual(PlanAnalysis.MaxIndexes, PlanAnalysis.Analyse(IndexPlan(ops))!.Indexes.Count);
+        }
+
+        private static string? Unquote(string? name) =>
+            name is { Length: >= 2 } && name[0] == '[' && name[^1] == ']' ? name[1..^1].Replace("]]", "]") : name;
+
+        private static string IndexOp(string physicalOp, string indexScanAttributes, string objectAttributes) =>
+            $"""
+             <RelOp NodeId="1" PhysicalOp="{physicalOp}" LogicalOp="{physicalOp}" EstimateRows="1" AvgRowSize="10" EstimatedTotalSubtreeCost="1">
+               <OutputList />
+               <IndexScan Ordered="1" {indexScanAttributes}><DefinedValues /><Object {objectAttributes} /></IndexScan>
+             </RelOp>
+             """;
+
+        /// <summary>A one-statement plan whose operators all hang off one concatenation.</summary>
+        private static string IndexPlan(params string[] relOps) =>
+            $"""
+             <?xml version="1.0" encoding="utf-16"?>
+             <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.4222.2">
+               <BatchSequence><Batch><Statements>
+                 <StmtSimple StatementId="1" StatementText="SELECT 1" StatementType="SELECT">
+                   <QueryPlan>
+                     <RelOp NodeId="0" PhysicalOp="Concatenation" LogicalOp="Concatenation" EstimateRows="1" AvgRowSize="10" EstimatedTotalSubtreeCost="1">
+                       <OutputList />
+                       <Concat>{string.Concat(relOps)}</Concat>
+                     </RelOp>
+                   </QueryPlan>
+                 </StmtSimple>
+               </Statements></Batch></BatchSequence>
+             </ShowPlanXML>
+             """;
+
         private static System.Collections.Generic.List<string> Columns(string? list) =>
             list == null
                 ? new()

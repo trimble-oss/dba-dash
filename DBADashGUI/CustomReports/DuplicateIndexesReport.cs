@@ -57,21 +57,36 @@ namespace DBADashGUI.CustomReports
                         ["OtherIndexFilter"] = new ColumnMetadata { DisplayIndex = 16, Alias = "Other Filter" },
                         ["OtherIndexSizeMB"] = new ColumnMetadata { DisplayIndex = 17, Alias = "Other Size (MB)", FormatString = "N1" },
                         ["Rows"] = new ColumnMetadata { DisplayIndex = 18, FormatString = "N0" },
-                        ["Advice"] = new ColumnMetadata
+                        ["PlanQueries"] = new ColumnMetadata
                         {
                             DisplayIndex = 19,
+                            Alias = "Plan Queries",
+                            FormatString = "N0",
+                            Description = "Statements, on any availability group replica, whose plans captured by the Query Stats collection read this index.  Blank where none did: Query Stats only captures the plans of the heaviest queries."
+                        },
+                        ["HintedQueries"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 20,
+                            Alias = "Hinted Queries",
+                            FormatString = "N0",
+                            Description = "Captured statements that name this index in a hint: an INDEX hint, which fails once the index is gone, or FORCESEEK, which fails where no other index can be sought.  No drop script where there are any."
+                        },
+                        ["LastHintedRun"] = new ColumnMetadata { DisplayIndex = 21, Alias = "Last Hinted Run", Description = "When the last of the queries hinting it was last seen to run.  UTC." },
+                        ["Advice"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 22,
                             Description = "Why it is redundant, and what to weigh.  Click to view.",
                             Link = new TextLinkColumnInfo { TargetColumn = "Advice" }
                         },
                         ["DropScript"] = new ColumnMetadata
                         {
-                            DisplayIndex = 20,
+                            DisplayIndex = 23,
                             Alias = "Drop Script",
-                            Description = "A script to drop the index, to review and run - not for constraints, or an index that enforces uniqueness the other doesn't.  Check no query names it in an index hint first: one that does fails once it is gone.  Click to view.",
+                            Description = "A script to drop the index, to review and run - not for constraints, an index that enforces uniqueness the other doesn't, or one a captured query names in a hint.  A query the Query Stats collection hasn't captured can name it too: one that does fails once it is gone.  Click to view.",
                             Link = new TextLinkColumnInfo { TargetColumn = "DropScript", TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL }
                         },
-                        ["IndexFirstSeen"] = new ColumnMetadata { DisplayIndex = 21, Alias = "First Seen", Description = "When the collection first saw the index.  UTC." },
-                        ["Collected"] = new ColumnMetadata { DisplayIndex = 22, Description = "When the database's index definitions were last known to be current.  UTC." }
+                        ["IndexFirstSeen"] = new ColumnMetadata { DisplayIndex = 24, Alias = "First Seen", Description = "When the collection first saw the index.  UTC." },
+                        ["Collected"] = new ColumnMetadata { DisplayIndex = 25, Description = "When the database's index definitions were last known to be current.  UTC." }
                     }
                 },
                 [1] = new CustomReportResult

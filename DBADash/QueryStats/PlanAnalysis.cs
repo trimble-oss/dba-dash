@@ -32,10 +32,23 @@ namespace DBADash.QueryStats
         /// <para>2: the same reading as 1.  Raised so the repository replaces every plan read at 1 with the one its
         /// reading came from: a plan stored before plans were read kept its first plan and took a later compile's
         /// reading, whose estimates - a missing index's impact among them - can differ.</para>
+        /// <para>3: the indexes the plan reads, and the hints naming them - see <see cref="Indexes"/>.</para>
         /// </summary>
-        public const byte CurrentVersion = 2;
+        public const byte CurrentVersion = 3;
+
+        /// <summary>The most indexes read from one plan.  A plan of a few hundred operators reads perhaps a few dozen;
+        /// this only bounds what one pathological plan sends.</summary>
+        public const int MaxIndexes = 200;
 
         public List<MissingIndexSuggestion> MissingIndexes { get; } = new();
+
+        /// <summary>
+        /// The indexes the plan seeks, scans or looks up rows in - each once, however many operators read it - and
+        /// whether the query names it in a hint.  Not the indexes it only writes to: an insert, update or delete
+        /// maintains every index on its table, which the usage statistics already count.  None on temp tables or
+        /// table variables, and no heaps, which have no index to name.
+        /// </summary>
+        public List<PlanIndexUse> Indexes { get; } = new();
 
         /// <summary>An implicit conversion that stopped an index seek: a column converted to match a value of
         /// another type, so its index can't be sought on.  ConvertIssue="Seek Plan".</summary>
@@ -122,6 +135,16 @@ namespace DBADash.QueryStats
             string columnUsage = null;
             var tvfDepth = -1;
 
+            // The index operator being read: its RelOp's physical operator comes first, then the IndexScan element,
+            // then the Object it reads, one level inside it
+            string physicalOp = null;
+            var indexScanDepth = -1;
+            var lookup = false;
+            var forcedIndex = false;
+            var forceSeek = false;
+            var forceScan = false;
+            var indexes = new Dictionary<(string, string, string, string), PlanIndexUse>();
+
             using var reader = XmlReader.Create(new StringReader(planXml), ReaderSettings);
             while (reader.Read())
             {
@@ -138,6 +161,9 @@ namespace DBADash.QueryStats
                             break;
                         case "TableValuedFunction":
                             tvfDepth = -1;
+                            break;
+                        case "IndexScan":
+                            indexScanDepth = -1;
                             break;
                     }
                     continue;
@@ -190,8 +216,16 @@ namespace DBADash.QueryStats
                     case "ColumnsWithNoStatistics":
                         result.HasColumnsWithNoStatistics = true;
                         break;
+                    case "RelOp":
+                        physicalOp = reader.GetAttribute("PhysicalOp");
+                        break;
                     case "IndexScan":
-                        if (Bool(reader.GetAttribute("Lookup"))) result.HasKeyLookup = true;
+                        lookup = Bool(reader.GetAttribute("Lookup"));
+                        if (lookup) result.HasKeyLookup = true;
+                        forcedIndex = Bool(reader.GetAttribute("ForcedIndex"));
+                        forceSeek = Bool(reader.GetAttribute("ForceSeek"));
+                        forceScan = Bool(reader.GetAttribute("ForceScan"));
+                        indexScanDepth = reader.IsEmptyElement ? -1 : reader.Depth;
                         break;
                     case "UserDefinedFunction":
                         result.HasScalarUdf = true;
@@ -208,11 +242,54 @@ namespace DBADash.QueryStats
                         {
                             result.HasMultiStatementTvf = true;
                         }
+                        if (indexScanDepth >= 0 && reader.Depth == indexScanDepth + 1)
+                        {
+                            AddIndex(reader, indexes, physicalOp, lookup, forcedIndex, forceSeek, forceScan);
+                        }
                         break;
                 }
             }
 
+            result.Indexes.AddRange(indexes.Values);
             return sawStatement ? result : null;
+        }
+
+        /// <summary>
+        /// An index an IndexScan operator reads - a seek, a scan or a lookup.  A lookup carries the hints of the seek
+        /// it serves: a query that forces a nonclustered index shows ForcedIndex on the lookup into the clustered index
+        /// too, though the hint doesn't name it, so a lookup takes none of them.
+        /// </summary>
+        private static void AddIndex(XmlReader reader, Dictionary<(string, string, string, string), PlanIndexUse> indexes,
+            string physicalOp, bool lookup, bool forcedIndex, bool forceSeek, bool forceScan)
+        {
+            var database = MissingIndexSuggestion.Unquote(reader.GetAttribute("Database"));
+            var schema = MissingIndexSuggestion.Unquote(reader.GetAttribute("Schema"));
+            var table = MissingIndexSuggestion.Unquote(reader.GetAttribute("Table"));
+            var index = MissingIndexSuggestion.Unquote(reader.GetAttribute("Index"));
+            if (string.IsNullOrEmpty(database) || string.IsNullOrEmpty(schema) || string.IsNullOrEmpty(table) ||
+                string.IsNullOrEmpty(index) || table[0] is '#' or '@')
+            {
+                return;
+            }
+
+            var key = (database, schema, table, index);
+            if (!indexes.TryGetValue(key, out var use))
+            {
+                if (indexes.Count >= MaxIndexes) return;
+                use = new PlanIndexUse { Database = database, Schema = schema, Table = table, Index = index };
+                indexes.Add(key, use);
+            }
+
+            if (lookup)
+            {
+                use.Lookup = true;
+                return;
+            }
+            if (physicalOp?.Contains("Seek", StringComparison.OrdinalIgnoreCase) == true) use.Seek = true;
+            else use.Scan = true;
+            if (forcedIndex) use.ForcedIndex = true;
+            if (forceSeek) use.ForceSeek = true;
+            if (forceScan) use.ForceScan = true;
         }
 
         private static void ReadStatement(XmlReader reader, PlanAnalysis result)
@@ -282,6 +359,22 @@ namespace DBADash.QueryStats
                     WriteOptional(writer, "Include", index.IncludedColumns);
                     writer.WriteEndElement();
                 }
+                foreach (var index in Indexes)
+                {
+                    writer.WriteStartElement("Index");
+                    writer.WriteAttributeString("Database", index.Database);
+                    writer.WriteAttributeString("Schema", index.Schema);
+                    writer.WriteAttributeString("Table", index.Table);
+                    writer.WriteAttributeString("Name", index.Index);
+                    // Only those that are set: most are not, and the repository reads one that is absent as 0
+                    if (index.Seek) WriteBit(writer, "Seek", true);
+                    if (index.Scan) WriteBit(writer, "Scan", true);
+                    if (index.Lookup) WriteBit(writer, "Lookup", true);
+                    if (index.ForcedIndex) WriteBit(writer, "ForcedIndex", true);
+                    if (index.ForceSeek) WriteBit(writer, "ForceSeek", true);
+                    if (index.ForceScan) WriteBit(writer, "ForceScan", true);
+                    writer.WriteEndElement();
+                }
                 writer.WriteEndElement();
             }
             return sb.ToString();
@@ -309,6 +402,28 @@ namespace DBADash.QueryStats
             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
 
         private static long? Add(long? total, long? value) => value == null ? total : (total ?? 0) + value;
+    }
+
+    /// <summary>
+    /// An index a plan reads, named as the plan names it - unquoted - and how: by a seek, a scan or a lookup, and
+    /// whether the query forces it.  An index named in an INDEX hint is one the query can't run without: dropping it
+    /// makes the query fail rather than choose another plan.  FORCESEEK can too, where no other index can be sought.
+    /// </summary>
+    public sealed class PlanIndexUse
+    {
+        public string Database { get; init; }
+        public string Schema { get; init; }
+        public string Table { get; init; }
+        public string Index { get; init; }
+        public bool Seek { get; internal set; }
+        public bool Scan { get; internal set; }
+        public bool Lookup { get; internal set; }
+
+        /// <summary>An INDEX hint names it - or a FORCESEEK hint with an index, which names it too.</summary>
+        public bool ForcedIndex { get; internal set; }
+
+        public bool ForceSeek { get; internal set; }
+        public bool ForceScan { get; internal set; }
     }
 
     /// <summary>

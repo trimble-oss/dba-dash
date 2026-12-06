@@ -344,6 +344,52 @@ SELECT InstanceID, DatabaseID, '{group}', {isPrimary}, NEWID(), 1 FROM dbo.Datab
         }
 
         [TestMethod]
+        public async Task AnIndexHintedOnAnotherReplica_HasNoDropScript_AndTheTableShowsItsQueries()
+        {
+            var primary = AddInstance();
+            var secondary = AddInstance();
+            await ImportDefinitionsAsync(primary);
+            await ImportDefinitionsAsync(secondary);
+            await ImportAsync(primary, T0, Start0, []);
+            await ImportAsync(secondary, T0, Start0, []);
+            var group = Guid.NewGuid();
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                foreach (var (instanceID, isPrimary) in new[] { (primary, 1), (secondary, 0) })
+                {
+                    Execute(cn, $@"INSERT INTO dbo.DatabasesHADR(InstanceID,DatabaseID,group_database_id,is_primary_replica,replica_id,is_local)
+SELECT InstanceID, DatabaseID, '{group}', {isPrimary}, NEWID(), 1 FROM dbo.Databases WHERE InstanceID = {instanceID}");
+                }
+                // A query on the primary reads IX_T2_a; one on the secondary names it in a hint, before usage was tracked
+                Execute(cn, $@"INSERT INTO dbo.PlanIndexes(InstanceID, DatabaseID, SchemaName, TableName, IndexName, FirstSeen)
+SELECT InstanceID, DatabaseID, N'dbo', N'T2', N'IX_T2_a', SYSUTCDATETIME() FROM dbo.Databases WHERE InstanceID IN ({primary}, {secondary});
+INSERT INTO dbo.QueryStatsPlanIndexes(InstanceID, PlanIndexID, StatementID, query_plan_hash, IsSeek, IsScan, IsLookup, ForcedIndex, ForceSeek, ForceScan)
+SELECT InstanceID, PlanIndexID, CASE WHEN InstanceID = {primary} THEN -11 ELSE -12 END, 0x01, 1, 0, 0, CASE WHEN InstanceID = {primary} THEN 0 ELSE 1 END, 0, 0
+FROM dbo.PlanIndexes WHERE InstanceID IN ({primary}, {secondary});");
+            }
+
+            var unused = Report([primary, secondary], minDaysTracked: 7).Unused.ToDictionary(r => (string)r["IndexName"]);
+            var hinted = unused["IX_T2_a"];
+            Assert.AreEqual(primary, hinted["InstanceID"]);
+            Assert.AreEqual(DBNull.Value, hinted["DropScript"], "A query on the secondary fails once it is gone");
+            Assert.AreEqual(2, hinted["PlanQueries"], "On both replicas");
+            Assert.AreEqual(1, hinted["HintedQueries"]);
+            StringAssert.Contains((string)hinted["Advice"], "names it in a hint");
+            StringAssert.Contains((string)unused["IX_T1_b"]["DropScript"], "DROP INDEX", "No plan reads it");
+            Assert.AreEqual(DBNull.Value, unused["IX_T1_b"]["PlanQueries"]);
+
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", primary)!;
+            var objectID = (int)Scalar("SELECT object_id FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND IndexName='IX_T2_a'", primary)!;
+            var indexes = TableIndexes(primary, databaseID, objectID).ToDictionary(r => (string)r["IndexName"]);
+            Assert.AreEqual(1, indexes["IX_T2_a"]["PlanQueries"], "This instance's, to drill down to");
+            Assert.AreEqual(Scalar($"SELECT PlanIndexID FROM dbo.PlanIndexes WHERE InstanceID = {primary}", primary), indexes["IX_T2_a"]["PlanIndexID"]);
+            Assert.AreEqual(1, indexes["IX_T2_a"]["HintedQueries"], "Any replica's");
+            Assert.AreEqual(DBNull.Value, indexes["IX_T2_a"]["LastHintedRun"], "The statement isn't stored here");
+            Assert.AreEqual(DBNull.Value, indexes.Values.Single(r => (string)r["IndexType"] == "Clustered")["PlanQueries"]);
+        }
+
+        [TestMethod]
         public async Task Deletes_RemoveDatabasesNoLongerCollected_AndTheInstance()
         {
             var instanceID = AddInstance();

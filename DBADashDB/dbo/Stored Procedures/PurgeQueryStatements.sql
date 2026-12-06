@@ -53,6 +53,10 @@ BEGIN
         FROM dbo.QueryStatsPlanMissingIndexes MI
         WHERE MI.StatementID IN (SELECT D.StatementID FROM #Deleted D)
 
+        DELETE PI
+        FROM dbo.QueryStatsPlanIndexes PI
+        WHERE PI.StatementID IN (SELECT D.StatementID FROM #Deleted D)
+
         DELETE P
         FROM dbo.QueryStatsPlans P
         WHERE P.StatementID IN (SELECT D.StatementID FROM #Deleted D)
@@ -86,6 +90,22 @@ BEGIN TRY
                     FROM dbo.MissingIndexQueries Q
                     WHERE Q.InstanceID = M.InstanceID
                     AND Q.MissingIndexID = M.MissingIndexID)
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() <> 547
+        THROW;
+END CATCH
+
+/*  Indexes no plan reads any more, as for the suggestions above: a plan read again replaces its indexes, and an
+    index renamed or dropped is read by none once its plans are replaced or purged. */
+BEGIN TRY
+    DELETE P
+    FROM dbo.PlanIndexes P
+    WHERE P.FirstSeen < DATEADD(d, -1, SYSUTCDATETIME())
+    AND NOT EXISTS (SELECT 1
+                    FROM dbo.QueryStatsPlanIndexes PI
+                    WHERE PI.InstanceID = P.InstanceID
+                    AND PI.PlanIndexID = P.PlanIndexID)
 END TRY
 BEGIN CATCH
     IF ERROR_NUMBER() <> 547
