@@ -374,6 +374,174 @@ SELECT InstanceID, DatabaseID, '{group}', {isPrimary}, NEWID(), 1 FROM dbo.Datab
             Assert.AreEqual(0, Scalar("SELECT COUNT(*) FROM dbo.IndexUsageDatabases WHERE InstanceID=@InstanceID", instanceID));
         }
 
+        [TestMethod]
+        public async Task TableSize_FallsBackToIndexSizes_WhereTheTableSizeCollectionHasntGotTheDatabase()
+        {
+            var instanceID = AddInstance();
+            await ImportDefinitionsAsync(instanceID);
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", instanceID)!;
+
+            var fromIndexes = Proc("dbo.TableSize_Get", [instanceID], ("DatabaseID", DBNull.Value)).Tables[0].Rows.Cast<DataRow>().ToDictionary(r => (string)r["ObjectName"]);
+            CollectionAssert.AreEquivalent(new[] { "T1", "T2" }, fromIndexes.Keys.ToList());
+            Assert.IsTrue(fromIndexes.Values.All(r => (string)r["Source"] == "Index definitions"));
+            Assert.AreEqual(4, fromIndexes["T1"]["Indexes"], "The primary key and three indexes");
+            Assert.AreEqual(2, fromIndexes["T2"]["Indexes"]);
+            var clusteredKB = Convert.ToInt64(Scalar("SELECT used_pages * 8 FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND ObjectName='T1' AND index_id=1", instanceID));
+            var allKB = Convert.ToInt64(Scalar("SELECT SUM(used_pages) * 8 FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND ObjectName='T1'", instanceID));
+            Assert.AreEqual(clusteredKB, Convert.ToInt64(fromIndexes["T1"]["Data_KB"]), "Data: the clustered index");
+            Assert.AreEqual(allKB - clusteredKB, Convert.ToInt64(fromIndexes["T1"]["Index_KB"]), "Index: the others");
+            Assert.AreEqual(DBNull.Value, fromIndexes["T1"]["Avg_KB_Per_Day"], "Current only - no growth");
+
+            // The TableSize collection has the database: its tables, not the index sizes
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $@"DECLARE @ObjectID BIGINT = (SELECT ObjectID FROM dbo.DBObjects WHERE DatabaseID = {databaseID} AND ObjectName = 'T1' AND SchemaName = 'dbo' AND ObjectType = 'U');
+IF @ObjectID IS NULL
+BEGIN
+    INSERT INTO dbo.DBObjects(DatabaseID, ObjectType, object_id, SchemaName, ObjectName, IsActive)
+    SELECT {databaseID}, 'U', object_id, SchemaName, ObjectName, 1 FROM dbo.IndexDefinitions WHERE InstanceID = {instanceID} AND ObjectName = 'T1' AND index_id = 1;
+    SET @ObjectID = SCOPE_IDENTITY();
+END
+INSERT INTO dbo.TableSize(InstanceID, DatabaseID, ObjectID, SnapshotDate, row_count, reserved_pages, used_pages, data_pages)
+VALUES({instanceID}, {databaseID}, @ObjectID, DATEADD(d, -2, SYSUTCDATETIME()), 40, 100, 90, 80),
+      ({instanceID}, {databaseID}, @ObjectID, SYSUTCDATETIME(), 42, 110, 100, 85);");
+            }
+            var fromTableSize = Proc("dbo.TableSize_Get", [instanceID], ("DatabaseID", DBNull.Value)).Tables[0].Rows.Cast<DataRow>().ToList();
+            Assert.AreEqual(1, fromTableSize.Count, "T2 is under the collection's threshold: not from the index sizes either");
+            Assert.AreEqual("Table Size", fromTableSize[0]["Source"]);
+            Assert.AreEqual(42L, fromTableSize[0]["Rows"]);
+            Assert.AreEqual(4, fromTableSize[0]["Indexes"], "Indexes from the IndexDefinitions collection all the same");
+            Assert.AreNotEqual(DBNull.Value, fromTableSize[0]["Avg_Rows_Per_Day"]);
+
+            // The table's history with two snapshots in the same second: no rate for the later, rather than a divide by zero
+            var dbObjectID = Convert.ToInt64(Scalar($"SELECT ObjectID FROM dbo.DBObjects WHERE DatabaseID = {databaseID} AND ObjectName = 'T1' AND SchemaName = 'dbo' AND ObjectType = 'U'", instanceID));
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $@"DECLARE @Second DATETIME2 = DATEADD(d, -1, CAST(CAST(SYSUTCDATETIME() AS DATE) AS DATETIME2));
+INSERT INTO dbo.TableSize(InstanceID, DatabaseID, ObjectID, SnapshotDate, row_count, reserved_pages, used_pages, data_pages)
+VALUES({instanceID}, {databaseID}, {dbObjectID}, DATEADD(ms, 100, @Second), 41, 105, 95, 82),
+      ({instanceID}, {databaseID}, {dbObjectID}, DATEADD(ms, 600, @Second), 41, 105, 95, 82);");
+                using var cmd = new SqlCommand("dbo.TableSizeHistory_Get", cn) { CommandType = CommandType.StoredProcedure };
+                cmd.Parameters.AddWithValue("ObjectID", dbObjectID);
+                using var da = new SqlDataAdapter(cmd);
+                var ds = new DataSet();
+                da.Fill(ds);
+                var history = ds.Tables[0].Rows.Cast<DataRow>().ToList();
+                Assert.AreEqual(4, history.Count);
+                Assert.AreEqual(DBNull.Value, history[1]["Rows_Per_Hour"], "Under a second after the one before");
+                Assert.AreEqual(DBNull.Value, history[1]["KB_Per_Hour"]);
+                Assert.AreNotEqual(DBNull.Value, history[0]["Rows_Per_Hour"]);
+            }
+        }
+
+        [TestMethod]
+        public async Task TableIndexes_ListsTheTablesIndexes_WithTheirUsage()
+        {
+            var instanceID = AddInstance();
+            await ImportDefinitionsAsync(instanceID);
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", instanceID)!;
+            var objectID = (int)Scalar("SELECT object_id FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND IndexName='IX_T2_a'", instanceID)!;
+            var indexID = (int)Scalar("SELECT index_id FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND IndexName='IX_T2_a'", instanceID)!;
+
+            var notCollected = TableIndexes(instanceID, databaseID, objectID);
+            Assert.AreEqual(2, notCollected.Count);
+            Assert.IsTrue(notCollected.All(r => r["Reads"] == DBNull.Value), "Usage isn't collected");
+
+            await ImportAsync(instanceID, T0, Start0, [new Row(objectID, indexID, 5, Updates: 2)]);
+            var indexes = TableIndexes(instanceID, databaseID, objectID).ToDictionary(r => (string)r["IndexType"]);
+            Assert.AreEqual("Primary key", indexes["Clustered"]["IndexConstraint"]);
+            Assert.AreEqual(0L, indexes["Clustered"]["Reads"]);
+            Assert.AreEqual("IX_T2_a", indexes["Nonclustered"]["IndexName"]);
+            Assert.AreEqual(5L, indexes["Nonclustered"]["Reads"]);
+            Assert.AreEqual(2L, indexes["Nonclustered"]["Writes"]);
+
+            // The table's history: its indexes second
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $"INSERT INTO dbo.DBObjects(DatabaseID, ObjectType, object_id, SchemaName, ObjectName, IsActive) VALUES({databaseID}, 'U', {objectID}, 'dbo', 'T2', 1)");
+            }
+            var dbObjectID = Convert.ToInt32(Scalar($"SELECT ObjectID FROM dbo.DBObjects WHERE DatabaseID = {databaseID} AND ObjectName = 'T2'", instanceID));
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                using var cmd = new SqlCommand("dbo.TableSizeHistory_Get", cn) { CommandType = CommandType.StoredProcedure };
+                cmd.Parameters.AddWithValue("ObjectID", dbObjectID);
+                using var da = new SqlDataAdapter(cmd);
+                var ds = new DataSet();
+                da.Fill(ds);
+                Assert.AreEqual(2, ds.Tables.Count);
+                Assert.AreEqual(0, ds.Tables[0].Rows.Count, "No TableSize history");
+                Assert.AreEqual(2, ds.Tables[1].Rows.Count, "The indexes");
+            }
+        }
+
+        [TestMethod]
+        public void DBSpace_LinksADatabaseToItsTables_AtEachLevel()
+        {
+            var instanceID = AddInstance();
+            var other = AddInstance();
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", instanceID)!;
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $@"INSERT INTO dbo.DBFiles(InstanceID, DatabaseID, file_id, data_space_id, name, filegroup_name, physical_name, type, size, space_used, is_read_only, is_percent_growth, growth, max_size, IsActive)
+SELECT InstanceID, DatabaseID, 1, 1, 'data', 'PRIMARY', 'x.mdf', 0, 1280, 640, 0, 0, 8192, -1, 1 FROM dbo.Databases WHERE InstanceID IN ({instanceID}, {other})");
+            }
+
+            var databases = Proc("dbo.DBSpace_Get", [instanceID]).Tables[0];
+            Assert.AreEqual(databaseID, databases.Rows[0]["DatabaseID"], "A single instance: the database level");
+            Assert.AreEqual("View", databases.Rows[0]["Tables"]);
+
+            var instances = Proc("dbo.DBSpace_Get", [instanceID, other]).Tables[0];
+            Assert.IsTrue(instances.Rows.Cast<DataRow>().All(r => r["Tables"] == DBNull.Value), "The instance level");
+
+            var files = Proc("dbo.DBSpace_Get", [instanceID], ("DatabaseID", databaseID)).Tables[0];
+            Assert.AreEqual("data", files.Rows[0]["Grp"]);
+            Assert.AreEqual(DBNull.Value, files.Rows[0]["Tables"], "The file level");
+        }
+
+        private static async Task ImportDefinitionsAsync(int instanceID)
+        {
+            await using var cn = new SqlConnection(ConnectionStringFor("master"));
+            await cn.OpenAsync();
+            var definitions = await IndexDefinitionCollector.CollectAsync(cn, false, DatabaseNameFilter.Parse(Target), new IndexDefinitionLimits(), null, DateTime.UtcNow);
+            await DBImporter.UpdateIndexDefinitionsAsync(definitions.Databases, definitions.Indexes, definitions.Columns, instanceID, T0, RepositoryConnectionString);
+        }
+
+        private static List<DataRow> TableIndexes(int instanceID, int databaseID, int objectID)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var cmd = new SqlCommand("dbo.TableIndexes_Get", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("DatabaseID", databaseID);
+            cmd.Parameters.AddWithValue("object_id", objectID);
+            using var da = new SqlDataAdapter(cmd);
+            var ds = new DataSet();
+            da.Fill(ds);
+            return ds.Tables[0].Rows.Cast<DataRow>().ToList();
+        }
+
+        /// <summary>A report proc for these instances, with any other parameters</summary>
+        private static DataSet Proc(string name, int[] instanceIDs, params (string Name, object Value)[] parameters)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var cmd = new SqlCommand(name, cn) { CommandType = CommandType.StoredProcedure };
+            var ids = new DataTable();
+            ids.Columns.Add("ID", typeof(int));
+            foreach (var id in instanceIDs) ids.Rows.Add(id);
+            cmd.Parameters.Add(new SqlParameter("InstanceIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = ids });
+            foreach (var (paramName, value) in parameters) cmd.Parameters.AddWithValue(paramName, value);
+            using var da = new SqlDataAdapter(cmd);
+            var ds = new DataSet();
+            da.Fill(ds);
+            return ds;
+        }
+
         private static (List<DataRow> Unused, List<DataRow> Databases) Report(int instanceID, int minDaysTracked, bool includeRarelyUsed = false) =>
             Report([instanceID], minDaysTracked, includeRarelyUsed);
 

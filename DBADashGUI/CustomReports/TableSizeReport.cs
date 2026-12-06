@@ -7,7 +7,8 @@ namespace DBADashGUI.CustomReports
         public static SystemReport Instance => new()
         {
             ReportName = "Table Size",
-            TriggerCollectionTypes = { DBADash.CollectionType.TableSize.ToString() },
+            Description = "The largest tables.  From the TableSize collection where it has the database, with growth.  Otherwise from the index sizes of the IndexDefinitions collection, current only.  Click Indexes to see a table's indexes, where IndexDefinitions is collected.",
+            TriggerCollectionTypes = { DBADash.CollectionType.TableSize.ToString(), DBADash.CollectionType.IndexDefinitions.ToString() },
             SchemaName = "dbo",
             ProcedureName = "TableSize_Get",
             QualifiedProcedureName = "dbo.TableSize_Get",
@@ -85,7 +86,28 @@ namespace DBADashGUI.CustomReports
                             { "SnapshotDate", new ColumnMetadata {
                                 Alias = "Snapshot Date",
                                 Highlighting = new CellHighlightingRuleSet("SnapshotStatus") { IsStatusColumn = true },
-                                Description = "Date of the latest snapshot for the Table Size collection"
+                                Description = "Date of the latest snapshot for the Table Size collection - or when the index definitions were last known to be current, where Source is Index definitions"
+                            }},
+                            { "DatabaseID", new ColumnMetadata { Visible = false } },
+                            { "object_id", new ColumnMetadata { Visible = false } },
+                            { "Source", new ColumnMetadata {
+                                Description = "Table Size: the TableSize collection, which has history and growth, for tables over its size threshold.\nIndex definitions: the index sizes of the IndexDefinitions collection added up, for a database the TableSize collection doesn't have.  Current only, so no growth.  Data is the heap or clustered index, Index the other indexes."
+                            }},
+                            { "Indexes", new ColumnMetadata {
+                                FormatString = "N0",
+                                Description = "The table's indexes, from the IndexDefinitions collection - blank where it isn't collected.  Click to view them with their sizes and usage.",
+                                Link = new SystemDrillDownLinkColumnInfo
+                                {
+                                    ReportFactory = () => TableIndexesReport.Instance,
+                                    DrillDownMode = DrillDownMode.ChildPanel,
+                                    ColumnToParameterMap = new Dictionary<string, string>
+                                    {
+                                        { "@InstanceID", "InstanceID" },
+                                        { "@DatabaseID", "DatabaseID" },
+                                        { "@object_id", "object_id" }
+                                    },
+                                    ChildPanelTitle = "{Instance} | {DB} | {SchemaName}.{ObjectName}"
+                                }
                             }}
                         }
                     }

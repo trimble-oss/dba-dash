@@ -5,9 +5,11 @@
 AS
 DECLARE @InstanceID INT
 DECLARE @DatabaseID INT
+DECLARE @object_id INT
 
 SELECT @DatabaseID = D.DatabaseID,
-	@InstanceID = D.InstanceID
+	@InstanceID = D.InstanceID,
+	@object_id = O.object_id
 FROM dbo.DBObjects O
 JOIN dbo.Databases D ON O.DatabaseID = D.DatabaseID
 WHERE ObjectID = @ObjectID
@@ -25,8 +27,8 @@ SELECT TOP(@Top)
 		(TS.index_pages)*8 aS Index_KB,
 		TS.row_count - LAG(TS.row_count) OVER(ORDER BY TS.SnapshotDate ASC) as New_Rows,
 		(TS.used_pages - LAG(TS.used_pages) OVER(ORDER BY TS.SnapshotDate ASC))*8 as New_KB,
-		((TS.row_count - LAG(TS.row_count) OVER(ORDER BY TS.SnapshotDate ASC)) *3600.0) / DATEDIFF(s,LAG(TS.SnapshotDate) OVER(ORDER BY TS.SnapshotDate ASC),TS.SnapshotDate) AS Rows_Per_Hour,
-		((TS.used_pages - LAG(TS.used_pages) OVER(ORDER BY TS.SnapshotDate ASC)) *8 *3600.0) / DATEDIFF(s,LAG(TS.SnapshotDate) OVER(ORDER BY TS.SnapshotDate ASC),TS.SnapshotDate) AS KB_Per_Hour
+		((TS.row_count - LAG(TS.row_count) OVER(ORDER BY TS.SnapshotDate ASC)) *3600.0) / NULLIF(DATEDIFF(s,LAG(TS.SnapshotDate) OVER(ORDER BY TS.SnapshotDate ASC),TS.SnapshotDate),0) AS Rows_Per_Hour,
+		((TS.used_pages - LAG(TS.used_pages) OVER(ORDER BY TS.SnapshotDate ASC)) *8 *3600.0) / NULLIF(DATEDIFF(s,LAG(TS.SnapshotDate) OVER(ORDER BY TS.SnapshotDate ASC),TS.SnapshotDate),0) AS KB_Per_Hour
 FROM dbo.TableSize TS
 JOIN dbo.Instances I ON I.InstanceID = TS.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = TS.DatabaseID
@@ -35,3 +37,6 @@ WHERE TS.ObjectID = @ObjectID
 AND TS.DatabaseID = @DatabaseID
 AND TS.InstanceID = @InstanceID 
 ORDER BY TS.SnapshotDate DESC
+
+/* The table's indexes, where the IndexDefinitions collection has them */
+EXEC dbo.TableIndexes_Get @InstanceID = @InstanceID, @DatabaseID = @DatabaseID, @object_id = @object_id

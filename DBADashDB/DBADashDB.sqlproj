@@ -538,6 +538,7 @@
     <Build Include="dbo\Stored Procedures\IndexUsage_Upd.sql" />
     <Build Include="dbo\Stored Procedures\IndexUsage_Del.sql" />
     <Build Include="dbo\Stored Procedures\UnusedIndexes_Get.sql" />
+    <Build Include="dbo\Stored Procedures\TableIndexes_Get.sql" />
     <Build Include="Storage\PF_IndexUsageDaily.sql" />
     <Build Include="Storage\PS_IndexUsageDaily.sql" />
     <Build Include="dbo\Tables\ObjectExecutionStats.sql" />
