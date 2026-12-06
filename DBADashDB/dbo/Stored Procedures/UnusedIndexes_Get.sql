@@ -3,7 +3,9 @@ CREATE PROC dbo.UnusedIndexes_Get (
     @InstanceID INT = NULL,
     @DatabaseID INT = NULL,
     @MinDaysTracked INT = 7,
-    @IncludeRarelyUsed BIT = 0
+    @IncludeRarelyUsed BIT = 0,
+    /* The first result only - for dbo.IndexFindings_Get, which reads it with INSERT ... EXEC */
+    @FindingsOnly BIT = 0
 )
 AS
 /*
@@ -177,6 +179,7 @@ GROUP BY M.InstanceID, M.DatabaseID, U.object_id, U.index_id;
 /* The indexes to list, before anything is looked up for them */
 SELECT DB.InstanceID,
        DB.DatabaseID,
+       I.object_id,
        I.SchemaName,
        I.ObjectName,
        I.IndexName,
@@ -227,6 +230,7 @@ AND (R.Reads = 0
     that ran before the usage was tracked, or on a replica that isn't collected. */
 SELECT X.InstanceID,
        X.DatabaseID,
+       X.object_id,
        Inst.InstanceDisplayName AS Instance,
        D.name AS [Database],
        TableName = X.SchemaName + N'.' + X.ObjectName,
@@ -283,6 +287,9 @@ JOIN dbo.Instances Inst ON Inst.InstanceID = X.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = X.DatabaseID
 OUTER APPLY dbo.IndexPlanUse(X.InstanceID, X.DatabaseID, X.SchemaName, X.ObjectName, X.IndexName) PU
 ORDER BY CASE WHEN X.Reads = 0 THEN 0 ELSE 1 END, X.Writes DESC, X.used_pages DESC, Inst.InstanceDisplayName, D.name, TableName, X.IndexName;
+
+IF @FindingsOnly = 1
+    RETURN;
 
 /*  How far each database is tracked: those with index definitions, shown once, and those with usage but no definitions -
     which can't be listed, as there is nothing to say which indexes there are */

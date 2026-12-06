@@ -123,6 +123,8 @@ namespace DBADash.DailyReport
         public DailyReportAiSummary AiSummary { get; init; }
         /// <summary>Open alerts in scope, or null when the report doesn't include alerts</summary>
         public List<DailyReportAlert> Alerts { get; init; }
+        /// <summary>The Index Findings report's top findings and counts, or null when the report doesn't include them</summary>
+        public DailyReportIndexFindings IndexFindings { get; init; }
         /// <summary>The text sent to the AI service: no images, and queries named without their statement text</summary>
         public bool ForAi { get; init; }
         /// <summary>Formats an hour offset from the start of the performance window as a local time of day</summary>
@@ -406,6 +408,12 @@ namespace DBADash.DailyReport
             if (performance != null)
             {
                 AppendPerformance(performance, history, extras, settings.PlainTextOnly, images, html, text);
+            }
+
+            // Left out of what the AI is sent: it summarises the day's health, and the indexes change slowly
+            if (extras.IndexFindings != null && !extras.ForAi)
+            {
+                AppendIndexFindings(extras.IndexFindings, html, text);
             }
 
             if (resolved.Count > 0)
@@ -1010,6 +1018,53 @@ namespace DBADash.DailyReport
             }
             SectionEnd(html, text);
         }
+
+        /// <summary>
+        /// What the Index Findings report finds: a line of counts for each priority, then the high and medium findings, most important first.
+        ///   High: Unused index 12 (3 servers), Duplicate index 2
+        ///   - [High] Unused index: dbo.Orders.IX_Orders_Date on LAB2022 / Sales - Not read in 30 days, written 1,204 times
+        /// The low ones are counted only.  Scripts are in the report in the app, to review there.
+        /// </summary>
+        private static void AppendIndexFindings(DailyReportIndexFindings findings, StringBuilder html, StringBuilder text)
+        {
+            var listedCount = findings.CountOf(1) + findings.CountOf(2);
+            var pill = findings.Counts.Count == 0 ? null : string.Join(" · ", findings.Counts.GroupBy(c => (c.Priority, c.PriorityName)).OrderBy(g => g.Key.Priority)
+                .Select(g => $"{g.Sum(c => c.Findings)} {g.Key.PriorityName.ToLowerInvariant()}"));
+            SectionStart("Index findings", pill, html, text);
+            if (findings.Counts.Count == 0)
+            {
+                html.Append($"<div style=\"font-size:13px;color:{GreenDark};margin-top:8px\">&#10003; No index findings.</div>");
+                text.AppendLine("No index findings.");
+            }
+            else
+            {
+                html.Append(Spacer(8));
+                foreach (var priority in findings.Counts.GroupBy(c => (c.Priority, c.PriorityName)).OrderBy(g => g.Key.Priority))
+                {
+                    var counts = string.Join(", ", priority.Select(c => c.Instances > 1 ? $"{c.Finding} {c.Findings} ({Plural(c.Instances, "server")})" : $"{c.Finding} {c.Findings}"));
+                    html.Append($"<div style=\"font-size:13px;margin:0 0 4px 0\">{IndexFindingBadge(priority.Key.Priority, priority.Key.PriorityName)} <span style=\"color:{TrimbleGray}\">{Enc(counts)}</span></div>");
+                    text.AppendLine($"  {priority.Key.PriorityName}: {counts}");
+                }
+                var listed = findings.Top.Where(f => f.Priority <= 2).ToList();
+                if (listed.Count > 0)
+                {
+                    html.Append(Spacer(6));
+                    AppendItemTable(listed.Select(f => (f.Priority, f.PriorityName, false, IndexFindingName(f), $"{f.Instance} / {f.Database}", f.Detail, (string)null)),
+                        listedCount, html, text);
+                }
+            }
+            const string note = "From the IndexDefinitions, IndexUsage and MissingIndexes collections, where enabled.  See the Index Findings report for every finding, with advice and scripts to review.";
+            html.Append($"<div style=\"font-size:12px;color:{Gray6};padding:6px 8px 0 8px\">{Enc(note)}</div>");
+            text.AppendLine($"  {note}");
+            SectionEnd(html, text);
+        }
+
+        /// <summary>"Unused index: dbo.Orders.IX_Orders_Date", or the table alone for a finding about the table</summary>
+        private static string IndexFindingName(DailyReportIndexFinding f) =>
+            $"{f.Finding}: {f.TableName}{(string.IsNullOrEmpty(f.IndexName) ? string.Empty : "." + f.IndexName)}";
+
+        /// <summary>High as a critical badge, Medium as a warning one, Low in gray</summary>
+        private static string IndexFindingBadge(int priority, string label) => priority <= 2 ? SeverityBadge(priority, label) : Badge(label, GrayLight, Gray6);
 
         /// <summary>"for 25 min", "for 5 hours", "for 3 days"</summary>
         internal static string AlertAge(DateTime triggerUtc, DateTime nowUtc)

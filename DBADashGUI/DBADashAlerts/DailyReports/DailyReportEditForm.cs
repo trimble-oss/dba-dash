@@ -63,6 +63,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
         private readonly CheckBox chkTopQueries = new() { Text = "Procedures, queries and lead blockers behind each listed instance", AutoSize = true };
         private readonly CheckBox chkResolved = new() { Text = "List issues resolved since the last report", AutoSize = true };
         private readonly CheckBox chkAlerts = new() { Text = "Open alerts (not acknowledged or in a blackout) - in a changes report, alerts raised, escalated or cleared", AutoSize = true };
+        private readonly CheckBox chkIndexFindings = new() { Text = "Index findings: counts, with the top high and medium ones (needs the index collections, disabled by default)", AutoSize = true };
         private readonly CheckBox chkOpenSummary = new() { Text = "Brief summary of everything still open (changes report)", AutoSize = true };
         private readonly CheckBox chkPlainText = new() { Text = "Send as plain text (no formatting or charts)", AutoSize = true };
         private readonly CheckBox chkAISummary = new() { Text = "AI summary at the top (sends names and figures, never query text, to the DBA Dash AI service)", AutoSize = true };
@@ -121,6 +122,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                 Row("", btnPerformanceSettings);
                 Row("", chkResolved);
                 Row("", chkAlerts);
+                Row("", chkIndexFindings);
                 Row("", chkOpenSummary);
                 Row("", chkAISummary);
             }
@@ -272,6 +274,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                 ShowPerformanceScope();
                 chkResolved.Checked = settings.IncludeResolved;
                 chkAlerts.Checked = settings.IncludeAlerts;
+                chkIndexFindings.Checked = settings.IncludeIndexFindings;
                 chkOpenSummary.Checked = settings.IncludeOpenSummary;
                 chkAISummary.Checked = settings.IncludeAISummary;
                 chkPlainText.Checked = settings.PlainTextOnly;
@@ -313,6 +316,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             chkPerformance.Enabled = full;
             chkWeekOverWeek.Enabled = full;
             chkResolved.Enabled = full;
+            chkIndexFindings.Enabled = full;
             chkAISummary.Enabled = full;
             chkOpenSummary.Enabled = !full;
             var performance = full && (chkPerformance.Checked || chkWeekOverWeek.Checked);
@@ -484,6 +488,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
             settings.PerformanceScopeDescription = perfTags.IsAllInstances ? null : perfTags.ToString();
             settings.IncludeResolved = chkResolved.Checked;
             settings.IncludeAlerts = chkAlerts.Checked;
+            settings.IncludeIndexFindings = chkIndexFindings.Checked;
             settings.IncludeOpenSummary = chkOpenSummary.Checked;
             settings.IncludeAISummary = chkAISummary.Checked;
             settings.PlainTextOnly = chkPlainText.Checked;

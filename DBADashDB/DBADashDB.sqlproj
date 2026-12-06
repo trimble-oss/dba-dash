@@ -532,6 +532,8 @@
     <Build Include="dbo\Stored Procedures\IndexDefinitions_Upd.sql" />
     <Build Include="dbo\Stored Procedures\IndexDefinitions_Del.sql" />
     <Build Include="dbo\Stored Procedures\DuplicateIndexes_Get.sql" />
+    <Build Include="dbo\Stored Procedures\IndexFindings_Get.sql" />
+    <Build Include="AI\Stored Procedures\IndexFindings_Get.sql" />
     <Build Include="dbo\Tables\IndexUsageDatabases.sql" />
     <Build Include="dbo\Tables\IndexUsageStats.sql" />
     <Build Include="dbo\Tables\IndexUsageDaily.sql" />

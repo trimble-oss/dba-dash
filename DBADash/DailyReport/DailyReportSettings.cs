@@ -79,6 +79,12 @@ namespace DBADash.DailyReport
         public bool IncludeAlerts { get; set; } = true;
 
         /// <summary>
+        /// What the Index Findings report finds (dbo.IndexFindings_Get): a count of each finding, and the top high and medium ones.  Needs the
+        /// IndexDefinitions, IndexUsage and MissingIndexes collections, which are disabled by default - so off by default too
+        /// </summary>
+        public bool IncludeIndexFindings { get; set; }
+
+        /// <summary>
         /// Instances the performance section covers, as a tag scope (same convention as the report's: -1 all, &gt;0 one tag, -2 several in
         /// PerformanceApplyToTagIDs).  It narrows the report's own scope - checks for production and DR, performance for production only - and
         /// never adds instances the report doesn't cover.  -1: the same instances as the report.

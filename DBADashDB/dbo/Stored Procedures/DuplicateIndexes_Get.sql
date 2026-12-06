@@ -2,7 +2,9 @@ CREATE PROC dbo.DuplicateIndexes_Get (
     @InstanceIDs dbo.IDs READONLY,
     @InstanceID INT = NULL,
     @DatabaseID INT = NULL,
-    @IncludeOverlapping BIT = 0
+    @IncludeOverlapping BIT = 0,
+    /* The first result only - for dbo.IndexFindings_Get, which reads it with INSERT ... EXEC */
+    @FindingsOnly BIT = 0
 )
 AS
 /*
@@ -213,6 +215,7 @@ END;
 
 SELECT P.InstanceID,
        P.DatabaseID,
+       P.object_id,
        Inst.InstanceDisplayName AS Instance,
        D.name AS [Database],
        TableName = A.SchemaName + N'.' + A.ObjectName,
@@ -266,6 +269,9 @@ CROSS APPLY (SELECT KindName = CASE P.Kind WHEN 1 THEN 'Exact duplicate'
                                          WHEN 5 THEN N'Both lead with the same column.  A seek on that column alone can use either, so often one index - the key columns of one, then the other''s, with the columns either includes - could serve both.  Compare how each is used before changing them.' END) K
 WHERE P.Kind IS NOT NULL
 ORDER BY P.Kind, A.used_pages DESC, Inst.InstanceDisplayName, D.name, TableName, A.IndexName;
+
+IF @FindingsOnly = 1
+    RETURN;
 
 /* How the collection went for each database in scope */
 SELECT DS.InstanceID,
