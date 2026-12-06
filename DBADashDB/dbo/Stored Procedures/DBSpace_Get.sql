@@ -20,7 +20,10 @@ SELECT ' + @Grp + ' as Grp,
 	SUM(F.space_used*8)/POWER(1024.0,2) AS UsedGB,
 	SUM(F.size*8)/POWER(1024.0,3) AS AllocatedTB,
 	SUM(F.space_used*8)/POWER(1024.0,3) AS UsedTB,
-	SUM(size)/SUM(SUM(size*1.0)) OVER() Pct
+	SUM(size)/SUM(SUM(size*1.0)) OVER() Pct,
+	/* At the database level, the database - to link to its tables - where the name is one database */
+	' + CASE WHEN @Grp = 'D.Name' THEN 'CASE WHEN COUNT(DISTINCT D.DatabaseID) = 1 THEN MIN(D.DatabaseID) END' ELSE 'CAST(NULL AS INT)' END + ' AS DatabaseID,
+	' + CASE WHEN @Grp = 'D.Name' THEN 'CASE WHEN COUNT(DISTINCT D.DatabaseID) = 1 THEN ''View'' END' ELSE 'CAST(NULL AS VARCHAR(4))' END + ' AS Tables
 FROM dbo.Instances I 
 JOIN dbo.Databases D ON D.InstanceID = I.InstanceID
 JOIN dbo.DBFiles F ON F.DatabaseID = D.DatabaseID

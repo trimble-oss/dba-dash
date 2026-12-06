@@ -115,6 +115,8 @@ namespace DBADashGUI.DBFiles
 
             SetUnit(tsUnits.Tag.ToString());
             ApplyDecimalFormat(grid);
+            // Only a database has tables to link to
+            if (grid.Columns["Tables"] is { } tablesCol) tablesCol.Visible = CurrentLevel == DrillLevel.Database;
         }
 
         private string CurrentFormat =>
@@ -306,6 +308,18 @@ namespace DBADashGUI.DBFiles
                             { "AllocatedTB", new ColumnMetadata { Alias = "Allocated (TB)", FormatString = "N3", Visible = false, Description = "Allocated space in TB" } },
                             { "UsedTB", new ColumnMetadata { Alias = "Used (TB)", FormatString = "N3", Visible = false, Description = "Used space in TB" } },
                             { "Pct", new ColumnMetadata { Alias = "Pct", FormatString = "P2", Visible = false, Description = "Percentage of total allocated space" } },
+                            { "DatabaseID", new ColumnMetadata { Visible = false } },
+                            {
+                                "Tables", new ColumnMetadata
+                                {
+                                    Description = "The database's largest tables - from the TableSize collection, or the IndexDefinitions collection where TableSize doesn't have the database.  Click to view.",
+                                    Link = new SystemDrillDownLinkColumnInfo
+                                    {
+                                        ReportFactory = () => TableSizeReport.Instance,
+                                        ColumnToParameterMap = new Dictionary<string, string> { { "@DatabaseID", "DatabaseID" } }
+                                    }
+                                }
+                            },
                         }
                     }
                 }

@@ -77,7 +77,8 @@ namespace DBADashGUI.CustomReports
                             }}
                         }
                     }
-                }
+                },
+                { 1, TableIndexesReport.Result() }
             },
             Params = new Params
             {
