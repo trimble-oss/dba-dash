@@ -91,6 +91,8 @@ namespace DBADash.DailyReport
                 }
             }
 
+            var indexFindings = settings.IncludeIndexFindings ? GetIndexFindings(repositoryConnectionString, instanceIDs, config.ReportName) : null;
+
             var issues = DailyReportRenderer.IssueKeys(DailyReportRenderer.Classify(summary, objectIssues), performance, alerts);
             var history = config.DailyReportID > 0 ? CompareHistory(config, repositoryConnectionString, issues, nowUtc, update: false) : null;
 
@@ -105,8 +107,22 @@ namespace DBADash.DailyReport
             }
 
             var content = DailyReportRenderer.Render(config, nowUtc, config.ScopeDescription, summary, objectIssues, performance, config.TimeZone,
-                new DailyReportExtras { History = history, Alerts = alerts, AiSummary = ai, FormatHour = formatHour });
+                new DailyReportExtras { History = history, Alerts = alerts, AiSummary = ai, FormatHour = formatHour, IndexFindings = indexFindings });
             return new BuiltReport { Content = content, Issues = issues, KeepKeyPrefix = keepKeyPrefix };
+        }
+
+        /// <summary>The Index Findings report's top findings and counts, or null (no section) if they can't be read - an optional part never fails the report</summary>
+        private static DailyReportIndexFindings GetIndexFindings(string connectionString, List<int> instanceIDs, string reportName)
+        {
+            try
+            {
+                return DailyReportIndexFindingsRepository.Get(connectionString, instanceIDs, DailyReportRenderer.MaxItemsPerSection);
+            }
+            catch (SqlException ex)
+            {
+                Log.Warning(ex, "Daily report {ReportName}: index findings not available", reportName);
+                return null;
+            }
         }
 
         /// <summary>Long running requests on each listed instance (DBCC, backups...).  Left out, with a warning, if they can't be read</summary>

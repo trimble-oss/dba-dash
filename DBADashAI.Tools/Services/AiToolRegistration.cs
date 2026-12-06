@@ -32,6 +32,7 @@ namespace DBADashAI.Services
             typeof(IdentityColumnsSummaryTool),
             typeof(StorageSpaceSummaryTool),
             typeof(TableSizeSummaryTool),
+            typeof(IndexFindingsSummaryTool),
             typeof(OSPerformanceSummaryTool),
             typeof(OperationalHygieneSummaryTool),
             typeof(CrossSignalCorrelationSummaryTool),

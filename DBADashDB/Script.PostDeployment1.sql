@@ -51,6 +51,7 @@ GRANT EXECUTE ON OBJECT::AI.RunningQueries_Get TO McpUser;
 GRANT EXECUTE ON OBJECT::AI.SlowQueries_Get TO McpUser;
 GRANT EXECUTE ON OBJECT::AI.StorageSpace_Get TO McpUser;
 GRANT EXECUTE ON OBJECT::AI.TableSize_Get TO McpUser;
+GRANT EXECUTE ON OBJECT::AI.IndexFindings_Get TO McpUser;
 GRANT EXECUTE ON OBJECT::AI.Waits_Get TO McpUser;
 GRANT EXECUTE ON OBJECT::AI.WorkloadPressure_Get TO McpUser;
 /* The MCP tools that fetch one deadlock, plan or instance's performance */

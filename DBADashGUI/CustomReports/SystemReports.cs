@@ -14,6 +14,7 @@ namespace DBADashGUI.CustomReports
             Add(DuplicateIndexesReport.Instance);
             Add(FailedLoginsReport.Instance);
             Add(FlushPlanLogReport.Instance);
+            Add(IndexFindingsReport.Instance);
             Add(KillSessionLogReport.Instance);
             Add(MissingIndexesReport.Instance);
             Add(NewDatabasesReport.Instance);

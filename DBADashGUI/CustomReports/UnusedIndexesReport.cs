@@ -34,6 +34,7 @@ namespace DBADashGUI.CustomReports
                     {
                         ["InstanceID"] = new ColumnMetadata { Visible = false },
                         ["DatabaseID"] = new ColumnMetadata { Visible = false },
+                        ["object_id"] = new ColumnMetadata { Visible = false },
                         ["Instance"] = new ColumnMetadata { DisplayIndex = 1 },
                         ["Database"] = new ColumnMetadata { DisplayIndex = 2 },
                         ["TableName"] = new ColumnMetadata { DisplayIndex = 3, Alias = "Table" },

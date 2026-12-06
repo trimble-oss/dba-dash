@@ -1344,6 +1344,48 @@ namespace DBADash.Test
             Assert.IsFalse(message.BodyParts.OfType<MimeKit.MimePart>().Any(p => p.ContentType.MediaType == "image"));
         }
 
+        // ---- Index findings ----
+
+        [TestMethod]
+        public void IndexFindings_CountedByPriority_HighAndMediumListed_LeftOutForTheAi()
+        {
+            var config = new DailyReportConfig { ReportName = "Ops", TimeZone = "UTC" };
+            var findings = new DailyReportIndexFindings
+            {
+                Top =
+                {
+                    new DailyReportIndexFinding { Instance = "SQL1", Database = "Sales", Priority = 1, PriorityName = "High", Finding = "Unused index", TableName = "dbo.Orders", IndexName = "IX_Orders_Date", Detail = "Not read in 30 days, written 1,204 times" },
+                    new DailyReportIndexFinding { Instance = "SQL2", Database = "Sales", Priority = 2, PriorityName = "Medium", Finding = "Missing index", TableName = "dbo.Orders", Detail = "On [CustomerID]: wanted 500 times in 7 days" },
+                    new DailyReportIndexFinding { Instance = "SQL1", Database = "Sales", Priority = 3, PriorityName = "Low", Finding = "Large heap", TableName = "dbo.Log", Detail = "Heap of 200 MB" }
+                },
+                Counts =
+                {
+                    new DailyReportIndexFindingCount { Priority = 1, PriorityName = "High", Finding = "Unused index", Findings = 12, Instances = 3 },
+                    new DailyReportIndexFindingCount { Priority = 2, PriorityName = "Medium", Finding = "Missing index", Findings = 1, Instances = 1 },
+                    new DailyReportIndexFindingCount { Priority = 3, PriorityName = "Low", Finding = "Large heap", Findings = 4, Instances = 1 }
+                }
+            };
+            var content = DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), null, null, "UTC", new DailyReportExtras { IndexFindings = findings });
+
+            StringAssert.Contains(content.TextBody, "INDEX FINDINGS");
+            StringAssert.Contains(content.TextBody, "High: Unused index 12 (3 servers)");
+            StringAssert.Contains(content.TextBody, "Low: Large heap 4");
+            StringAssert.Contains(content.TextBody, "- [High] Unused index: dbo.Orders.IX_Orders_Date on SQL1 / Sales - Not read in 30 days, written 1,204 times");
+            StringAssert.Contains(content.TextBody, "- [Medium] Missing index: dbo.Orders on SQL2 / Sales");
+            Assert.IsFalse(content.TextBody.Contains("Large heap: dbo.Log"), "Low ones are counted, not listed");
+            StringAssert.Contains(content.TextBody, "And 11 others.", "13 high and medium, 2 listed");
+            StringAssert.Contains(content.HtmlBody, "IX_Orders_Date");
+
+            var none = DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), null, null, "UTC",
+                new DailyReportExtras { IndexFindings = new DailyReportIndexFindings() }).TextBody;
+            StringAssert.Contains(none, "No index findings.");
+
+            var forAi = DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), null, null, "UTC",
+                new DailyReportExtras { IndexFindings = findings, ForAi = true }).TextBody;
+            Assert.IsFalse(forAi.Contains("INDEX FINDINGS"));
+            Assert.IsFalse(DailyReportRenderer.Render(config, DateTime.UtcNow, "{All}", new DataTable(), null, null, "UTC", new DailyReportExtras()).TextBody.Contains("INDEX FINDINGS"), "Off");
+        }
+
         // ---- AI summary ----
 
         [TestMethod]

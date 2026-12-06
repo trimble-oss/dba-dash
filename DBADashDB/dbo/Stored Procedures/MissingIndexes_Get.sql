@@ -10,7 +10,9 @@ CREATE PROC dbo.MissingIndexes_Get (
     @StillSuggested BIT = 1,
     /* One suggestion - its queries */
     @MissingIndexID INT = NULL,
-    @Top INT = 100
+    @Top INT = 100,
+    /* The first result only - for dbo.IndexFindings_Get, which reads it with INSERT ... EXEC */
+    @FindingsOnly BIT = 0
 )
 AS
 /*
@@ -168,6 +170,9 @@ CROSS APPLY (SELECT KeyColumns = ISNULL(M.EqualityColumns, N'')
                                  + CASE WHEN M.EqualityColumns IS NOT NULL AND M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END
                                  + ISNULL(M.InequalityColumns, N'')) K
 ORDER BY ISNULL(M.estimated_benefit, 0) DESC, M.SinceStartBenefit DESC, M.MissingIndexID;
+
+IF @FindingsOnly = 1
+    RETURN;
 
 /*  The queries that wanted them.  An example statement of each query hash from the Query Stats collection, where it has
     one: the first by id - its shape is the same whichever it is. */
