@@ -49,7 +49,7 @@ namespace DBADashGUI.CustomReports
                         ["IndexKeys"] = new ColumnMetadata { DisplayIndex = 7, Alias = "Keys" },
                         ["IndexIncludes"] = new ColumnMetadata { DisplayIndex = 8, Alias = "Includes" },
                         ["IndexFilter"] = new ColumnMetadata { DisplayIndex = 9, Alias = "Filter" },
-                        ["IndexUnique"] = new ColumnMetadata { DisplayIndex = 10, Alias = "Unique" },
+                        ["IndexUnique"] = new ColumnMetadata { DisplayIndex = 10, Alias = "Unique", Description = "Unique indexes are hidden unless included: one enforces uniqueness without being read, so it has no drop script." },
                         ["IndexSizeMB"] = new ColumnMetadata { DisplayIndex = 11, Alias = "Size (MB)", FormatString = "N1" },
                         ["Rows"] = new ColumnMetadata { DisplayIndex = 12, FormatString = "N0" },
                         ["Reads"] = new ColumnMetadata { DisplayIndex = 13, FormatString = "N0", Description = "Seeks, scans and lookups since tracked - on every availability group replica collected." },
@@ -126,7 +126,8 @@ namespace DBADashGUI.CustomReports
                     new() { ParamName = "@InstanceID", ParamType = "INT" },
                     new() { ParamName = "@DatabaseID", ParamType = "INT" },
                     new() { ParamName = "@MinDaysTracked", ParamType = "INT" },
-                    new() { ParamName = "@IncludeRarelyUsed", ParamType = "BIT" }
+                    new() { ParamName = "@IncludeRarelyUsed", ParamType = "BIT" },
+                    new() { ParamName = "@IncludeUnique", ParamType = "BIT" }
                 }
             },
             Pickers = new List<Picker>
@@ -155,6 +156,20 @@ namespace DBADashGUI.CustomReports
                     {
                         [false] = "Unused",
                         [true] = "Include rarely used"
+                    },
+                    DefaultValue = false,
+                    MenuBar = true,
+                    DataType = typeof(bool)
+                },
+                new()
+                {
+                    // A unique index enforces uniqueness without being read, so it is rarely one to drop - noise by default
+                    ParameterName = "@IncludeUnique",
+                    Name = "Unique indexes",
+                    PickerItems = new Dictionary<object, string>
+                    {
+                        [false] = "Hide",
+                        [true] = "Include"
                     },
                     DefaultValue = false,
                     MenuBar = true,
