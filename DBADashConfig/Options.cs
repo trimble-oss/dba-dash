@@ -112,7 +112,7 @@ AddCommunityToolKnownVersions - For DBA Dash maintainers.  Adds every release of
         [Option("QueryStatsPlansPerCollection", Required = false, HelpText = "The most plans one QueryStats collection fetches for the statements it stored, heaviest first.  0 collects no plans.  Omit to use the default (50).")]
         public int? QueryStatsPlansPerCollection { get; set; }
 
-        [Option("IndexDatabases", Required = false, HelpText = "Comma-separated list of databases the missing index collection covers. * matches any characters and a leading - excludes, e.g. \"*,-db1\". Omit to cover all databases.")]
+        [Option("IndexDatabases", Required = false, HelpText = "Comma-separated list of databases the index collections (MissingIndexes, IndexDefinitions, IndexUsage) cover. * matches any characters and a leading - excludes, e.g. \"*,-db1\". Omit to cover all databases.")]
         public string? IndexDatabases { get; set; }
 
         [Option("SkipValidation", Default = false, Required = false, HelpText = "Option to skip the validation check on the source connection string")]

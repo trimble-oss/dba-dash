@@ -16,7 +16,9 @@ AS
     an earlier epoch or lower than before (reset some other way - an index rebuild, on some versions).
 
     Only the rows used since the previous collection are sent, except for a database the collector hadn't sent before:
-    an index not sent wasn't used, and keeps its figures.
+    an index not sent wasn't used, and keeps its figures.  Every row is sent once a day as well, so the use in a
+    collection that never got here - lost, or ignored below as older than one imported already - is caught up by the
+    cumulative counters within a day.
 
     A database's first collection is its baseline: its counters become the totals - use since the counters started - and
     nothing is put on a day, as it could be from any time before.  The same for a database collected again after more

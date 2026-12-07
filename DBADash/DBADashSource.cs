@@ -731,7 +731,7 @@ namespace DBADash
         public int? TableSizeMaxTableThreshold { get; set; }
 
         /// <summary>
-        /// Databases the index collections cover - missing indexes for now.  A comma separated list where * matches any
+        /// Databases the index collections cover - MissingIndexes, IndexDefinitions and IndexUsage.  A comma separated list where * matches any
         /// characters and a leading - excludes, as <see cref="TableSizeDatabases"/>: null or empty covers every database.
         /// See <see cref="DatabaseNameFilter"/>.
         /// </summary>

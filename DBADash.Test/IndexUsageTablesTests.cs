@@ -58,19 +58,58 @@ namespace DBADash.Test
             Assert.AreEqual(DBNull.Value, collection.Rows[0]["since_local"]);
             CollectionAssert.AreEquivalent(new[] { "A", "B" }, sent.Databases.ToList());
             Assert.AreEqual(Collected - IndexUsageTables.ChangedSinceMargin, sent.SinceLocal);
+            Assert.AreEqual(Collected, sent.FullSentLocal, "A full send");
         }
 
         [TestMethod]
         public void Apply_SendsOnlyRowsUsedSinceThePrevious_ButAllOfANewDatabase()
         {
             var (collection, databases, usage) = Tables();
-            var previous = new IndexUsageSent(Collected.AddHours(-1), new HashSet<string> { "A" });
-            IndexUsageTables.Apply(collection, databases, usage, DatabaseNameFilter.Parse("*,-Excluded"), previous);
+            var fullSent = Collected.AddHours(-5);
+            var previous = new IndexUsageSent(Collected.AddHours(-1), new HashSet<string> { "A" }, fullSent);
+            var sent = IndexUsageTables.Apply(collection, databases, usage, DatabaseNameFilter.Parse("*,-Excluded"), previous);
 
             CollectionAssert.AreEquivalent(new[] { "A.1", "A.3", "B.1" }, Rows(usage), "A.2 wasn't used since; B wasn't sent before");
             Assert.IsFalse((bool)databases.Rows.Cast<DataRow>().Single(r => (string)r["database_name"] == "A")["all_rows"]);
             Assert.IsTrue((bool)databases.Rows.Cast<DataRow>().Single(r => (string)r["database_name"] == "B")["all_rows"]);
             Assert.AreEqual(previous.SinceLocal, collection.Rows[0]["since_local"]);
+            Assert.AreEqual(fullSent, sent.FullSentLocal, "Not a full send: the last one is carried on");
+        }
+
+        [TestMethod]
+        public void Apply_SendsEveryRowOnceADay()
+        {
+            var (collection, databases, usage) = Tables();
+            var previous = new IndexUsageSent(Collected.AddHours(-1), new HashSet<string> { "A", "B" }, Collected - IndexUsageTables.FullSendInterval);
+            var sent = IndexUsageTables.Apply(collection, databases, usage, DatabaseNameFilter.Parse("*,-Excluded"), previous);
+
+            CollectionAssert.AreEquivalent(new[] { "A.1", "A.2", "A.3", "B.1" }, Rows(usage), "A.2 too, though not used since - its use in a collection that was lost is caught up");
+            Assert.IsTrue(databases.Rows.Cast<DataRow>().All(r => (bool)r["all_rows"]));
+            Assert.AreEqual(DBNull.Value, collection.Rows[0]["since_local"]);
+            Assert.AreEqual(Collected, sent.FullSentLocal);
+            Assert.AreEqual(Collected - IndexUsageTables.ChangedSinceMargin, sent.SinceLocal);
+        }
+
+        [TestMethod]
+        public void Apply_OnADailySchedule_SendsEveryRowEachTime_EvenARunThatComesEarly()
+        {
+            var (collection, databases, usage) = Tables();
+            var previousRun = Collected.AddDays(-1).AddMinutes(2);
+            var previous = new IndexUsageSent(previousRun - IndexUsageTables.ChangedSinceMargin, new HashSet<string> { "A", "B" }, previousRun);
+            var sent = IndexUsageTables.Apply(collection, databases, usage, DatabaseNameFilter.Parse("*,-Excluded"), previous);
+
+            CollectionAssert.AreEquivalent(new[] { "A.1", "A.2", "A.3", "B.1" }, Rows(usage));
+            Assert.AreEqual(Collected, sent.FullSentLocal);
+        }
+
+        [TestMethod]
+        public void Apply_SendsEveryRowWhenTheInstanceClockIsWellBeforeTheLastFullSend()
+        {
+            var (collection, databases, usage) = Tables();
+            var previous = new IndexUsageSent(Collected.AddHours(5), new HashSet<string> { "A", "B" }, Collected.AddHours(5));
+            IndexUsageTables.Apply(collection, databases, usage, DatabaseNameFilter.Parse("*,-Excluded"), previous);
+
+            CollectionAssert.AreEquivalent(new[] { "A.1", "A.2", "A.3", "B.1" }, Rows(usage));
         }
     }
 }
