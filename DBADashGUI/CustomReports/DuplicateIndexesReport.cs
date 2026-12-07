@@ -22,6 +22,7 @@ namespace DBADashGUI.CustomReports
             QualifiedProcedureName = "dbo." + ProcedureName,
             ReportVisibilityRole = "public",
             ReportName = "Duplicate Indexes",
+            DefaultFolder = SystemReports.IndexesFolder,
             Description =
                 "Indexes that duplicate others on the same table: exact duplicates, indexes covered by a wider one, and nonclustered indexes keyed as the clustered index.  Collected by the IndexDefinitions collection, which visits every database and is disabled by default - daily is the suggested schedule.",
             CanEditReport = false,

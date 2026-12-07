@@ -4,6 +4,9 @@ namespace DBADashGUI.CustomReports
 {
     public class SystemReports : List<CustomReport>
     {
+        /// <summary>The default folder of the index reports - see <see cref="CustomReport.DefaultFolder"/></summary>
+        public const string IndexesFolder = "Indexes";
+
         public SystemReports()
         {
             Add(DatabaseExtendedPropertiesReport.Instance);

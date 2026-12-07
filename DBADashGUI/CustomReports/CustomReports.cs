@@ -76,12 +76,12 @@ namespace DBADashGUI.CustomReports
             }
             catch (Exception ex)
             {
-                // Reports are still usable without folders.  Clear folders as system reports are static and could
-                // otherwise keep folders loaded from a previous repository.
+                // Reports are still usable without folders.  Reset folders to their defaults as system reports are static
+                // and could otherwise keep folders loaded from a previous repository.
                 CanOrganizeReports = false;
                 foreach (var report in _customReports.Union(SystemReports))
                 {
-                    report.Folder = null;
+                    report.Folder = CustomReport.NormalizeFolder(report.DefaultFolder);
                 }
                 CommonShared.ShowExceptionDialog(ex, "Error getting report folders");
             }
@@ -111,7 +111,9 @@ namespace DBADashGUI.CustomReports
 
             foreach (var report in customReports.Union(SystemReports))
             {
-                report.Folder = folders.GetValueOrDefault((report.SchemaName.ToUpperInvariant(), report.ProcedureName?.ToUpperInvariant() ?? string.Empty));
+                // A saved folder wins - an empty one is the top level - else the report's default
+                var hasSaved = folders.TryGetValue((report.SchemaName.ToUpperInvariant(), report.ProcedureName?.ToUpperInvariant() ?? string.Empty), out var saved);
+                report.Folder = CustomReport.ResolveFolder(hasSaved, saved, report.DefaultFolder);
             }
         }
 

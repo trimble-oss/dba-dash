@@ -41,7 +41,9 @@ namespace DBADashGUI.CustomReports
                 AutoSize = true,
                 Margin = new Padding(3, 3, 3, 8),
                 MaximumSize = new Size(420, 0),
-                Text = $"Folder for \"{report.ReportName}\".  Select an existing folder or type a new one.  Use {CustomReport.FolderSeparator} for nested folders, e.g. Performance{CustomReport.FolderSeparator}Waits.  Leave blank to show the report at the top level.\n\nFolders are shared with all users."
+                Text = $"Folder for \"{report.ReportName}\".  Select an existing folder or type a new one.  Use {CustomReport.FolderSeparator} for nested folders, e.g. Performance{CustomReport.FolderSeparator}Waits.  Leave blank to show the report at the top level." +
+                       (CustomReport.NormalizeFolder(report.DefaultFolder) is { } defaultFolder ? $"  Its default folder is {defaultFolder}." : "") +
+                       "\n\nFolders are shared with all users."
             });
 
             cboFolder = new ComboBox

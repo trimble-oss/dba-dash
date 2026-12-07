@@ -1,7 +1,10 @@
 CREATE PROC dbo.CustomReportFolder_Upd(
 	@SchemaName NVARCHAR(128),
 	@ProcedureName NVARCHAR(128),
-	@FolderPath NVARCHAR(400)=NULL /* NULL or empty moves the report back to the top level of the Reports folder */
+	/*	NULL removes the report's folder, so it goes back to where it starts out: a system report's default folder (the index
+		reports in Indexes, say), else the top level of the Reports folder.  Empty keeps a row for the top level, so a
+		report with a default folder stays at the top level. */
+	@FolderPath NVARCHAR(400)=NULL
 )
 AS
 SET XACT_ABORT ON
@@ -11,7 +14,7 @@ BEGIN
 	RETURN
 END
 
-SET @FolderPath = NULLIF(LTRIM(RTRIM(@FolderPath)),'')
+SET @FolderPath = LTRIM(RTRIM(@FolderPath))
 
 IF @FolderPath IS NULL
 BEGIN

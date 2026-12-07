@@ -26,6 +26,7 @@ namespace DBADashGUI.CustomReports
             QualifiedProcedureName = "dbo." + ProcedureName,
             ReportVisibilityRole = "public",
             ReportName = "Missing Indexes",
+            DefaultFolder = SystemReports.IndexesFolder,
             Description =
                 "Missing index suggestions from the DMVs, ranked by the estimated cost they would have saved in the window.  Collected by the MissingIndexes collection, which is disabled by default - every hour is the suggested schedule.",
             CanEditReport = false,
