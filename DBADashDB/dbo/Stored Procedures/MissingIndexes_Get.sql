@@ -37,6 +37,11 @@ SET @ToDate = ISNULL(@ToDate, SYSUTCDATETIME());
 SET @FromDate = ISNULL(@FromDate, DATEADD(d, -7, @ToDate));
 /* The history is by day - the days the window touches */
 DECLARE @FromDay DATETIME2(2) = CAST(CAST(@FromDate AS DATE) AS DATETIME2(2));
+/*  The Plan Queries count reads the window as dbo.QueryStats_Get does, which its link opens: to the millisecond, not by
+    day - see dbo.QueryStatsPlanRan */
+DECLARE @ToExclusive DATETIME2(3) = DATEADD(MILLISECOND, 1, @ToDate);
+DECLARE @HourFrom DATETIME2(3), @HourTo DATETIME2(3);
+SELECT @HourFrom = HourFrom, @HourTo = HourTo FROM dbo.RollupRanges(@FromDate, @ToExclusive, NULL);
 
 CREATE TABLE #Scope (InstanceID INT PRIMARY KEY);
 
@@ -156,11 +161,20 @@ SELECT M.InstanceID,
 FROM #Suggestion M
 JOIN dbo.Instances I ON I.InstanceID = M.InstanceID
 LEFT JOIN dbo.Databases D ON D.DatabaseID = M.DatabaseID
-/* Statements whose captured plans wanted it - the Query Stats collection's */
+/*  Statements whose captured plans wanted it - the Query Stats collection's - and that ran under one of those plans in
+    the window, in the database asked for: the rows the Plan Queries link lists (dbo.QueryStats_Get @MissingIndexID).
+    A plan is kept after it stops running, so counting them all would count queries the link doesn't show. */
 OUTER APPLY (SELECT Statements = NULLIF(COUNT(DISTINCT PMI.StatementID), 0)
              FROM dbo.QueryStatsPlanMissingIndexes PMI WITH (FORCESEEK)
              WHERE PMI.InstanceID = M.InstanceID
-             AND PMI.MissingIndexID = M.MissingIndexID) P
+             AND PMI.MissingIndexID = M.MissingIndexID
+             AND EXISTS (SELECT 1
+                         FROM dbo.QueryStatsPlanRan(PMI.InstanceID, PMI.StatementID, PMI.query_plan_hash, @FromDate, @HourFrom, @HourTo, @ToExclusive))
+             AND (@DatabaseID IS NULL
+                  OR EXISTS (SELECT 1
+                             FROM dbo.QueryStatements S
+                             WHERE S.StatementID = PMI.StatementID
+                             AND S.DatabaseID = @DatabaseID))) P
 OUTER APPLY (SELECT Queries = NULLIF(COUNT(*), 0)
              FROM dbo.MissingIndexQueries MQ
              WHERE MQ.InstanceID = M.InstanceID

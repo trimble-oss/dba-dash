@@ -104,7 +104,7 @@ namespace DBADashGUI.CustomReports
                             DisplayIndex = 13,
                             Alias = "Plan Queries",
                             FormatString = "N0",
-                            Description = "Statements whose plans, captured by the Query Stats collection, wanted the index.  Click to list them with their CPU in the window.  Blank where none did - Query Stats only captures the plans of the heaviest queries, and may not be enabled.",
+                            Description = "Statements whose plans, captured by the Query Stats collection, wanted the index, and that ran under one of those plans in the window.  Click to list them with their CPU in the window.  Blank where none did - Query Stats only captures the plans of the heaviest queries, and may not be enabled.",
                             Link = new DrillDownLinkColumnInfo
                             {
                                 DrillDownMode = DrillDownMode.ExistingWindow,

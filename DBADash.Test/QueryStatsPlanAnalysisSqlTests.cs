@@ -303,6 +303,50 @@ namespace DBADash.Test
             Assert.AreEqual(1, queries.Tables[2].Rows.Count, "Their plans wanted no other index");
         }
 
+        /// <summary>
+        /// The Missing Indexes report's Plan Queries count is the rows its link opens (dbo.QueryStats_Get @MissingIndexID)
+        /// for the same window, whatever part of the window the statement ran in.  Times are minutes from 10:00, two days
+        /// ago: the statement ran at each of <paramref name="ranAt"/>, and the window is [<paramref name="from"/>,
+        /// <paramref name="to"/>], both ends included as the report has them.
+        /// </summary>
+        [TestMethod]
+        [DataRow(new[] { 20 }, -60, 120, false, true, DisplayName = "In a whole hour of the window")]
+        [DataRow(new[] { 20 }, 10, 50, false, true, DisplayName = "Inside a window shorter than an hour")]
+        [DataRow(new[] { 20 }, 30, 120, false, false, DisplayName = "Before the window starts, in its first hour")]
+        [DataRow(new[] { 20 }, 20, 120, false, true, DisplayName = "At the start of the window")]
+        [DataRow(new[] { 20 }, -60, 20, false, true, DisplayName = "At the end of the window")]
+        [DataRow(new[] { 20 }, -120, 15, false, false, DisplayName = "After the window ends, in its last hour")]
+        [DataRow(new[] { 5, 20 }, -120, 15, false, true, DisplayName = "In the window's last hour, and again after it ends")]
+        [DataRow(new[] { 20 }, -10, 25, false, true, DisplayName = "Short window across the hour, in its second hour")]
+        [DataRow(new[] { 20 }, -10, 15, false, false, DisplayName = "Short window across the hour, after it ends")]
+        [DataRow(new[] { 20 }, 10, 120, true, false, DisplayName = "In a part hour whose raw rows have aged out")]
+        [DataRow(new[] { 20 }, -60, 120, true, true, DisplayName = "In a whole hour whose raw rows have aged out")]
+        public void PlanQueriesCountsTheQueriesItsLinkLists(int[] ranAt, int from, int to, bool rawAgedOut, bool expected)
+        {
+            var hour = DateTime.UtcNow.Date.AddDays(-2).AddHours(10);
+            var instanceId = CreateInstance();
+            foreach (var minutes in ranAt)
+            {
+                Import(instanceId, hour.AddMinutes(minutes), Statement("GetOrders", 0xC1, MissingIndexPlan("[CustomerID]", 80), workerTime: 1_000_000));
+            }
+            if (rawAgedOut) Execute($"DELETE dbo.QueryStats WHERE InstanceID = {instanceId}");
+            // Still suggested by the DMVs, so the report lists it
+            Execute($"""
+                INSERT INTO dbo.MissingIndexStats (InstanceID, MissingIndexID, index_handle, unique_compiles, user_seeks, user_scans, avg_total_user_cost, avg_user_impact, IsCurrent, FirstCollected, SnapshotDate)
+                SELECT DISTINCT InstanceID, MissingIndexID, 1, 1, 1, 0, 1, 80, 1, SYSUTCDATETIME(), SYSUTCDATETIME()
+                FROM dbo.QueryStatsPlanMissingIndexes
+                WHERE InstanceID = {instanceId}
+                """);
+            var fromDate = hour.AddMinutes(from);
+            var toDate = hour.AddMinutes(to);
+
+            var suggestion = MissingIndexes(instanceId, fromDate, toDate).Rows.Cast<DataRow>().Single();
+            var listed = Results(instanceId, missingIndexId: Convert.ToInt32(suggestion["MissingIndexID"]), fromDate: fromDate, toDate: toDate).Tables[0].Rows.Count;
+
+            Assert.AreEqual(expected ? 1 : 0, listed, "The link's rows");
+            Assert.AreEqual(expected ? 1 : DBNull.Value, suggestion["PlanStatements"], "The count, blank where the link lists nothing");
+        }
+
         [TestMethod]
         public void MissingIndexPercentLinksToThePlanItIsFrom()
         {
@@ -626,7 +670,8 @@ namespace DBADash.Test
         private static DataTable Grid(int instanceId, bool missingIndexOnly) => Results(instanceId, missingIndexOnly).Tables[0];
 
         /// <summary>All of the grid's results: the queries, the collection quality and the missing indexes.</summary>
-        private static DataSet Results(int instanceId, bool missingIndexOnly = false, int? missingIndexId = null, string groupBy = "Statement", int? planIndexId = null)
+        private static DataSet Results(int instanceId, bool missingIndexOnly = false, int? missingIndexId = null, string groupBy = "Statement", int? planIndexId = null,
+            DateTime? fromDate = null, DateTime? toDate = null)
         {
             var ids = new DataTable();
             ids.Columns.Add("ID", typeof(int));
@@ -634,8 +679,8 @@ namespace DBADash.Test
             using var cn = Open();
             using var cmd = new SqlCommand("dbo.QueryStats_Get", cn) { CommandType = CommandType.StoredProcedure };
             cmd.Parameters.Add(new SqlParameter("@InstanceIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = ids });
-            cmd.Parameters.Add("@FromDate", SqlDbType.DateTime2).Value = Snapshot.AddHours(-1);
-            cmd.Parameters.Add("@ToDate", SqlDbType.DateTime2).Value = DateTime.UtcNow;
+            cmd.Parameters.Add("@FromDate", SqlDbType.DateTime2).Value = fromDate ?? Snapshot.AddHours(-1);
+            cmd.Parameters.Add("@ToDate", SqlDbType.DateTime2).Value = toDate ?? DateTime.UtcNow;
             cmd.Parameters.Add("@GroupBy", SqlDbType.VarChar, 20).Value = groupBy;
             cmd.Parameters.Add("@MissingIndexOnly", SqlDbType.Bit).Value = missingIndexOnly;
             cmd.Parameters.Add("@MissingIndexID", SqlDbType.Int).Value = (object?)missingIndexId ?? DBNull.Value;
@@ -644,6 +689,23 @@ namespace DBADash.Test
             using var da = new SqlDataAdapter(cmd);
             da.Fill(ds);
             return ds;
+        }
+
+        /// <summary>The Missing Indexes report's suggestions for a window</summary>
+        private static DataTable MissingIndexes(int instanceId, DateTime fromDate, DateTime toDate)
+        {
+            var ids = new DataTable();
+            ids.Columns.Add("ID", typeof(int));
+            ids.Rows.Add(instanceId);
+            using var cn = Open();
+            using var cmd = new SqlCommand("dbo.MissingIndexes_Get", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.Add(new SqlParameter("@InstanceIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = ids });
+            cmd.Parameters.Add("@FromDate", SqlDbType.DateTime2).Value = fromDate;
+            cmd.Parameters.Add("@ToDate", SqlDbType.DateTime2).Value = toDate;
+            var ds = new DataSet();
+            using var da = new SqlDataAdapter(cmd);
+            da.Fill(ds);
+            return ds.Tables[0];
         }
 
         private static DataRow Row(DataTable dt, string queryName)
