@@ -101,6 +101,16 @@ namespace DBADashGUI.CustomReports
         [JsonIgnore]
         public string Folder { get; set; }
 
+        /// <summary>
+        /// Where a system report goes in the Reports folder until someone moves it - a family of related reports kept
+        /// together from the start, as the index reports are in <see cref="SystemReports.IndexesFolder"/>.  A
+        /// dbo.CustomReportFolder row overrides it: moving the report saves one, moving it back to its default folder
+        /// removes it, and moving it to the top level saves an empty path so the default doesn't put it back.  Not saved
+        /// with a report: user custom reports have none.
+        /// </summary>
+        [JsonIgnore]
+        public string DefaultFolder { get; set; }
+
         public const char FolderSeparator = '/';
 
         /// <summary>Maximum length of a folder path - dbo.CustomReportFolder.FolderPath</summary>
@@ -113,6 +123,23 @@ namespace DBADashGUI.CustomReports
             return parts.Length == 0 ? null : string.Join(FolderSeparator, parts);
         }
 
+        /// <summary>
+        /// What dbo.CustomReportFolder_Upd is given to put a report in <paramref name="folder"/> (null for the top level):
+        /// null - no row - where that is where the report starts out anyway, so it follows its <see cref="DefaultFolder"/>;
+        /// empty for the top level of a report that would otherwise go to its default folder.
+        /// </summary>
+        public static string FolderToSave(string folder, string defaultFolder)
+        {
+            folder = NormalizeFolder(folder);
+            defaultFolder = NormalizeFolder(defaultFolder);
+            if (string.Equals(folder, defaultFolder, StringComparison.OrdinalIgnoreCase)) return null;
+            return folder ?? string.Empty;
+        }
+
+        /// <summary>The folder a report is shown in: the one saved for it - an empty path is the top level - else its default</summary>
+        public static string ResolveFolder(bool hasSavedFolder, string savedFolder, string defaultFolder) =>
+            hasSavedFolder ? NormalizeFolder(savedFolder) : NormalizeFolder(defaultFolder);
+
         /// <summary>Save the folder for the report.  Null or empty moves the report to the top level of the Reports folder.</summary>
         public void UpdateFolder(string folder)
         {
@@ -121,7 +148,7 @@ namespace DBADashGUI.CustomReports
             using var cmd = new SqlCommand("dbo.CustomReportFolder_Upd", cn) { CommandType = CommandType.StoredProcedure };
             cmd.Parameters.AddWithValue("SchemaName", SchemaName);
             cmd.Parameters.AddWithValue("ProcedureName", ProcedureName);
-            cmd.Parameters.AddWithValue("FolderPath", (object)folder ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("FolderPath", (object)FolderToSave(folder, DefaultFolder) ?? DBNull.Value);
             cn.Open();
             cmd.ExecuteNonQuery();
             Folder = folder;

@@ -21,6 +21,7 @@ namespace DBADashGUI.CustomReports
             QualifiedProcedureName = "dbo." + ProcedureName,
             ReportVisibilityRole = "public",
             ReportName = "Unused Indexes",
+            DefaultFolder = SystemReports.IndexesFolder,
             Description =
                 "Nonclustered indexes that aren't read, but are maintained by every write to their table.  Needs the IndexDefinitions collection (daily suggested) and the IndexUsage collection (hourly suggested), both disabled by default.  Usage is added up across restarts and availability group replicas.",
             CanEditReport = false,

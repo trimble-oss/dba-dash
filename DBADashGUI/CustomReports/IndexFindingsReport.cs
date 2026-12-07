@@ -38,6 +38,7 @@ namespace DBADashGUI.CustomReports
             QualifiedProcedureName = "dbo." + ProcedureName,
             ReportVisibilityRole = "public",
             ReportName = "Index Findings",
+            DefaultFolder = SystemReports.IndexesFolder,
             Description = Description,
             CanEditReport = false,
             TriggerCollectionTypes = new List<string>
