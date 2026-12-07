@@ -4,8 +4,9 @@
     user_seeks, user_scans, user_lookups and user_updates are the DMV's cumulative counters as last read, in the database's
     Epoch (dbo.IndexUsageDatabases), to diff the next collection against - see dbo.IndexUsage_Upd.  The Total columns are
     the reads and writes since the database's TrackedSince, added up across restarts.  LastRead and LastWrite are the
-    latest ever read, so they outlive a restart.  SnapshotDate: when the row was last sent - only rows used since the
-    previous collection are, so a row not sent for a while is an index not used for a while.  Times are UTC.
+    latest ever read, so they outlive a restart.  SnapshotDate: when the row was last sent - rows used since the previous
+    collection are, and every row the DMV still has once a day, so a row not sent for days is an index the DMV no longer
+    has: dropped, or its database gone.  Times are UTC.
 */
 CREATE TABLE dbo.IndexUsageStats (
     InstanceID INT NOT NULL,

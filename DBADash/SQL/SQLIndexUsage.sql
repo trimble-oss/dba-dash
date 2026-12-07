@@ -11,7 +11,7 @@
 	gives it.
 	Result 2 - the databases whose usage is collected, with create_date: a database restored or created again starts
 	its counters again.  all_rows is set by the service: 0 when only the rows changed since the previous collection
-	were sent.
+	were sent - every row is sent once a day as well.
 	Result 3 - the usage of each index: user reads (seeks, scans, lookups) and writes (updates).  Times are local to the
 	instance, as the DMV gives them, so the service can compare them with result 1's: the repository converts them.
 	System reads - statistics updates, DBCC - aren't usage.  Catalog tables (object_id 100 and under) are left out.

@@ -7,7 +7,8 @@ CREATE PROC AI.IndexFindings_Get(
 AS
 /*
     The Index Findings report for the active instances whose names start with @InstanceFilter - see dbo.IndexFindings_Get.
-    Two results: the findings, most important first, the first @MaxRows of them; and how many of each there are in all.
+    Two results: how many of each finding there are in all; then the findings, most important first, the first @MaxRows
+    of them.
 */
 SET NOCOUNT ON;
 

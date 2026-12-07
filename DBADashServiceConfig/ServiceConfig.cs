@@ -802,7 +802,7 @@ namespace DBADashServiceConfig
                 DataPropertyName = "IndexDatabases",
                 HeaderText = "Index Databases",
                 ToolTipText =
-                    "Comma separated list of databases the missing index collection covers.  Blank for all.\ndb1,db2\t\t=Databases db1 & db2\n*,-db1\t\t=All databases except db1\nSales*\t\t=Databases starting Sales"
+                    "Comma separated list of databases the index collections (MissingIndexes, IndexDefinitions, IndexUsage) cover.  Blank for all.\ndb1,db2\t\t=Databases db1 & db2\n*,-db1\t\t=All databases except db1\nSales*\t\t=Databases starting Sales"
             });
             dgvConnections.Columns.Add(new DataGridViewLinkColumn()
             {

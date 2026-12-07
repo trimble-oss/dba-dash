@@ -290,8 +290,9 @@ namespace DBADash
         public IReadOnlyDictionary<string, IndexDefinitionsSent> IndexDefinitionsSent { get; set; }
 
         /// <summary>
-        /// What the IndexUsage collection last sent - so only the rows that changed since are sent.  Held by the service between
-        /// runs; null sends every row.  Replaced by each IndexUsage collection.
+        /// What the IndexUsage collection last sent - so only the rows that changed since are sent, and every row once a day
+        /// (<see cref="IndexUsageTables.FullSendInterval"/>).  Held by the service between runs; null sends every row.  Replaced
+        /// by each IndexUsage collection.
         /// </summary>
         public IndexUsageSent IndexUsageSent { get; set; }
 
@@ -2788,8 +2789,8 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
         /// <summary>
         /// The indexes of each database - see <see cref="IndexDefinitionCollector"/>, which visits them within
         /// <see cref="IndexDefinitionLimits"/> and sends only the definitions that changed.  The status table is always sent, so
-        /// the repository knows how each database went; a database that failed or was skipped, and any not reached, are also
-        /// logged as collection errors.
+        /// the repository knows how each database went; a database that failed or was skipped is also logged as a collection
+        /// error, and any not reached - visited first next run - as a warning.
         /// </summary>
         private async Task CollectIndexDefinitionsAsync()
         {
@@ -2810,11 +2811,14 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 }
             }
 
+            // A warning, not an error: the limits are working as intended, and the next run carries on where this one stopped.
+            // An instance with more databases than the limit would otherwise show a failing collection every run.
             if (result.NotVisited > 0)
             {
                 LogDBError(source, result.TimeLimitReached
                     ? $"{result.NotVisited:N0} databases not visited: the collection's time limit ({IndexDefinitionLimits.TimeLimitSeconds:N0}s) was reached.  They are visited first next time."
-                    : $"{result.NotVisited:N0} databases not visited: more than the {IndexDefinitionLimits.MaxDatabases:N0} the collection visits in a run.  They are visited first next time.");
+                    : $"{result.NotVisited:N0} databases not visited: more than the {IndexDefinitionLimits.MaxDatabases:N0} the collection visits in a run.  They are visited first next time.",
+                    "Collect[Warning]");
             }
 
             AddDT(result.Databases);
