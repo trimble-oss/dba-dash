@@ -4,6 +4,8 @@ CREATE PROC dbo.UnusedIndexes_Get (
     @DatabaseID INT = NULL,
     @MinDaysTracked INT = 7,
     @IncludeRarelyUsed BIT = 0,
+    /* Unique indexes too - left out by default: they enforce uniqueness without being read, so there is rarely anything to do */
+    @IncludeUnique BIT = 0,
     /* The first result only - for dbo.IndexFindings_Get, which reads it with INSERT ... EXEC */
     @FindingsOnly BIT = 0
 )
@@ -18,8 +20,8 @@ AS
                     tracked for @MinDaysTracked days.
       Rarely used - @IncludeRarelyUsed only: read fewer times than the days tracked, and written more often than read.
 
-    Primary keys and unique constraints aren't listed.  A unique index is, without a drop script: it enforces uniqueness
-    unread.  An index created after the IndexDefinitions collection started is tracked from when it was first seen; one
+    Primary keys and unique constraints aren't listed.  Nor are unique indexes, unless @IncludeUnique - then without a drop
+    script: one enforces uniqueness unread, so its not being read is rarely a reason to drop it.  An index created after the IndexDefinitions collection started is tracked from when it was first seen; one
     there before is assumed to be as old as the database's tracking.
 
     Availability groups: an index read only on a readable secondary is still used.  Usage is added up across the
@@ -221,6 +223,7 @@ AND I.is_disabled = 0
 AND I.is_hypothetical = 0
 AND I.is_primary_key = 0
 AND I.is_unique_constraint = 0
+AND (@IncludeUnique = 1 OR I.is_unique = 0)
 AND T.Days >= @MinDaysTracked
 AND (R.Reads = 0
      OR (@IncludeRarelyUsed = 1 AND R.Reads < T.Days AND R.Writes > R.Reads));

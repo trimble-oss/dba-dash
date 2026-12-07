@@ -286,7 +286,11 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
             Assert.AreEqual("Unused", byName["IX_T1_b"]["Kind"]);
             Assert.AreEqual(3L, byName["IX_T1_b"]["Writes"]);
             StringAssert.Contains((string)byName["IX_T1_b"]["DropScript"], "DROP INDEX [IX_T1_b] ON [dbo].[T1];");
-            Assert.AreEqual(DBNull.Value, byName["UX_T1_c"]["DropScript"], "Unique: enforces uniqueness unread");
+            Assert.IsFalse(byName.ContainsKey("UX_T1_c"), "Unique: enforces uniqueness unread - hidden unless included");
+            var withUnique = Report(instanceID, minDaysTracked: 0, includeUnique: true).Unused.ToDictionary(r => (string)r["IndexName"]);
+            Assert.AreEqual(true, withUnique["UX_T1_c"]["IndexUnique"]);
+            Assert.AreEqual(DBNull.Value, withUnique["UX_T1_c"]["DropScript"], "Included, but no drop script");
+            Assert.IsTrue(withUnique.ContainsKey("IX_T1_b"), "Including unique indexes keeps the rest");
             Assert.AreEqual(0L, byName["IX_T2_a"]["Writes"]);
             StringAssert.StartsWith((string)byName["IX_T2_a"]["Advice"], "Neither read nor written");
             Assert.IsFalse(unused.Any(r => ((string)r["IndexName"]).StartsWith("PK_")), "Constraints aren't listed");
@@ -588,10 +592,10 @@ SELECT InstanceID, DatabaseID, 1, 1, 'data', 'PRIMARY', 'x.mdf', 0, 1280, 640, 0
             return ds;
         }
 
-        private static (List<DataRow> Unused, List<DataRow> Databases) Report(int instanceID, int minDaysTracked, bool includeRarelyUsed = false) =>
-            Report([instanceID], minDaysTracked, includeRarelyUsed);
+        private static (List<DataRow> Unused, List<DataRow> Databases) Report(int instanceID, int minDaysTracked, bool includeRarelyUsed = false, bool includeUnique = false) =>
+            Report([instanceID], minDaysTracked, includeRarelyUsed, includeUnique);
 
-        private static (List<DataRow> Unused, List<DataRow> Databases) Report(int[] instanceIDs, int minDaysTracked, bool includeRarelyUsed = false)
+        private static (List<DataRow> Unused, List<DataRow> Databases) Report(int[] instanceIDs, int minDaysTracked, bool includeRarelyUsed = false, bool includeUnique = false)
         {
             using var cn = new SqlConnection(RepositoryConnectionString);
             cn.Open();
@@ -602,6 +606,7 @@ SELECT InstanceID, DatabaseID, 1, 1, 'data', 'PRIMARY', 'x.mdf', 0, 1280, 640, 0
             cmd.Parameters.Add(new SqlParameter("InstanceIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = ids });
             cmd.Parameters.AddWithValue("MinDaysTracked", minDaysTracked);
             cmd.Parameters.AddWithValue("IncludeRarelyUsed", includeRarelyUsed);
+            cmd.Parameters.AddWithValue("IncludeUnique", includeUnique);
             using var da = new SqlDataAdapter(cmd);
             var ds = new DataSet();
             da.Fill(ds);

@@ -359,15 +359,14 @@ LEFT JOIN #FTracked T ON T.InstanceID = DB.InstanceID AND T.DatabaseID = DB.Data
 LEFT JOIN #FWrites W ON W.InstanceID = I.InstanceID AND W.DatabaseID = I.DatabaseID AND W.object_id = I.object_id AND W.index_id = I.index_id
 WHERE DB.IsShown = 1;
 
-/*  Unused and rarely used, as dbo.UnusedIndexes_Get finds them, with their writes a day there.  Unique: it enforces
-    something without being read - worth knowing, not dropping.  Unused: high if big or busy, medium if written, low if
-    not.  Rarely used: medium if big or busy. */
+/*  Unused and rarely used, as dbo.UnusedIndexes_Get finds them, with their writes a day there - not unique indexes, which
+    enforce something without being read.  Unused: high if big or busy, medium if written, low if not.  Rarely used:
+    medium if big or busy. */
 INSERT INTO #FFinding (InstanceID, DatabaseID, object_id, Priority, Finding, TableName, IndexName, Detail, SizeMB, Rows, Reads, Writes, WritesPerDay, Advice, Script, Rank)
 SELECT U.InstanceID,
        U.DatabaseID,
        U.object_id,
-       CASE WHEN U.IndexUnique = 1 THEN 3
-            WHEN U.Kind = 'Unused' AND C.IsBig = 1 THEN 1
+       CASE WHEN U.Kind = 'Unused' AND C.IsBig = 1 THEN 1
             WHEN U.Kind = 'Unused' AND U.Writes > 0 THEN 2
             WHEN U.Kind = 'Unused' THEN 3
             WHEN C.IsBig = 1 THEN 2
