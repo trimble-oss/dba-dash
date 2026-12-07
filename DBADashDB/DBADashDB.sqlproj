@@ -513,6 +513,7 @@
     <Build Include="dbo\Tables\PlanIndexes.sql" />
     <Build Include="dbo\Tables\QueryStatsPlanIndexes.sql" />
     <Build Include="dbo\Functions\IndexPlanUse.sql" />
+    <Build Include="dbo\Functions\QueryStatsPlanRan.sql" />
     <Build Include="dbo\Tables\MissingIndexStats.sql" />
     <Build Include="dbo\Tables\MissingIndexStatsDaily.sql" />
     <Build Include="dbo\Tables\MissingIndexQueries.sql" />
