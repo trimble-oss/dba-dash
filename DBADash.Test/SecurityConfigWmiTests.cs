@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Linq;
 
 namespace DBADash.Test
 {
@@ -88,8 +89,22 @@ namespace DBADash.Test
         [TestMethod]
         public void JoinPorts()
         {
-            Assert.AreEqual("1433,1500", SecurityConfigWmi.JoinPorts(new[] { "1433", null!, " ", "1500", "1433" }));
-            Assert.IsNull(SecurityConfigWmi.JoinPorts(new[] { "", null! }));
+            Assert.AreEqual("1433,1500", SecurityConfigWmi.JoinPorts(new[] { "1433", null!, " ", "1500", "1433" }, "TcpPort"));
+            Assert.IsNull(SecurityConfigWmi.JoinPorts(new[] { "", null! }, "TcpPort"));
+        }
+
+        /// <summary>
+        /// A list too long to store isn't cut short - it could end in 1433 where the port is 14330, or lose a 1433 - so the read fails instead.
+        /// One that just fits is kept whole.
+        /// </summary>
+        [TestMethod]
+        public void PortsTooLongThrow()
+        {
+            var ports = Enumerable.Range(10000, 40).Select(p => p.ToString()).ToList(); // 40 x 5 digits + 39 commas = 239
+            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.JoinPorts(ports, "TcpPort")).Message, "TcpPort");
+
+            var fits = Enumerable.Range(10000, 33).Select(p => p.ToString()).ToList(); // 33 x 5 + 32 = 197
+            Assert.AreEqual(197, SecurityConfigWmi.JoinPorts(fits, "TcpPort")!.Length);
         }
 
         /// <summary>A key with no subkeys, or that isn't there, has none</summary>

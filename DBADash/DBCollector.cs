@@ -2647,8 +2647,8 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                         .Where(k => DWord(k, "Enabled") == 1)
                         .ToList();
                 }
-                values["TcpPorts"] = Truncate(SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpPort"))));
-                values["TcpDynamicPorts"] = Truncate(SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpDynamicPorts"))));
+                values["TcpPorts"] = SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpPort")), "TcpPort");
+                values["TcpDynamicPorts"] = SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpDynamicPorts")), "TcpDynamicPorts");
             }
 
             foreach (var (column, v) in values)
@@ -2656,9 +2656,6 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 row[column] = v ?? DBNull.Value;
             }
             row["IsRegistryReadFromWMI"] = true;
-            return;
-
-            static string Truncate(string ports) => ports?.Length > 200 ? ports[..200] : ports;
         }
 
         /// <summary>A StdRegProv method on HKEY_LOCAL_MACHINE: its return code (a Win32 error code) and out parameter</summary>
