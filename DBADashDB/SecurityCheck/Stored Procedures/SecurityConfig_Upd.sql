@@ -61,7 +61,8 @@ INSERT INTO SecurityCheck.InstanceConfig(
 	XpCmdShellProxyExists,
 	MsdbProxiesReadable,
 	UnreadableDatabaseCount,
-	UnreadableDatabases
+	UnreadableDatabases,
+	IsBrowserReadFromWMI
 )
 SELECT TOP(1) @InstanceID,
 	@SnapshotDate,
@@ -95,7 +96,8 @@ SELECT TOP(1) @InstanceID,
 					FROM @SecurityDatabaseObjects
 					WHERE object_type = 'UNREADABLE'
 					ORDER BY name
-					FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, N''), 1000)
+					FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, N''), 1000),
+	IsBrowserReadFromWMI
 FROM @SecurityInstanceConfig
 
 DELETE SecurityCheck.SQLLogins WHERE InstanceID = @InstanceID

@@ -1216,6 +1216,92 @@ WHERE R.InstanceID = {instanceID} AND R.CheckID = 67", cn, tran))
         }
 
         /// <summary>
+        /// A collection account that isn't sysadmin (IsRegistryReadable = 0) but has Windows access: the collector reads SQL Browser's start mode and
+        /// the instance count over WMI and sets IsBrowserReadFromWMI, which is imported.  Checks 51 and 67 are then evaluated from them as if the
+        /// registry had been read - Fail where SQL Browser is enabled, Pass where it's disabled or not installed.  Without them they're Unknown, saying
+        /// that sysadmin or WMI access is needed.  The other registry settings stay Unknown either way.
+        /// </summary>
+        [TestMethod]
+        public async Task SQLBrowserReadOverWMI()
+        {
+            try
+            {
+                await CollectSecurityConfigAsync(data =>
+                {
+                    var row = data.Tables[SecurityConfigTables.InstanceTableName]!.Rows[0];
+                    Assert.AreEqual(DBNull.Value, row["IsBrowserReadFromWMI"], "Not set by the collection query");
+                    /* As DBCollector.CollectSecurityConfigBrowserWMI leaves it: SQL Browser set to Manual, the only instance */
+                    row["IsSysAdmin"] = false;
+                    row["IsRegistryReadable"] = false;
+                    row["HideInstance"] = DBNull.Value;
+                    row["BrowserStartType"] = 3;
+                    row["InstalledInstanceCount"] = 1;
+                    row["IsBrowserReadFromWMI"] = true;
+                });
+                var imported = Query($"SELECT IsRegistryReadable, BrowserStartType, InstalledInstanceCount, IsBrowserReadFromWMI FROM SecurityCheck.InstanceConfig WHERE InstanceID = {instanceID}").Rows[0];
+                Assert.AreEqual(false, imported["IsRegistryReadable"]);
+                Assert.AreEqual(3, imported["BrowserStartType"]);
+                Assert.AreEqual(1, imported["InstalledInstanceCount"]);
+                Assert.AreEqual(true, imported["IsBrowserReadFromWMI"]);
+
+                using var cn = new SqlConnection(RepositoryConnectionString);
+                cn.Open();
+
+                /* Results for checks 51, 67 and 50 (Instance hidden - another registry setting) for the default instance, the only one on the server */
+                Dictionary<int, DataRow> Evaluate(string browserStartType, string isBrowserReadFromWMI)
+                {
+                    using var tran = cn.BeginTransaction();
+                    Execute(cn, tran, $@"
+UPDATE dbo.Instances SET InstanceName = NULL, IsClustered = 0 WHERE InstanceID = {instanceID};
+UPDATE SecurityCheck.InstanceConfig SET BrowserStartType = {browserStartType}, IsBrowserReadFromWMI = {isBrowserReadFromWMI} WHERE InstanceID = {instanceID};
+DECLARE @IDs dbo.IDs;
+INSERT INTO @IDs(ID) VALUES({instanceID});
+EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
+                    var result = new DataTable();
+                    using (var cmd = new SqlCommand($@"
+SELECT R.CheckID, R.Result, R.ResultDetails, F.Details
+FROM SecurityCheck.Results R
+LEFT JOIN SecurityCheck.Findings F ON F.InstanceID = R.InstanceID AND F.CheckID = R.CheckID
+WHERE R.InstanceID = {instanceID} AND R.CheckID IN(50, 51, 67)", cn, tran))
+                    {
+                        new SqlDataAdapter(cmd).Fill(result);
+                    }
+                    tran.Rollback();
+                    return result.Rows.Cast<DataRow>().ToDictionary(r => (int)r["CheckID"]);
+                }
+
+                var manual = Evaluate("3", "1");
+                Assert.AreEqual("Fail", manual[51]["Result"]);
+                Assert.AreEqual("SQL Browser's start mode is Manual, but it's not needed - this is the only instance on the server and it's the default instance.", manual[51]["Details"]);
+                Assert.AreEqual("Fail", manual[67]["Result"]);
+                Assert.AreEqual("SQL Browser's start mode is Manual.", manual[67]["Details"]);
+                Assert.AreEqual("Unknown", manual[50]["Result"], "Other registry settings still need sysadmin");
+
+                var disabled = Evaluate("4", "1");
+                Assert.AreEqual("Pass", disabled[51]["Result"]);
+                Assert.AreEqual("Pass", disabled[67]["Result"]);
+
+                var notInstalled = Evaluate("NULL", "1");
+                Assert.AreEqual("Pass", notInstalled[51]["Result"], "SQL Browser isn't installed");
+                Assert.AreEqual("Pass", notInstalled[67]["Result"], "SQL Browser isn't installed");
+
+                const string unavailable = "SQL Browser's start mode couldn't be read - the collection needs sysadmin, or WMI access to the server (local administrator, with NoWMI off).";
+                var notRead = Evaluate("NULL", "NULL");
+                Assert.AreEqual("Unknown", notRead[51]["Result"], "WMI wasn't read (NoWMI, or no Windows access)");
+                Assert.AreEqual(unavailable, notRead[51]["ResultDetails"]);
+                Assert.AreEqual("Unknown", notRead[67]["Result"], "WMI wasn't read (NoWMI, or no Windows access)");
+                Assert.AreEqual(unavailable, notRead[67]["ResultDetails"]);
+            }
+            finally
+            {
+                await CollectSecurityConfigAsync();
+                using var cn = new SqlConnection(RepositoryConnectionString);
+                cn.Open();
+                Execute(cn, "EXEC SecurityCheck.Results_Upd @Force = 1");
+            }
+        }
+
+        /// <summary>
         /// An import evaluates the instance's checks, so they're up to date without waiting for the summary to be refreshed (which can be when someone
         /// opens the Summary tab).
         /// </summary>

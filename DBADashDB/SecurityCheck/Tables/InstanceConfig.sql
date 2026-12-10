@@ -5,6 +5,9 @@
 	InstalledInstanceCount: Database Engine and Analysis Services instances on the server - named ones of either need SQL Browser.
 	UnreadableDatabaseCount/UnreadableDatabases: databases the collection couldn't read for their keys, certificates & assemblies (offline, no access,
 	a secondary that isn't readable).  What was collected from them before is kept.  NULL from collections imported before they were recorded.
+	IsBrowserReadFromWMI: 1 where the collector read BrowserStartType and InstalledInstanceCount from the registry over WMI, as the collection
+	couldn't (IsRegistryReadable = 0).  They then mean what they do where IsRegistryReadable = 1 - BrowserStartType NULL is SQL Browser not installed.
+	IsRegistryReadable still describes the other registry settings.
 */
 CREATE TABLE SecurityCheck.InstanceConfig(
     InstanceID INT NOT NULL,
@@ -36,6 +39,7 @@ CREATE TABLE SecurityCheck.InstanceConfig(
     MsdbProxiesReadable BIT NULL,
     UnreadableDatabaseCount INT NULL,
     UnreadableDatabases NVARCHAR(1000) NULL,
+    IsBrowserReadFromWMI BIT NULL,
     CONSTRAINT PK_SecurityCheck_InstanceConfig PRIMARY KEY(InstanceID),
     CONSTRAINT FK_SecurityCheck_InstanceConfig_Instances FOREIGN KEY(InstanceID) REFERENCES dbo.Instances(InstanceID)
 );

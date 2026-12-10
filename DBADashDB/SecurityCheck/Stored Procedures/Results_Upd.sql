@@ -145,11 +145,19 @@ LEFT JOIN SecurityCheck.Config IC ON IC.InstanceID = I.InstanceID AND IC.CheckID
 LEFT JOIN SecurityCheck.Config RC ON RC.InstanceID = -1 AND RC.CheckID = C.CheckID
 WHERE C.DefaultThreshold IS NOT NULL
 
-/* The security configuration collection, with why registry settings might be missing */
+/*
+	The security configuration collection, with why registry settings might be missing.
+	IsBrowserReadable: SQL Browser's start mode and the installed instance count were read - by the collection (IsRegistryReadable) or by the
+	collector over WMI where the collection account isn't sysadmin (IsBrowserReadFromWMI).  NULL in them then means not there.
+*/
 SELECT C.*,
 	CASE WHEN I.IsLinux = 1 THEN N'Registry settings aren''t read on Linux.'
 		WHEN C.IsSysAdmin = 0 THEN N'Registry settings couldn''t be read - the collection needs sysadmin to read them.'
-		ELSE N'Couldn''t be read from the registry.' END AS RegistryUnavailableReason
+		ELSE N'Couldn''t be read from the registry.' END AS RegistryUnavailableReason,
+	CAST(CASE WHEN C.IsRegistryReadable = 1 OR C.IsBrowserReadFromWMI = 1 THEN 1 ELSE 0 END AS BIT) AS IsBrowserReadable,
+	CASE WHEN I.IsLinux = 0 AND I.IsMI = 0 AND C.IsSysAdmin = 0
+		THEN N'SQL Browser''s start mode couldn''t be read - the collection needs sysadmin, or WMI access to the server (local administrator, with NoWMI off).'
+		ELSE N'SQL Browser''s start mode couldn''t be read from the registry.' END AS BrowserUnavailableReason
 INTO #Config
 FROM SecurityCheck.InstanceConfig C
 JOIN #Inst I ON I.InstanceID = C.InstanceID
@@ -1297,16 +1305,16 @@ FROM #Config C
 WHERE C.BrowserStartType IN(2, 3)
 
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
-SELECT C.InstanceID, 67, 'Unknown', C.RegistryUnavailableReason
+SELECT C.InstanceID, 67, 'Unknown', C.BrowserUnavailableReason
 FROM #Config C
-WHERE C.IsRegistryReadable = 0
+WHERE C.IsBrowserReadable = 0
 
-/* A default instance that might be the only one, where the registry couldn't be read */
+/* A default instance that might be the only one, where SQL Browser's start mode and the instances couldn't be read */
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
-SELECT C.InstanceID, 51, 'Unknown', C.RegistryUnavailableReason
+SELECT C.InstanceID, 51, 'Unknown', C.BrowserUnavailableReason
 FROM #Config C
 JOIN #Inst I ON I.InstanceID = C.InstanceID
-WHERE C.IsRegistryReadable = 0
+WHERE C.IsBrowserReadable = 0
 AND ISNULL(I.InstanceName, N'MSSQLSERVER') = N'MSSQLSERVER'
 AND I.IsClustered = 0
 
