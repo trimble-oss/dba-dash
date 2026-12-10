@@ -20,6 +20,10 @@
     Collect plan if duration is higher than the specified threshold (ms)
 .PARAMETER PlanCollectionMemoryGrantThreshold
     Collect plan if memory grant is higher than the specified threshold (in pages)
+.PARAMETER QueryStatsTopN
+    Enables the QueryStats collection (statement level query stats from the plan cache) and sets how many query families are kept per collection for each measure ranked.  0 switches the collection off.  50 suits most instances.  Omit to leave it off.
+.PARAMETER QueryStatsPlansPerCollection
+    The most plans one QueryStats collection fetches for the statements it stored, heaviest first.  0 collects no plans.  Omit to use the default (50).
 .PARAMETER SchemaSnapshotDBs
     Comma-separated list of databases to include in a schema snapshot.  Use "*" to snapshot all databases.
 .PARAMETER SkipValidation
@@ -34,6 +38,8 @@
     ./Add-DBADashSource -ConnectionString "Data Source=MYSERVER;Integrated Security=True;Encrypt=True;Trust Server Certificate=True"
 .EXAMPLE
     ./Add-DBADashSource -ConnectionString "Data Source=MYSERVER;Integrated Security=True;Encrypt=True;Trust Server Certificate=True" -SlowQueryThresholdMs 1000 -PlanCollectionEnabled
+.EXAMPLE
+    ./Add-DBADashSource -ConnectionString "Data Source=MYSERVER;Integrated Security=True;Encrypt=True;Trust Server Certificate=True" -QueryStatsTopN 50
 
 #>
 Param(
@@ -47,6 +53,8 @@ Param(
     [int]$PlanCollectionCPUThreshold=1000,
     [int]$PlanCollectionDurationThreshold=10000,
     [int]$PlanCollectionMemoryGrantThreshold=6400,
+    [Nullable[int]]$QueryStatsTopN,
+    [Nullable[int]]$QueryStatsPlansPerCollection,
     [string]$SchemaSnapshotDBs="",
     [switch]$SkipValidation,
     [bool]$BackupConfig=$true,
@@ -69,6 +77,12 @@ $command+="--PlanCollectionDurationThreshold $PlanCollectionDurationThreshold "
 $command+="--PlanCollectionMemoryGrantThreshold $PlanCollectionMemoryGrantThreshold "
 $command+="--SchemaSnapshotDBs `"$SchemaSnapshotDBs`" "
 $command+="--IOCollectionLevel $IOCollectionLevel "
+if ($null -ne $QueryStatsTopN){
+    $command+="--QueryStatsTopN $QueryStatsTopN "
+}
+if ($null -ne $QueryStatsPlansPerCollection){
+    $command+="--QueryStatsPlansPerCollection $QueryStatsPlansPerCollection "
+}
 if ($PlanCollectionEnabled.IsPresent){
     $command+="--PlanCollectionEnabled "
 }   
