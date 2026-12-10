@@ -877,7 +877,7 @@ namespace DBADash
             if (queries is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(MissingIndexTables.QueriesTableName, queries);
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -899,7 +899,7 @@ namespace DBADash
             if (usage is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexUsageTables.UsageTableName, usage);
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -922,7 +922,7 @@ namespace DBADash
             if (columns is { Rows.Count: > 0 }) cmd.Parameters.AddWithValue(IndexDefinitionTables.ColumnsTableName, columns);
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
