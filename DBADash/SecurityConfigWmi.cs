@@ -115,12 +115,20 @@ namespace DBADash
         /// <summary>
         /// TCP ports from the TcpPort or TcpDynamicPorts values that are listened on, comma separated and without duplicates, as SQLSecurityConfig.sql
         /// has them from sys.dm_server_registry.  A value can itself be a comma separated list.  NULL where there are none.
+        /// A list longer than the TcpPorts/TcpDynamicPorts columns (<see cref="MaxPortsLength"/>) throws: cut short, it could gain a port (14330 to
+        /// 1433) or lose one, so check 49 would be wrong.
         /// </summary>
-        public static string JoinPorts(IEnumerable<string> values)
+        public static string JoinPorts(IEnumerable<string> values, string valueName)
         {
             var ports = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).Distinct().ToList();
-            return ports.Count == 0 ? null : string.Join(",", ports);
+            var joined = ports.Count == 0 ? null : string.Join(",", ports);
+            return joined?.Length > MaxPortsLength
+                ? throw new InvalidOperationException($"The {valueName} values listened on are {joined.Length} characters - more than the {MaxPortsLength} that can be stored.")
+                : joined;
         }
+
+        /// <summary>The length of SecurityCheck.InstanceConfig's TcpPorts and TcpDynamicPorts columns</summary>
+        public const int MaxPortsLength = 200;
 
         private static Exception ReadFailed(string method, string key, uint returnValue) =>
             new InvalidOperationException($"StdRegProv {method} HKEY_LOCAL_MACHINE\\{key} returned {returnValue}{(returnValue == AccessDenied ? " (access denied)" : "")}.");
