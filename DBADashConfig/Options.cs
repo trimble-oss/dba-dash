@@ -106,6 +106,12 @@ AddCommunityToolKnownVersions - For DBA Dash maintainers.  Adds every release of
         [Option("TableSizeMaxDatabaseThreshold", Required = false, HelpText = "Table size collection is aborted if the server has more databases than this threshold. Omit to use the collector default.")]
         public int? TableSizeMaxDatabaseThreshold { get; set; }
 
+        [Option("QueryStatsTopN", Required = false, HelpText = "Enables the QueryStats collection (statement level query stats from the plan cache) and sets how many query families are kept per collection for each measure ranked.  0 switches the collection off.  50 suits most instances.  Omit to leave it off.  SQL instances only.")]
+        public int? QueryStatsTopN { get; set; }
+
+        [Option("QueryStatsPlansPerCollection", Required = false, HelpText = "The most plans one QueryStats collection fetches for the statements it stored, heaviest first.  0 collects no plans.  Omit to use the default (50).")]
+        public int? QueryStatsPlansPerCollection { get; set; }
+
         [Option("SkipValidation", Default = false, Required = false, HelpText = "Option to skip the validation check on the source connection string")]
         public bool SkipValidation { get; set; }
 

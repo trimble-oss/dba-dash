@@ -207,6 +207,25 @@ namespace DBADashConfig
             {
                 source.TableSizeMaxDatabaseThreshold = o.TableSizeMaxDatabaseThreshold.Value;
             }
+            if (o.QueryStatsTopN < 0 || o.QueryStatsPlansPerCollection < 0)
+            {
+                Log.Error("--QueryStatsTopN and --QueryStatsPlansPerCollection can't be negative");
+                Environment.Exit(1);
+                return;
+            }
+            if (o.QueryStatsTopN.HasValue)
+            {
+                source.QueryStatsTopN = o.QueryStatsTopN.Value;
+                // The getter reports 0 for anything but a SQL connection, so the setting would be saved and never used
+                if (o.QueryStatsTopN.Value > 0 && source.SourceConnection.Type != DBADashConnection.ConnectionType.SQL)
+                {
+                    Log.Warning("--QueryStatsTopN is ignored: the QueryStats collection is only for SQL instance connections.");
+                }
+            }
+            if (o.QueryStatsPlansPerCollection.HasValue)
+            {
+                source.QueryStatsPlansPerCollection = o.QueryStatsPlansPerCollection.Value;
+            }
             if (!string.IsNullOrEmpty(o.ConnectionIDPrefix))
             {
                 if (!ConnectionIDPrefix.IsSupported(source.SourceConnection.Type))
@@ -306,6 +325,8 @@ namespace DBADashConfig
                         source.ConnectionIDPrefix = oldSource.ConnectionIDPrefix;
                         Log.Information("Keeping ConnectionID prefix {Prefix}", oldSource.ConnectionIDPrefix);
                     }
+                    // The query stats settings that can only be set in the config file would otherwise go back to their defaults
+                    source.CopyQueryStatsTuningFrom(oldSource);
                     config.SourceConnections.Remove(oldSource);
                 }
                 else

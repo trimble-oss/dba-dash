@@ -184,6 +184,74 @@ namespace DBADashConfig.Test
             Assert.IsNotNull(conn);
             Assert.AreEqual(true, conn.UseDualEventSession);
             Assert.AreEqual(false, conn.PersistXESessions);
+            Assert.AreEqual(0, conn.QueryStatsTopN, "QueryStats collection is off unless --QueryStatsTopN is set");
+            Assert.AreEqual(50, conn.QueryStatsPlansPerCollection);
+        }
+
+        [TestMethod]
+        [DataRow("SQLQS1", "--QueryStatsTopN 50", 50, 50)]
+        [DataRow("SQLQS2", "--QueryStatsTopN 25 --QueryStatsPlansPerCollection 10", 25, 10)]
+        [DataRow("SQLQS3", "--QueryStatsTopN 0 --QueryStatsPlansPerCollection 0", 0, 0)]
+        public void AddConnectionQueryStatsTest(string connectionID, string queryStatsArgs, int expectedTopN, int expectedPlans)
+        {
+            var psi = new ProcessStartInfo("DBADashConfig",
+                $"-a Add -c \"Data Source={connectionID};Integrated Security=SSPI\" --SkipValidation true --ConnectionID {connectionID} {queryStatsArgs}");
+            Helper.RunProcess(psi);
+            var cfg = BasicConfig.Load<CollectionConfig>();
+
+            var conn = cfg.SourceConnections.FirstOrDefault(c => c.ConnectionID == connectionID);
+            Assert.IsNotNull(conn);
+            Assert.AreEqual(expectedTopN, conn.QueryStatsTopN, "Test QueryStatsTopN");
+            Assert.AreEqual(expectedPlans, conn.QueryStatsPlansPerCollection, "Test QueryStatsPlansPerCollection");
+            Assert.AreEqual(expectedTopN > 0, conn.IsQueryStatsCollectionEnabled, "Test IsQueryStatsCollectionEnabled");
+
+            Helper.RunProcess(new ProcessStartInfo("DBADashConfig", $"-a Remove --ConnectionID {connectionID}"));
+        }
+
+        [TestMethod]
+        public void AddConnectionQueryStatsReplaceKeepsTuningTest()
+        {
+            const string connectionID = "SQLQS4";
+            var addArgs = $"-a Add -c \"Data Source={connectionID};Integrated Security=SSPI\" --SkipValidation true --ConnectionID {connectionID}";
+            Helper.RunProcess(new ProcessStartInfo("DBADashConfig", addArgs + " --QueryStatsTopN 50"));
+
+            // A setting that is only in the config file
+            var cfg = BasicConfig.Load<CollectionConfig>();
+            cfg.SourceConnections.First(c => c.ConnectionID == connectionID).QueryStatsPlanCPUThresholdMs = 123;
+            cfg.Save();
+
+            Helper.RunProcess(new ProcessStartInfo("DBADashConfig", addArgs + " --QueryStatsTopN 20 --Replace"));
+            cfg = BasicConfig.Load<CollectionConfig>();
+            var conn = cfg.SourceConnections.Single(c => c.ConnectionID == connectionID);
+            Assert.AreEqual(20, conn.QueryStatsTopN);
+            Assert.AreEqual(123, conn.QueryStatsPlanCPUThresholdMs, "Replace keeps the query stats settings the CLI doesn't set");
+
+            Helper.RunProcess(new ProcessStartInfo("DBADashConfig", $"-a Remove --ConnectionID {connectionID}"));
+        }
+
+        [TestMethod]
+        public void AddConnectionQueryStatsNegativeTest()
+        {
+            const string connectionID = "SQLQS5";
+            var psi = new ProcessStartInfo("DBADashConfig",
+                $"-a Add -c \"Data Source={connectionID};Integrated Security=SSPI\" --SkipValidation true --ConnectionID {connectionID} --QueryStatsTopN -1")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                CreateNoWindow = true
+            };
+            using var p = Process.Start(psi) ?? throw new Exception("Process is NULL");
+            p.StandardInput.Close();
+            var stdOut = p.StandardOutput.ReadToEndAsync();
+            var stdErr = p.StandardError.ReadToEndAsync();
+            Assert.IsTrue(p.WaitForExit(TimeSpan.FromMinutes(1)), "DBADashConfig did not exit");
+            Task.WaitAll(stdOut, stdErr);
+            Assert.AreNotEqual(0, p.ExitCode, "A negative top N should fail with a non-zero exit code");
+            StringAssert.Contains(stdOut.Result + stdErr.Result, "QueryStatsTopN");
+            var cfg = BasicConfig.Load<CollectionConfig>();
+            Assert.IsFalse(cfg.SourceConnections.Any(c => c.ConnectionID == connectionID), "Connection not added");
         }
 
         [TestMethod]

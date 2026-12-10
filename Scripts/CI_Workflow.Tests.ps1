@@ -18,6 +18,9 @@ param(
 	[string]$SlowQueryCursorFile,
 	# Only a leg that scheduled the ServiceBroker collection (off by default) asserts it ran.
 	[bool]$ServiceBroker = $false,
+	# Only a leg that enabled the QueryStats collection (--QueryStatsTopN, off by default) asserts it ran.  The leg
+	# also schedules it every minute, so there is a diffed collection to find.
+	[bool]$QueryStats = $false,
 	# Set by a leg that imports the same instance twice: once as written, and once from a secondary destination read by
 	# a source with this ConnectionID prefix.  The repository should then hold it as two instances.
 	[string]$ConnectionIDPrefix
@@ -363,6 +366,33 @@ Describe 'CI Workflow checks' {
 		# Rows from every result set come back together.  The instances result set is the one with ServiceBrokerStatus.
 		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -ErrorAction Stop -Query "DECLARE @IDs dbo.IDs; INSERT INTO @IDs SELECT InstanceID FROM dbo.Instances; EXEC dbo.ServiceBrokerReport_Get @InstanceIDs = @IDs"
 		@($results | Where-Object { $_.Table.Columns.Contains('ServiceBrokerStatus') }).Count | Should -Be 1
+	}
+
+	# QueryStats collection.  There is no test workload: the service's own collection queries are what is in the plan
+	# cache, and they run every minute, so every diffed interval has statements to attribute.
+	It 'QueryStats collection ran' -Skip:(-not $QueryStats) {
+		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -Query "SELECT COUNT(*) cnt FROM dbo.CollectionDates WHERE Reference = 'QueryStats'"
+		$results.cnt | Should -BeGreaterThan 0
+	}
+	It 'QueryStats intervals diffed' -Skip:(-not $QueryStats) {
+		# The first collection has no baseline to diff against.  From the second on, statements that ran in the interval have a delta.
+		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -Query "SELECT COUNT(*) cnt FROM dbo.QueryStatsCollection WHERE IsFirstCollection = 0 AND IsSkipped = 0 AND RowsWithDelta > 0"
+		$results.cnt | Should -BeGreaterThan 0
+	}
+	It 'QueryStats statements stored' -Skip:(-not $QueryStats) {
+		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -Query "SELECT (SELECT COUNT(*) FROM dbo.QueryStats) AS StatsCount, (SELECT COUNT(*) FROM dbo.QueryStatements) AS StatementCount"
+		$results.StatsCount | Should -BeGreaterThan 0
+		$results.StatementCount | Should -BeGreaterThan 0
+	}
+	It 'QueryStats plans stored and decompress' -Skip:(-not $QueryStats) {
+		# Fetched after the statistics, up to --QueryStatsPlansPerCollection per collection
+		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -Query "SELECT COUNT(*) cnt FROM dbo.QueryStatsPlans WHERE CAST(DECOMPRESS(query_plan_compressed) AS NVARCHAR(MAX)) LIKE '%<ShowPlanXML%'"
+		$results.cnt | Should -BeGreaterThan 0
+	}
+	It 'QueryStats plans read by the collector' -Skip:(-not $QueryStats) {
+		# The collector reads each plan it sends (missing indexes, warnings) and dbo.QueryStatsPlans_Upd stores the reading with it
+		$results = Invoke-Sqlcmd -ServerInstance $params.ServerInstance -Database $params.Database -TrustServerCertificate -Query "SELECT COUNT(*) cnt FROM dbo.QueryStatsPlans WHERE AnalysisVersion IS NOT NULL"
+		$results.cnt | Should -BeGreaterThan 0
 	}
 
 }
