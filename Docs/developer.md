@@ -34,6 +34,14 @@ The solution will output to a common build folder *DBADashBuild*.  This common b
 
 The code for existing collections is located [DBADash/SQL](DBADash/SQL).  If you need to add or remove columns from the results you will need to update the associated user defined type in the DBADashDB project.  Also, the stored procedure that handles the import called *{CollectionType}_Upd* will also need to be modified along with the tables that store the data.  In the DBImporter.cs file there is a UpgradeDS method that should be modified to add the extra columns to the DataTable if they don't already exist.  The call to UpgradeDS is to allow us to import data collected by older versions of DBA Dash. e.g. If you have a remote instance of DBA Dash that pushes data to a S3 bucket you don't need to upgrade this instance at the same time.
 
+A service that is older than the repository database can also keep importing - for example a local service that hasn't been upgraded yet, after another service upgraded the repository.  UpgradeDS can't help there, as the older service doesn't know about the new columns.  Instead, if a table is refused for having fewer columns than its user defined type, the importer reads the type from the repository and sends the table again with the missing columns as NULL (TableValuedParameterFallback.cs).  The columns are matched by name, so for this to work:
+
+* Name the type's columns the same as the columns in the collection's results.
+* New columns in a user defined type must allow NULL.
+* The *_Upd* stored procedure must treat NULL in a new column as "not collected", as it would be for data from an older version.
+
+UpgradeDS is still needed where an older version's data needs more than NULLs to fit: a column that's renamed or changes type, or a value that should be filled in.
+
 ## Adding a new collection
 
 DBA Dash can already collect [custom performance counters](OSPerformanceCounters.md) and you can add also add [custom checks](CustomChecks.md).  If those options are not suitable you might consider modifying DBA Dash to add a new collection.  Ideally the changes you make will be contributed back to the main project as other people will be able to benefit from them and it will make updates easier for you in future.  To be included back into the main project the changes must have value to other users of DBA Dash - consider how you can make the changes generic and avoid including any bespoke features.  If you still need to develop bespoke features and functionality these will need to be maintained in a separate fork of the project.
