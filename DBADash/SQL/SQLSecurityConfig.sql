@@ -12,8 +12,9 @@
 	Registry settings come from sys.dm_server_registry where it has them (VIEW SERVER STATE), then xp_instance_regread with sysadmin.
 	IsRegistryReadable is 1 where xp_instance_regread was used: a setting that's NULL is then missing from the registry, which means its default.
 	They aren't read on a managed instance.  On Linux only sys.dm_server_registry is used.
-	Where IsRegistryReadable is 0 the collector reads SQL Browser's start mode and the installed instance count over WMI instead (unless NoWMI is set),
-	setting IsBrowserReadFromWMI - see DBCollector.CollectSecurityConfigBrowserWMI.
+	Where IsRegistryReadable is 0 the collector reads them over WMI instead (unless NoWMI is set): SQL Browser's start mode and the installed instance
+	count, setting IsBrowserReadFromWMI, and the instance's settings sys.dm_server_registry didn't have, setting IsRegistryReadFromWMI.
+	ServerInstanceName finds the instance's key, and the collector removes it - see DBCollector.CollectSecurityConfigWMI.
 */
 SET NOCOUNT ON
 DECLARE @IsSysAdmin BIT,
@@ -431,7 +432,10 @@ SELECT @IsSysAdmin AS IsSysAdmin,
 	@XpCmdShellProxyExists AS XpCmdShellProxyExists,
 	@MsdbProxiesReadable AS MsdbProxiesReadable,
 	/* Set by the collector where it read BrowserStartType and InstalledInstanceCount over WMI because the registry wasn't readable here */
-	CAST(NULL AS BIT) AS IsBrowserReadFromWMI
+	CAST(NULL AS BIT) AS IsBrowserReadFromWMI,
+	/* Set by the collector where it read the instance's registry settings over WMI */
+	CAST(NULL AS BIT) AS IsRegistryReadFromWMI,
+	CAST(SERVERPROPERTY('InstanceName') AS NVARCHAR(128)) AS ServerInstanceName
 
 /*
 	2. SQL logins.  @WeakPasswords (XML, from WeakPasswords.cs) has the common passwords to try (w) and suffixes (s) to try after each login's name -

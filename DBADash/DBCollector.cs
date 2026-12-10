@@ -2502,62 +2502,179 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 dt.TableName = SecurityConfigTables.TableNames[i];
                 if (i == 0)
                 {
-                    CollectSecurityConfigBrowserWMI(dt);
+                    CollectSecurityConfigWMI(dt);
                 }
                 AddDT(dt);
             }
         }
 
         /// <summary>
-        /// SQL Browser's start mode and the installed instance count over WMI, where the SecurityConfig collection couldn't read the registry
-        /// (IsRegistryReadable = 0: the collection account isn't sysadmin).  Sets IsBrowserReadFromWMI, so checks 51 and 67 are evaluated from
-        /// them.  A WMI failure is logged and leaves them NULL - the checks are Unknown, as without WMI.
+        /// Registry settings over WMI where the SecurityConfig collection couldn't read the registry (IsRegistryReadable = 0: the collection account
+        /// isn't sysadmin) - see <see cref="SecurityConfigWmi"/>.  Each part is read whole or not at all, and a failure is logged and leaves it as the
+        /// collection had it - those checks are Unknown, as without WMI:
+        /// <list type="bullet">
+        /// <item>SQL Browser's start mode and the installed instance count, setting IsBrowserReadFromWMI (checks 51 and 67).</item>
+        /// <item>The instance's own settings, setting IsRegistryReadFromWMI.  Only those sys.dm_server_registry didn't have are filled in, and the
+        /// TCP ports only where it had none.  A value that's still NULL then isn't in the registry - its default.</item>
+        /// </list>
+        /// Removes the collection's ServerInstanceName column, which is only for this.
         /// <para>Read from computerName, the computer hosting the instance (ComputerNamePhysicalNetBIOS).  For a failover cluster instance that's
         /// the node it's running on now: SQL Browser's start mode is that node's, which can differ on the others, and the instance count is the
         /// instances installed on that node (including other failover cluster instances it can host).  xp_regread reads the same node.</para>
         /// </summary>
-        private void CollectSecurityConfigBrowserWMI(DataTable instanceConfig)
+        private void CollectSecurityConfigWMI(DataTable instanceConfig)
         {
+            string serverInstanceName = null;
+            if (instanceConfig.Columns.Contains("ServerInstanceName"))
+            {
+                if (instanceConfig.Rows.Count > 0) serverInstanceName = instanceConfig.Rows[0]["ServerInstanceName"] as string;
+                instanceConfig.Columns.Remove("ServerInstanceName");
+            }
             if (noWMI || !OperatingSystem.IsWindows() || IsManagedInstance || instanceConfig.Rows.Count == 0) return;
             var row = instanceConfig.Rows[0];
             if (row["IsRegistryReadable"] is true) return;
+
+            CimSession session;
             try
             {
-                using var session = CimSession.Create(computerName, WMISessionOptions);
-                using var stdRegProv = new CimInstance("StdRegProv", @"root\default");
-
-                int? browserStartType;
-                using (var parameters = new CimMethodParametersCollection
-                       {
-                           CimMethodParameter.Create("hDefKey", LOCAL_MACHINE, CimFlags.In),
-                           CimMethodParameter.Create("sSubKeyName", SecurityConfigWmi.BrowserKey, CimFlags.In),
-                           CimMethodParameter.Create("sValueName", SecurityConfigWmi.BrowserStartValue, CimFlags.In)
-                       })
-                using (var result = session.InvokeMethod(stdRegProv, "GetDWORDValue", parameters))
-                {
-                    browserStartType = SecurityConfigWmi.BrowserStartType(Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters["uValue"]?.Value);
-                }
-
-                var instanceCount = 0;
-                foreach (var key in SecurityConfigWmi.InstanceNamesKeys)
-                {
-                    using var parameters = new CimMethodParametersCollection
-                    {
-                        CimMethodParameter.Create("hDefKey", LOCAL_MACHINE, CimFlags.In),
-                        CimMethodParameter.Create("sSubKeyName", key, CimFlags.In)
-                    };
-                    using var result = session.InvokeMethod(stdRegProv, "EnumValues", parameters);
-                    instanceCount += SecurityConfigWmi.InstanceCount(Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters["sNames"]?.Value as string[], key);
-                }
-
-                row["BrowserStartType"] = (object)browserStartType ?? DBNull.Value;
-                row["InstalledInstanceCount"] = (object)SecurityConfigWmi.InstalledInstanceCount(instanceCount) ?? DBNull.Value;
-                row["IsBrowserReadFromWMI"] = true;
+                session = CimSession.Create(computerName, WMISessionOptions);
             }
             catch (Exception ex)
             {
-                LogError(ex, CollectionType.SecurityConfig.ToString(), "Collect:SQL Browser WMI");
+                LogError(ex, CollectionType.SecurityConfig.ToString(), "Collect:Registry WMI");
+                return;
             }
+            using (session)
+            using (var stdRegProv = new CimInstance("StdRegProv", @"root\default"))
+            {
+                try
+                {
+                    CollectSecurityConfigBrowserWMI(row, session, stdRegProv);
+                }
+                catch (Exception ex)
+                {
+                    LogError(ex, CollectionType.SecurityConfig.ToString(), "Collect:SQL Browser WMI");
+                    /* WMI can't be reached (or access is denied) - the instance's settings would fail the same way */
+                    if (ex is CimException) return;
+                }
+
+                var registryInstanceName = SecurityConfigWmi.RegistryInstanceName(serverInstanceName);
+                if (SecurityConfigWmi.IsLocalDB(registryInstanceName)) return;
+                try
+                {
+                    CollectSecurityConfigInstanceRegistryWMI(row, session, stdRegProv, registryInstanceName);
+                }
+                catch (Exception ex)
+                {
+                    LogError(ex, CollectionType.SecurityConfig.ToString(), "Collect:Instance registry WMI");
+                }
+            }
+        }
+
+        /// <summary>SQL Browser's start mode and the installed instance count - see <see cref="CollectSecurityConfigWMI"/></summary>
+        private static void CollectSecurityConfigBrowserWMI(DataRow row, CimSession session, CimInstance stdRegProv)
+        {
+            var (returnValue, value) = InvokeStdRegProv(session, stdRegProv, "GetDWORDValue", SecurityConfigWmi.BrowserKey, SecurityConfigWmi.BrowserStartValue, "uValue");
+            var browserStartType = SecurityConfigWmi.BrowserStartType(returnValue, value);
+
+            var instanceCount = 0;
+            foreach (var key in SecurityConfigWmi.InstanceNamesKeys)
+            {
+                (returnValue, value) = InvokeStdRegProv(session, stdRegProv, "EnumValues", key, null, "sNames");
+                instanceCount += SecurityConfigWmi.InstanceCount(returnValue, value as string[], key);
+            }
+
+            row["BrowserStartType"] = (object)browserStartType ?? DBNull.Value;
+            row["InstalledInstanceCount"] = (object)SecurityConfigWmi.InstalledInstanceCount(instanceCount) ?? DBNull.Value;
+            row["IsBrowserReadFromWMI"] = true;
+        }
+
+        /// <summary>
+        /// The instance's registry settings, from the key its value under Instance Names\SQL names - the same values SQLSecurityConfig.sql reads with
+        /// xp_instance_regread, and the TCP ports as it reads them from sys.dm_server_registry.  See <see cref="CollectSecurityConfigWMI"/>.
+        /// </summary>
+        private static void CollectSecurityConfigInstanceRegistryWMI(DataRow row, CimSession session, CimInstance stdRegProv, string registryInstanceName)
+        {
+            var (returnValue, value) = InvokeStdRegProv(session, stdRegProv, "GetStringValue", SecurityConfigWmi.InstanceNamesSqlKey, registryInstanceName, "sValue");
+            var mssqlServerKey = SecurityConfigWmi.MSSQLServerKey(SecurityConfigWmi.InstanceId(returnValue, value, registryInstanceName));
+            var netLibKey = mssqlServerKey + @"\SuperSocketNetLib";
+            var tcpKey = netLibKey + @"\Tcp";
+
+            int? DWord(string key, string valueName)
+            {
+                var (rv, v) = InvokeStdRegProv(session, stdRegProv, "GetDWORDValue", key, valueName, "uValue");
+                return SecurityConfigWmi.DWordValue(rv, v, key, valueName);
+            }
+
+            string String(string key, string valueName)
+            {
+                var (rv, v) = InvokeStdRegProv(session, stdRegProv, "GetStringValue", key, valueName, "sValue");
+                return SecurityConfigWmi.StringValue(rv, v, key, valueName);
+            }
+
+            /* Read everything before changing the row, so it's all or nothing */
+            var values = new Dictionary<string, object>();
+            void Read(string column, string key, string valueName)
+            {
+                if (row[column] == DBNull.Value) values[column] = DWord(key, valueName);
+            }
+            Read("NumErrorLogs", mssqlServerKey, "NumErrorLogs");
+            Read("AuditLevel", mssqlServerKey, "AuditLevel");
+            Read("HideInstance", netLibKey, "HideInstance");
+            Read("ForceEncryption", netLibKey, "ForceEncryption");
+            Read("ForceStrictEncryption", netLibKey, "ForceStrictEncryption");
+            Read("TcpEnabled", tcpKey, "Enabled");
+            Read("ListenOnAllIPs", tcpKey, "ListenOnAllIPs");
+            Read("NpEnabled", netLibKey + @"\Np", "Enabled");
+            Read("SmEnabled", netLibKey + @"\Sm", "Enabled");
+            Read("ViaEnabled", netLibKey + @"\Via", "Enabled");
+
+            /* Ports that are listened on: IPAll where TCP listens on all addresses, otherwise the addresses that are enabled */
+            if (row["TcpPorts"] == DBNull.Value && row["TcpDynamicPorts"] == DBNull.Value)
+            {
+                var listenOnAllIPs = row["ListenOnAllIPs"] != DBNull.Value ? Convert.ToInt32(row["ListenOnAllIPs"]) : (int?)values["ListenOnAllIPs"];
+                List<string> ipKeys;
+                if ((listenOnAllIPs ?? 1) == 1)
+                {
+                    ipKeys = [tcpKey + @"\" + SecurityConfigWmi.IPAll];
+                }
+                else
+                {
+                    (returnValue, value) = InvokeStdRegProv(session, stdRegProv, "EnumKey", tcpKey, null, "sNames");
+                    ipKeys = SecurityConfigWmi.SubKeys(returnValue, value as string[], tcpKey)
+                        .Where(k => !string.Equals(k, SecurityConfigWmi.IPAll, StringComparison.OrdinalIgnoreCase))
+                        .Select(k => tcpKey + @"\" + k)
+                        .Where(k => DWord(k, "Enabled") == 1)
+                        .ToList();
+                }
+                values["TcpPorts"] = Truncate(SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpPort"))));
+                values["TcpDynamicPorts"] = Truncate(SecurityConfigWmi.JoinPorts(ipKeys.Select(k => String(k, "TcpDynamicPorts"))));
+            }
+
+            foreach (var (column, v) in values)
+            {
+                row[column] = v ?? DBNull.Value;
+            }
+            row["IsRegistryReadFromWMI"] = true;
+            return;
+
+            static string Truncate(string ports) => ports?.Length > 200 ? ports[..200] : ports;
+        }
+
+        /// <summary>A StdRegProv method on HKEY_LOCAL_MACHINE: its return code (a Win32 error code) and out parameter</summary>
+        private static (uint ReturnValue, object Value) InvokeStdRegProv(CimSession session, CimInstance stdRegProv, string method, string key, string valueName, string outParameter)
+        {
+            using var parameters = new CimMethodParametersCollection
+            {
+                CimMethodParameter.Create("hDefKey", LOCAL_MACHINE, CimFlags.In),
+                CimMethodParameter.Create("sSubKeyName", key, CimFlags.In)
+            };
+            if (valueName != null)
+            {
+                parameters.Add(CimMethodParameter.Create("sValueName", valueName, CimFlags.In));
+            }
+            using var result = session.InvokeMethod(stdRegProv, method, parameters);
+            return (Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters[outParameter]?.Value);
         }
 
         /// <summary>

@@ -1121,7 +1121,7 @@ REVERT;");
                 Execute(cn, $"UPDATE SecurityCheck.InstanceConfig SET IsRegistryReadable = 0, IsSysAdmin = 0 WHERE InstanceID = {instanceID}");
                 Execute(cn, "EXEC SecurityCheck.Results_Upd @Force = 1");
                 Assert.AreEqual("Unknown", Result(62)["Result"]);
-                Assert.AreEqual("Registry settings couldn't be read - the collection needs sysadmin to read them.", Result(62)["ResultDetails"]);
+                Assert.AreEqual("Registry settings couldn't be read - the collection needs sysadmin, or WMI access to the server (local administrator, with NoWMI off).", Result(62)["ResultDetails"]);
             }
             finally
             {
@@ -1291,6 +1291,81 @@ WHERE R.InstanceID = {instanceID} AND R.CheckID IN(50, 51, 67)", cn, tran))
                 Assert.AreEqual(unavailable, notRead[51]["ResultDetails"]);
                 Assert.AreEqual("Unknown", notRead[67]["Result"], "WMI wasn't read (NoWMI, or no Windows access)");
                 Assert.AreEqual(unavailable, notRead[67]["ResultDetails"]);
+            }
+            finally
+            {
+                await CollectSecurityConfigAsync();
+                using var cn = new SqlConnection(RepositoryConnectionString);
+                cn.Open();
+                Execute(cn, "EXEC SecurityCheck.Results_Upd @Force = 1");
+            }
+        }
+
+        /// <summary>
+        /// A collection account that isn't sysadmin but has Windows access: the collector reads the instance's registry settings over WMI and sets
+        /// IsRegistryReadFromWMI, which is imported.  A setting that's still NULL is then its default, as where the collection read the registry -
+        /// error logs (64) and hide instance (50) are evaluated, and login auditing (62) says it isn't set.  Without it they're Unknown, saying that
+        /// sysadmin or WMI access is needed.  The collection's ServerInstanceName, which finds the instance's key, isn't imported.
+        /// </summary>
+        [TestMethod]
+        public async Task InstanceRegistryReadOverWMI()
+        {
+            try
+            {
+                await CollectSecurityConfigAsync(data =>
+                {
+                    var table = data.Tables[SecurityConfigTables.InstanceTableName]!;
+                    Assert.IsFalse(table.Columns.Contains("ServerInstanceName"), "Removed by the collector");
+                    var row = table.Rows[0];
+                    Assert.AreEqual(DBNull.Value, row["IsRegistryReadFromWMI"], "Not set by the collection query");
+                    /* As DBCollector.CollectSecurityConfigInstanceRegistryWMI leaves it where the values aren't in the registry */
+                    row["IsSysAdmin"] = false;
+                    row["IsRegistryReadable"] = false;
+                    foreach (var column in new[] { "NumErrorLogs", "AuditLevel", "HideInstance", "ForceEncryption", "ForceStrictEncryption" })
+                    {
+                        row[column] = DBNull.Value;
+                    }
+                    row["IsRegistryReadFromWMI"] = true;
+                });
+                Assert.AreEqual(true, Query($"SELECT IsRegistryReadFromWMI FROM SecurityCheck.InstanceConfig WHERE InstanceID = {instanceID}").Rows[0]["IsRegistryReadFromWMI"]);
+
+                using var cn = new SqlConnection(RepositoryConnectionString);
+                cn.Open();
+
+                Dictionary<int, DataRow> Evaluate(string isRegistryReadFromWMI)
+                {
+                    using var tran = cn.BeginTransaction();
+                    Execute(cn, tran, $@"
+UPDATE SecurityCheck.InstanceConfig SET IsRegistryReadFromWMI = {isRegistryReadFromWMI} WHERE InstanceID = {instanceID};
+DECLARE @IDs dbo.IDs;
+INSERT INTO @IDs(ID) VALUES({instanceID});
+EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
+                    var result = new DataTable();
+                    using (var cmd = new SqlCommand($@"
+SELECT R.CheckID, R.Result, R.ResultDetails, F.Details
+FROM SecurityCheck.Results R
+LEFT JOIN SecurityCheck.Findings F ON F.InstanceID = R.InstanceID AND F.CheckID = R.CheckID
+WHERE R.InstanceID = {instanceID} AND R.CheckID IN(50, 62, 64)", cn, tran))
+                    {
+                        new SqlDataAdapter(cmd).Fill(result);
+                    }
+                    tran.Rollback();
+                    return result.Rows.Cast<DataRow>().ToDictionary(r => (int)r["CheckID"]);
+                }
+
+                var read = Evaluate("1");
+                Assert.AreEqual("Fail", read[50]["Result"], "HideInstance isn't set - not hidden");
+                Assert.AreNotEqual("Unknown", read[64]["Result"], "NumErrorLogs isn't set - SQL Server keeps 6");
+                Assert.AreEqual("Unknown", read[62]["Result"]);
+                StringAssert.StartsWith((string)read[62]["ResultDetails"], "Login auditing (AuditLevel) isn't set in the registry.");
+
+                const string unavailable = "Registry settings couldn't be read - the collection needs sysadmin, or WMI access to the server (local administrator, with NoWMI off).";
+                var notRead = Evaluate("NULL");
+                foreach (var checkID in new[] { 50, 62, 64 })
+                {
+                    Assert.AreEqual("Unknown", notRead[checkID]["Result"], $"Check {checkID}: WMI wasn't read (NoWMI, or no Windows access)");
+                    Assert.AreEqual(unavailable, notRead[checkID]["ResultDetails"], $"Check {checkID}");
+                }
             }
             finally
             {

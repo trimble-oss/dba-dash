@@ -8,6 +8,8 @@
 	IsBrowserReadFromWMI: 1 where the collector read BrowserStartType and InstalledInstanceCount from the registry over WMI, as the collection
 	couldn't (IsRegistryReadable = 0).  They then mean what they do where IsRegistryReadable = 1 - BrowserStartType NULL is SQL Browser not installed.
 	IsRegistryReadable still describes the other registry settings.
+	IsRegistryReadFromWMI: 1 where the collector read the instance's registry settings (NumErrorLogs to TcpDynamicPorts) over WMI, as the collection
+	couldn't (IsRegistryReadable = 0).  NULL in them then means the value isn't in the registry, as where IsRegistryReadable = 1.
 */
 CREATE TABLE SecurityCheck.InstanceConfig(
     InstanceID INT NOT NULL,
@@ -40,6 +42,7 @@ CREATE TABLE SecurityCheck.InstanceConfig(
     UnreadableDatabaseCount INT NULL,
     UnreadableDatabases NVARCHAR(1000) NULL,
     IsBrowserReadFromWMI BIT NULL,
+    IsRegistryReadFromWMI BIT NULL,
     CONSTRAINT PK_SecurityCheck_InstanceConfig PRIMARY KEY(InstanceID),
     CONSTRAINT FK_SecurityCheck_InstanceConfig_Instances FOREIGN KEY(InstanceID) REFERENCES dbo.Instances(InstanceID)
 );

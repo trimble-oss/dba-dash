@@ -24,5 +24,6 @@ CREATE TYPE dbo.SecurityInstanceConfig AS TABLE (
     UnencryptedConnectionSample NVARCHAR(1000) NULL,
     XpCmdShellProxyExists BIT NULL,
     MsdbProxiesReadable BIT NULL,
-    IsBrowserReadFromWMI BIT NULL
+    IsBrowserReadFromWMI BIT NULL,
+    IsRegistryReadFromWMI BIT NULL
 );
