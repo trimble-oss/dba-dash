@@ -30,6 +30,9 @@ DECLARE @AvgPendingDiskIO DECIMAL(28,9)
 DECLARE @AvgWorkQueueCount DECIMAL(28,9)
 DECLARE @MaxPVSSizeKB DECIMAL(28,9)
 DECLARE @SumPVSSizeKB DECIMAL(28,9)
+DECLARE @MaxMemoryHealthSeverity DECIMAL(28,9)
+DECLARE @AllocationPotentialMemoryMB DECIMAL(28,9)
+DECLARE @ReclaimableCacheMemoryMB DECIMAL(28,9)
 
 IF OBJECT_ID('sys.dm_os_sys_memory') IS NOT NULL AND EXISTS(SELECT * FROM @counters WHERE object_name='sys.dm_os_sys_memory')
 BEGIN
@@ -38,6 +41,34 @@ BEGIN
 		@MemoryLowSignalState  = system_low_memory_signal_state
 	FROM sys.dm_os_sys_memory
 END
+/*  SQL 2025+.  The engine snapshots memory health every 15 seconds.  Severity is the worst seen in the minute up to the latest snapshot (the default collection interval)
+	so a short spike between collections isn't missed.  Memory values are from the latest snapshot.  Dynamic SQL as the DMV doesn't exist on older versions.
+	TRY/CATCH so a new DMV the login can't read (e.g. a permission it doesn't have) skips these counters instead of failing the whole collection. */
+IF OBJECT_ID('sys.dm_os_memory_health_history') IS NOT NULL AND EXISTS(SELECT * FROM @counters WHERE object_name='sys.dm_os_memory_health_history')
+BEGIN TRY
+	EXEC sp_executesql N'
+	WITH H AS (
+		SELECT	severity_level,
+				allocation_potential_memory_mb,
+				reclaimable_cache_memory_mb,
+				snapshot_time,
+				ROW_NUMBER() OVER(ORDER BY snapshot_time DESC) AS rnum,
+				MAX(snapshot_time) OVER() AS latest_snapshot_time
+		FROM sys.dm_os_memory_health_history
+		WHERE snapshot_time IS NOT NULL
+	)
+	SELECT	@MaxMemoryHealthSeverity = MAX(CASE WHEN snapshot_time > DATEADD(s,-60,latest_snapshot_time) THEN severity_level END),
+			@AllocationPotentialMemoryMB = MAX(CASE WHEN rnum = 1 THEN allocation_potential_memory_mb END),
+			@ReclaimableCacheMemoryMB = MAX(CASE WHEN rnum = 1 THEN reclaimable_cache_memory_mb END)
+	FROM H',
+	N'@MaxMemoryHealthSeverity DECIMAL(28,9) OUT,@AllocationPotentialMemoryMB DECIMAL(28,9) OUT,@ReclaimableCacheMemoryMB DECIMAL(28,9) OUT',
+	@MaxMemoryHealthSeverity = @MaxMemoryHealthSeverity OUT,
+	@AllocationPotentialMemoryMB = @AllocationPotentialMemoryMB OUT,
+	@ReclaimableCacheMemoryMB = @ReclaimableCacheMemoryMB OUT
+END TRY
+BEGIN CATCH
+	SELECT @MaxMemoryHealthSeverity = NULL, @AllocationPotentialMemoryMB = NULL, @ReclaimableCacheMemoryMB = NULL
+END CATCH
 IF OBJECT_ID('sys.dm_os_nodes') IS NOT NULL AND EXISTS(SELECT * FROM @counters WHERE object_name='sys.dm_os_nodes')
 BEGIN
 	SELECT @CountOfNodesWithThreadResourcesLow=COUNT(*)   
@@ -176,6 +207,30 @@ WITH Metrics AS (
 			@MemoryHighSignalState AS  cntr_value,
 			65792 AS cntr_type
 	WHERE @MemoryHighSignalState IS NOT NULL
+	UNION ALL
+	SELECT SYSUTCDATETIME() AS SnapshotDate,
+			'sys.dm_os_memory_health_history' AS object_name,
+			'Memory Health Max Severity' AS counter_name,
+			'' AS instance_name,
+			@MaxMemoryHealthSeverity AS  cntr_value,
+			65792 AS cntr_type
+	WHERE @MaxMemoryHealthSeverity IS NOT NULL
+	UNION ALL
+	SELECT SYSUTCDATETIME() AS SnapshotDate,
+			'sys.dm_os_memory_health_history' AS object_name,
+			'Allocation Potential Memory (MB)' AS counter_name,
+			'' AS instance_name,
+			@AllocationPotentialMemoryMB AS  cntr_value,
+			65792 AS cntr_type
+	WHERE @AllocationPotentialMemoryMB IS NOT NULL
+	UNION ALL
+	SELECT SYSUTCDATETIME() AS SnapshotDate,
+			'sys.dm_os_memory_health_history' AS object_name,
+			'Reclaimable Cache Memory (MB)' AS counter_name,
+			'' AS instance_name,
+			@ReclaimableCacheMemoryMB AS  cntr_value,
+			65792 AS cntr_type
+	WHERE @ReclaimableCacheMemoryMB IS NOT NULL
 	UNION ALL
 	SELECT SYSUTCDATETIME() AS SnapshotDate,
 			'sys.dm_tran_persistent_version_store_stats' AS object_name,
