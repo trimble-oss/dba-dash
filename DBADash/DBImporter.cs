@@ -471,7 +471,7 @@ namespace DBADash
             cmd.Parameters.AddWithValue("CollectAgentID", collectAgent.GetDBADashAgentID(connectionString));
             cmd.Parameters.AddWithValue("ImportAgentID", importAgent.GetDBADashAgentID(connectionString));
             cmd.Parameters.AddWithValue("SnapshotDate", DateTime.UtcNow);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -510,7 +510,7 @@ namespace DBADash
                 cmd.Parameters.AddWithValue("HasPauseInfo", true);
                 cmd.Parameters.AddWithValue("CollectionsPausedUntil", agentRow["CollectionsPausedUntil"]);
             }
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -530,7 +530,7 @@ namespace DBADash
             cmd.Parameters.AddWithValue("ConnectionID", connectionID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             cmd.Parameters.AddWithValue("Heartbeat", dt);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -549,7 +549,7 @@ namespace DBADash
             await cn.OpenAsync();
             cmd.Parameters.AddWithValue("DBADashAgentID", agentID);
             cmd.Parameters.AddWithValue("ServiceStats", dt);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         public async Task UpdateAsync()
@@ -687,7 +687,7 @@ namespace DBADash
             cmd.Parameters.AddWithValue("ImportStartDate", importStartUtc);
             cmd.Parameters.AddWithValue("SentDate", (object)CollectionRunsTable.GetSent(dt) ?? DBNull.Value);
             cmd.Parameters.AddWithValue("BatchID", (object)CollectionRunsTable.GetBatchId(dt) ?? DBNull.Value);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         private async Task UpdateInstanceMetadata_Async()
@@ -745,7 +745,7 @@ namespace DBADash
                 cmd.Parameters.AddWithValue("EndTime", EndTime);
                 cmd.Parameters.AddWithValue("SnapshotOptions", snapshotOptions);
                 cmd.Parameters.AddWithValue("SnapshotOptionsHash", snapshotOptionsHash);
-                await cmd.ExecuteNonQueryAsync();
+                await cmd.ExecuteNonQueryWithTvpFallbackAsync();
             }
             catch (SqlException ex) when (ex.Number == 2627)
             {
@@ -800,7 +800,7 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -838,7 +838,7 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -871,7 +871,7 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -897,7 +897,7 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         /// <summary>
@@ -943,7 +943,7 @@ namespace DBADash
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             cmd.Parameters.AddWithValue("DefinitionsIncluded", data.Tables.Contains(ElasticJobsTables.JobsTableName));
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         private async Task UpdateServerExtraPropertiesAsync()
@@ -1109,7 +1109,15 @@ namespace DBADash
             }
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            if (tableName.StartsWith("UserData."))
+            {
+                // A custom collection's type is the user's own: a column count that doesn't match is reported for them to fix (TryUpdateCoreAsync)
+                await cmd.ExecuteNonQueryAsync();
+            }
+            else
+            {
+                await cmd.ExecuteNonQueryWithTvpFallbackAsync();
+            }
         }
 
         public async Task InsertErrorsAsync()
@@ -1149,7 +1157,7 @@ namespace DBADash
                 cmd.Parameters.AddWithValue("InstanceID", instanceID);
             }
             cmd.Parameters.AddWithValue("ErrorDate", SnapshotDate);
-            await cmd.ExecuteNonQueryAsync();
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 
         private static DBADashAgent GetAgent(DataRow row)
