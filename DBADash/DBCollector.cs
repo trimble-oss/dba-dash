@@ -2500,7 +2500,63 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 var dt = ds.Tables[0];
                 ds.Tables.Remove(dt);
                 dt.TableName = SecurityConfigTables.TableNames[i];
+                if (i == 0)
+                {
+                    CollectSecurityConfigBrowserWMI(dt);
+                }
                 AddDT(dt);
+            }
+        }
+
+        /// <summary>
+        /// SQL Browser's start mode and the installed instance count over WMI, where the SecurityConfig collection couldn't read the registry
+        /// (IsRegistryReadable = 0: the collection account isn't sysadmin).  Sets IsBrowserReadFromWMI, so checks 51 and 67 are evaluated from
+        /// them.  A WMI failure is logged and leaves them NULL - the checks are Unknown, as without WMI.
+        /// <para>Read from computerName, the computer hosting the instance (ComputerNamePhysicalNetBIOS).  For a failover cluster instance that's
+        /// the node it's running on now: SQL Browser's start mode is that node's, which can differ on the others, and the instance count is the
+        /// instances installed on that node (including other failover cluster instances it can host).  xp_regread reads the same node.</para>
+        /// </summary>
+        private void CollectSecurityConfigBrowserWMI(DataTable instanceConfig)
+        {
+            if (noWMI || !OperatingSystem.IsWindows() || IsManagedInstance || instanceConfig.Rows.Count == 0) return;
+            var row = instanceConfig.Rows[0];
+            if (row["IsRegistryReadable"] is true) return;
+            try
+            {
+                using var session = CimSession.Create(computerName, WMISessionOptions);
+                using var stdRegProv = new CimInstance("StdRegProv", @"root\default");
+
+                int? browserStartType;
+                using (var parameters = new CimMethodParametersCollection
+                       {
+                           CimMethodParameter.Create("hDefKey", LOCAL_MACHINE, CimFlags.In),
+                           CimMethodParameter.Create("sSubKeyName", SecurityConfigWmi.BrowserKey, CimFlags.In),
+                           CimMethodParameter.Create("sValueName", SecurityConfigWmi.BrowserStartValue, CimFlags.In)
+                       })
+                using (var result = session.InvokeMethod(stdRegProv, "GetDWORDValue", parameters))
+                {
+                    browserStartType = SecurityConfigWmi.BrowserStartType(Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters["uValue"]?.Value);
+                }
+
+                var instanceCount = 0;
+                foreach (var key in SecurityConfigWmi.InstanceNamesKeys)
+                {
+                    using var parameters = new CimMethodParametersCollection
+                    {
+                        CimMethodParameter.Create("hDefKey", LOCAL_MACHINE, CimFlags.In),
+                        CimMethodParameter.Create("sSubKeyName", key, CimFlags.In)
+                    };
+                    using var result = session.InvokeMethod(stdRegProv, "EnumValues", parameters);
+                    instanceCount += SecurityConfigWmi.InstanceCount(Convert.ToUInt32(result.ReturnValue.Value), result.OutParameters["sNames"]?.Value as string[], key);
+                }
+
+                row["BrowserStartType"] = (object)browserStartType ?? DBNull.Value;
+                row["InstalledInstanceCount"] = (object)SecurityConfigWmi.InstalledInstanceCount(instanceCount) ?? DBNull.Value;
+                row["IsBrowserReadFromWMI"] = true;
+            }
+            catch (Exception ex)
+            {
+                LogError(ex, CollectionType.SecurityConfig.ToString(), "Collect:SQL Browser WMI");
             }
         }
 
