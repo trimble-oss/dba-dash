@@ -36,7 +36,7 @@ namespace DBADash.Test
         {
             var ex = Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.BrowserStartType(5, null!));
             StringAssert.Contains(ex.Message, "(access denied)");
-            Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.BrowserStartType(1, 3u));
+            Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.BrowserStartType(6, 3u));
         }
 
         /// <summary>An instance for each value under Instance Names; none where the key isn't there.  Anything else couldn't be read.</summary>
@@ -47,6 +47,58 @@ namespace DBADash.Test
             Assert.AreEqual(0, SecurityConfigWmi.InstanceCount(0, null!, SqlKey), "A key with no values");
             Assert.AreEqual(0, SecurityConfigWmi.InstanceCount(2, null!, SqlKey), "No key - not installed");
             StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.InstanceCount(5, null!, SqlKey)).Message, SqlKey);
+        }
+
+        /// <summary>A DWORD that isn't there is the default (NULL); one that couldn't be read throws rather than look like the default</summary>
+        [TestMethod]
+        public void DWordValue()
+        {
+            Assert.AreEqual(1, SecurityConfigWmi.DWordValue(0, 1u, "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.DWordValue(2, null!, "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.DWordValue(0, null!, "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.DWordValue(1, null!, "K", "V"), "The key is there but the value isn't (NumErrorLogs not set)");
+            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.DWordValue(5, null!, "K", "V")).Message, @"K\V");
+        }
+
+        /// <summary>Strings are trimmed, and blank is NULL as sys.dm_server_registry has it</summary>
+        [TestMethod]
+        public void StringValue()
+        {
+            Assert.AreEqual("1433", SecurityConfigWmi.StringValue(0, " 1433 ", "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.StringValue(0, "", "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.StringValue(2, null!, "K", "V"));
+            Assert.IsNull(SecurityConfigWmi.StringValue(1, null!, "K", "V"), "The key is there but the value isn't");
+            Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.StringValue(5, null!, "K", "V"));
+        }
+
+        /// <summary>The instance's key comes from its value under Instance Names\SQL - MSSQLSERVER for the default instance.  It must be there.</summary>
+        [TestMethod]
+        public void InstanceKey()
+        {
+            Assert.AreEqual("MSSQLSERVER", SecurityConfigWmi.RegistryInstanceName(null!));
+            Assert.AreEqual("SQL2022", SecurityConfigWmi.RegistryInstanceName("SQL2022"));
+            Assert.AreEqual(@"SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQL2022\MSSQLServer",
+                SecurityConfigWmi.MSSQLServerKey(SecurityConfigWmi.InstanceId(0, "MSSQL16.SQL2022", "SQL2022")));
+            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.InstanceId(2, null!, "SQL2022")).Message, "SQL2022");
+            Assert.IsTrue(SecurityConfigWmi.IsLocalDB("LOCALDB#SH1234"));
+            Assert.IsFalse(SecurityConfigWmi.IsLocalDB("MSSQLSERVER"));
+        }
+
+        /// <summary>Ports listened on, without duplicates or blanks; NULL where there are none</summary>
+        [TestMethod]
+        public void JoinPorts()
+        {
+            Assert.AreEqual("1433,1500", SecurityConfigWmi.JoinPorts(new[] { "1433", null!, " ", "1500", "1433" }));
+            Assert.IsNull(SecurityConfigWmi.JoinPorts(new[] { "", null! }));
+        }
+
+        /// <summary>A key with no subkeys, or that isn't there, has none</summary>
+        [TestMethod]
+        public void SubKeys()
+        {
+            CollectionAssert.AreEqual(new[] { "IP1", "IPAll" }, SecurityConfigWmi.SubKeys(0, new[] { "IP1", "IPAll" }, "K"));
+            Assert.AreEqual(0, SecurityConfigWmi.SubKeys(2, null!, "K").Length);
+            Assert.ThrowsExactly<InvalidOperationException>(() => SecurityConfigWmi.SubKeys(5, null!, "K"));
         }
 
         /// <summary>No instances is NULL, as SQLSecurityConfig.sql has it (LocalDB on its own)</summary>

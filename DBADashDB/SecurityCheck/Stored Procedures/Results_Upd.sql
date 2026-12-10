@@ -147,11 +147,15 @@ WHERE C.DefaultThreshold IS NOT NULL
 
 /*
 	The security configuration collection, with why registry settings might be missing.
+	IsRegistryRead: the instance's registry settings were read - by the collection (IsRegistryReadable) or by the collector over WMI where the
+	collection account isn't sysadmin (IsRegistryReadFromWMI).  NULL in them then means not in the registry - the default.
 	IsBrowserReadable: SQL Browser's start mode and the installed instance count were read - by the collection (IsRegistryReadable) or by the
 	collector over WMI where the collection account isn't sysadmin (IsBrowserReadFromWMI).  NULL in them then means not there.
 */
 SELECT C.*,
+	CAST(CASE WHEN C.IsRegistryReadable = 1 OR C.IsRegistryReadFromWMI = 1 THEN 1 ELSE 0 END AS BIT) AS IsRegistryRead,
 	CASE WHEN I.IsLinux = 1 THEN N'Registry settings aren''t read on Linux.'
+		WHEN I.IsMI = 0 AND I.IsRDS = 0 AND C.IsSysAdmin = 0 THEN N'Registry settings couldn''t be read - the collection needs sysadmin, or WMI access to the server (local administrator, with NoWMI off).'
 		WHEN C.IsSysAdmin = 0 THEN N'Registry settings couldn''t be read - the collection needs sysadmin to read them.'
 		ELSE N'Couldn''t be read from the registry.' END AS RegistryUnavailableReason,
 	CAST(CASE WHEN C.IsRegistryReadable = 1 OR C.IsBrowserReadFromWMI = 1 THEN 1 ELSE 0 END AS BIT) AS IsBrowserReadable,
@@ -931,14 +935,14 @@ SELECT C.InstanceID,
 FROM #Config C
 CROSS APPLY(SELECT CASE WHEN C.NumErrorLogs >= 6 THEN C.NumErrorLogs ELSE 6 END AS Kept) K
 JOIN #Thresholds T ON T.InstanceID = C.InstanceID AND T.CheckID = 64
-WHERE (C.NumErrorLogs IS NOT NULL OR C.IsRegistryReadable = 1)
+WHERE (C.NumErrorLogs IS NOT NULL OR C.IsRegistryRead = 1)
 AND K.Kept < T.Threshold
 
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
 SELECT C.InstanceID, 64, 'Unknown', C.RegistryUnavailableReason
 FROM #Config C
 WHERE C.NumErrorLogs IS NULL
-AND C.IsRegistryReadable = 0
+AND C.IsRegistryRead = 0
 
 /* 62 Login auditing: failed logins (2) or both (3) */
 INSERT INTO #Findings(InstanceID, CheckID, Item, Details)
@@ -951,7 +955,7 @@ INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
 SELECT C.InstanceID,
 	62,
 	'Unknown',
-	CASE WHEN C.IsRegistryReadable = 1 THEN N'Login auditing (AuditLevel) isn''t set in the registry.  Set it in server properties > Security.'
+	CASE WHEN C.IsRegistryRead = 1 THEN N'Login auditing (AuditLevel) isn''t set in the registry.  Set it in server properties > Security.'
 		ELSE C.RegistryUnavailableReason END
 FROM #Config C
 WHERE C.AuditLevel IS NULL
@@ -1217,7 +1221,7 @@ SELECT C.InstanceID, 48, 'Unknown', C.RegistryUnavailableReason
 FROM #Config C
 WHERE C.NpEnabled IS NULL
 AND C.TcpEnabled IS NULL
-AND C.IsRegistryReadable = 0
+AND C.IsRegistryRead = 0
 
 /* 49 Not listening on 1433.  From the configured ports, or the port the collection connected to where they couldn't be read. */
 INSERT INTO #Findings(InstanceID, CheckID, Item, Details)
@@ -1236,8 +1240,8 @@ AND (	N',' + REPLACE(ISNULL(C.TcpPorts, N''), N' ', N'') + N',' LIKE N'%,1433,%'
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
 SELECT C.InstanceID,
 	49,
-	CASE WHEN C.IsRegistryReadable = 1 AND C.TcpEnabled IS NULL THEN 'N/A' ELSE 'Unknown' END,
-	CASE WHEN C.IsRegistryReadable = 1 AND C.TcpEnabled IS NULL THEN N'TCP/IP isn''t configured for the instance (LocalDB).'
+	CASE WHEN C.IsRegistryRead = 1 AND C.TcpEnabled IS NULL THEN 'N/A' ELSE 'Unknown' END,
+	CASE WHEN C.IsRegistryRead = 1 AND C.TcpEnabled IS NULL THEN N'TCP/IP isn''t configured for the instance (LocalDB).'
 		ELSE N'The TCP ports couldn''t be read.  ' + C.RegistryUnavailableReason END
 FROM #Config C
 WHERE ISNULL(C.TcpEnabled, 1) = 1
@@ -1249,13 +1253,13 @@ AND C.LocalTcpPort IS NULL
 INSERT INTO #Findings(InstanceID, CheckID, Item, Details)
 SELECT C.InstanceID, 50, N'HideInstance', N'The instance isn''t hidden from SQL Browser.'
 FROM #Config C
-WHERE ISNULL(C.HideInstance, CASE WHEN C.IsRegistryReadable = 1 THEN 0 END) = 0
+WHERE ISNULL(C.HideInstance, CASE WHEN C.IsRegistryRead = 1 THEN 0 END) = 0
 
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
 SELECT C.InstanceID, 50, 'Unknown', C.RegistryUnavailableReason
 FROM #Config C
 WHERE C.HideInstance IS NULL
-AND C.IsRegistryReadable = 0
+AND C.IsRegistryRead = 0
 
 /*
 	51 SQL Browser isn't needed for a default instance that's the only one on the server (not clustered).  Start: 2 Automatic, 3 Manual, 4 Disabled.

@@ -62,7 +62,8 @@ INSERT INTO SecurityCheck.InstanceConfig(
 	MsdbProxiesReadable,
 	UnreadableDatabaseCount,
 	UnreadableDatabases,
-	IsBrowserReadFromWMI
+	IsBrowserReadFromWMI,
+	IsRegistryReadFromWMI
 )
 SELECT TOP(1) @InstanceID,
 	@SnapshotDate,
@@ -97,7 +98,8 @@ SELECT TOP(1) @InstanceID,
 					WHERE object_type = 'UNREADABLE'
 					ORDER BY name
 					FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, N''), 1000),
-	IsBrowserReadFromWMI
+	IsBrowserReadFromWMI,
+	IsRegistryReadFromWMI
 FROM @SecurityInstanceConfig
 
 DELETE SecurityCheck.SQLLogins WHERE InstanceID = @InstanceID
