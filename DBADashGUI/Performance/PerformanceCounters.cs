@@ -705,6 +705,17 @@ namespace DBADashGUI.Performance
         }
 
         /// <summary>
+        /// Replace the counters on this chart, keeping its other settings, without refreshing.  A counter with no aggregate
+        /// gets the chart aggregate, as it would through <see cref="Metric"/> - assigning Metric.Counters directly would leave
+        /// it with nothing to draw.
+        /// </summary>
+        public void SetCounters(IEnumerable<Counter> counters)
+        {
+            Metric.Counters = counters?.ToList() ?? new List<Counter>();
+            EnsureCountersHaveAggregate();
+        }
+
+        /// <summary>
         /// Add a counter to this chart and refresh.  Used by the Metrics tab "Add" link
         /// to combine multiple counters on a single chart.
         /// </summary>
