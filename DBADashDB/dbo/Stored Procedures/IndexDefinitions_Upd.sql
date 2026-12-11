@@ -33,6 +33,7 @@ CREATE TABLE #DB (
     DurationMs INT NULL,
     StoredHash BINARY(32) NULL,
     StoredSnapshotDate DATETIME2(2) NULL,
+    StoredCollectedDate DATETIME2(2) NULL,
     IsStored BIT NOT NULL DEFAULT (0),
     /* Collected, and different from what is stored: rewritten */
     IsChanged BIT NOT NULL DEFAULT (0)
@@ -56,6 +57,7 @@ BEGIN TRAN
 UPDATE DB
     SET DB.StoredHash = S.DefinitionHash,
         DB.StoredSnapshotDate = S.SnapshotDate,
+        DB.StoredCollectedDate = S.CollectedDate,
         DB.IsStored = 1
 FROM #DB DB
 JOIN dbo.IndexDefinitionDatabases S WITH (UPDLOCK, HOLDLOCK, FORCESEEK) ON S.InstanceID = @InstanceID AND S.DatabaseID = DB.DatabaseID;
@@ -68,6 +70,23 @@ UPDATE #DB
     SET IsChanged = 1
 WHERE Status = 0
 AND (StoredHash IS NULL OR DefinitionHash IS NULL OR StoredHash <> DefinitionHash);
+
+/*  An index created in place of one dropped can take its id.  The usage stored for the id is then the old index's:
+    removed, so the new one doesn't take on its reads.  The next IndexUsage collection to send the new index takes its
+    counters whole - they count from when it was created - whether its usage was imported before this or after.  One
+    is new in place of another when the id:
+      - is stored with another name or type, or
+      - isn't stored, and the database's definitions were current before its usage was first collected: the index then
+        wasn't there, so that usage was of one since dropped (kept by dbo.IndexUsage_Del for its retention).
+    Before the definitions are changed below: dbo.IndexUsage_Del reads them while removing usage. */
+DELETE U
+FROM #DB DB
+JOIN @IndexDefinitions N ON N.database_name = DB.name
+JOIN dbo.IndexUsageStats U WITH (FORCESEEK) ON U.InstanceID = @InstanceID AND U.DatabaseID = DB.DatabaseID AND U.object_id = N.object_id AND U.index_id = N.index_id
+LEFT JOIN dbo.IndexDefinitions I WITH (FORCESEEK) ON I.InstanceID = @InstanceID AND I.DatabaseID = DB.DatabaseID AND I.object_id = N.object_id AND I.index_id = N.index_id
+WHERE DB.IsChanged = 1
+AND (   (I.InstanceID IS NOT NULL AND NOT EXISTS (SELECT I.IndexName, I.type INTERSECT SELECT N.index_name, N.type))
+     OR (I.InstanceID IS NULL AND U.FirstCollected < DB.StoredCollectedDate));
 
 /* The state of each database - first, as the indexes refer to it */
 UPDATE S
@@ -116,6 +135,7 @@ CREATE TABLE #Ix (
     is_unique_constraint BIT NOT NULL,
     is_disabled BIT NOT NULL,
     is_hypothetical BIT NOT NULL,
+    is_memory_optimized BIT NOT NULL,
     has_filter BIT NOT NULL,
     filter_definition NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     fill_factor TINYINT NULL,
@@ -136,8 +156,8 @@ CREATE TABLE #Ix (
 );
 
 INSERT INTO #Ix (DatabaseID, object_id, index_id, IsChanged, schema_name, object_name, object_type, index_name, type, is_unique, is_primary_key,
-                 is_unique_constraint, is_disabled, is_hypothetical, has_filter, filter_definition, fill_factor, is_padded, allow_row_locks,
-                 allow_page_locks, ignore_dup_key, data_compression, partition_count, row_count, used_pages, reserved_pages)
+                 is_unique_constraint, is_disabled, is_hypothetical, is_memory_optimized, has_filter, filter_definition, fill_factor, is_padded,
+                 allow_row_locks, allow_page_locks, ignore_dup_key, data_compression, partition_count, row_count, used_pages, reserved_pages)
 SELECT DB.DatabaseID,
        I.object_id,
        I.index_id,
@@ -152,6 +172,7 @@ SELECT DB.DatabaseID,
        ISNULL(I.is_unique_constraint, 0),
        ISNULL(I.is_disabled, 0),
        ISNULL(I.is_hypothetical, 0),
+       ISNULL(I.is_memory_optimized, 0),
        ISNULL(I.has_filter, 0),
        I.filter_definition,
        I.fill_factor,
@@ -278,6 +299,7 @@ UPDATE I
         I.is_unique_constraint = N.is_unique_constraint,
         I.is_disabled = N.is_disabled,
         I.is_hypothetical = N.is_hypothetical,
+        I.is_memory_optimized = N.is_memory_optimized,
         I.has_filter = N.has_filter,
         I.filter_definition = N.filter_definition,
         I.fill_factor = N.fill_factor,
@@ -302,9 +324,10 @@ JOIN #Ix N ON I.InstanceID = @InstanceID AND I.DatabaseID = N.DatabaseID AND I.o
 WHERE N.IsChanged = 1;
 
 INSERT INTO dbo.IndexDefinitions (InstanceID, DatabaseID, object_id, index_id, SchemaName, ObjectName, ObjectType, IndexName, type, is_unique,
-                                  is_primary_key, is_unique_constraint, is_disabled, is_hypothetical, has_filter, filter_definition, fill_factor,
-                                  is_padded, allow_row_locks, allow_page_locks, ignore_dup_key, data_compression, partition_count, row_count,
-                                  used_pages, reserved_pages, KeyColumns, IncludedColumns, KeyColumnCount, LeadingKeyColumn, FirstSeen, SnapshotDate)
+                                  is_primary_key, is_unique_constraint, is_disabled, is_hypothetical, is_memory_optimized, has_filter,
+                                  filter_definition, fill_factor, is_padded, allow_row_locks, allow_page_locks, ignore_dup_key, data_compression,
+                                  partition_count, row_count, used_pages, reserved_pages, KeyColumns, IncludedColumns, KeyColumnCount,
+                                  LeadingKeyColumn, FirstSeen, SnapshotDate)
 SELECT @InstanceID,
        N.DatabaseID,
        N.object_id,
@@ -319,6 +342,7 @@ SELECT @InstanceID,
        N.is_unique_constraint,
        N.is_disabled,
        N.is_hypothetical,
+       N.is_memory_optimized,
        N.has_filter,
        N.filter_definition,
        N.fill_factor,

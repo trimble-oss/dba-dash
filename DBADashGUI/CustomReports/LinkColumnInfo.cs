@@ -494,6 +494,16 @@ namespace DBADashGUI.CustomReports
         public string ChildPanelTitle { get; set; }
 
         /// <summary>
+        /// Columns the clicked row must have a value in for the drill-down to open - for a target with a required
+        /// parameter, which a null value in <see cref="ColumnToParameterMap"/> would leave unset.  Where one is null the
+        /// drill-down shows <see cref="RequiredColumnsMessage"/> instead.
+        /// </summary>
+        public string[] RequiredColumns { get; set; }
+
+        /// <summary>Shown instead of the drill-down when a <see cref="RequiredColumns"/> column has no value.</summary>
+        public string RequiredColumnsMessage { get; set; }
+
+        /// <summary>
         /// Carries the filters the source report is showing into the report the drill-down opens - every
         /// parameter the user has set that the target report also declares.
         ///
@@ -536,6 +546,11 @@ namespace DBADashGUI.CustomReports
         /// </summary>
         public void Navigate(DBADashContext context, IDrillDownSource values, int selectedTableIndex, ContainerControl sender, DataGridViewRow row = null)
         {
+            if (RequiredColumns?.Any(c => !values.TryGetValue(c, out _, out _)) == true)
+            {
+                MessageBox.Show(RequiredColumnsMessage ?? "This row has nothing to open.", "Drill down", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             var report = GetReport(context);
             if (report == null) return;
 

@@ -153,7 +153,7 @@ SELECT M.InstanceID,
                             N'CREATE NONCLUSTERED INDEX ',
                             QUOTENAME(LEFT(N'IX_' + M.TableName + N'_' + REPLACE(REPLACE(REPLACE(K.KeyColumns, N'[', N''), N']', N''), N', ', N'_'), 128)),
                             N' ON ', QUOTENAME(M.SchemaName), N'.', QUOTENAME(M.TableName), N' (', K.KeyColumns, N')',
-                            N' INCLUDE (' + M.IncludedColumns + N')',
+                            CONVERT(NVARCHAR(MAX), N' INCLUDE (') + M.IncludedColumns + N')',
                             N';'),
        M.FirstSeen,
        M.FirstCollected,
@@ -179,8 +179,9 @@ OUTER APPLY (SELECT Queries = NULLIF(COUNT(*), 0)
              FROM dbo.MissingIndexQueries MQ
              WHERE MQ.InstanceID = M.InstanceID
              AND MQ.MissingIndexID = M.MissingIndexID) Q
-/* Not CONCAT_WS, which the repository's oldest supported version lacks */
-CROSS APPLY (SELECT KeyColumns = ISNULL(M.EqualityColumns, N'')
+/*  Not CONCAT_WS, which the repository's oldest supported version lacks.  NVARCHAR(MAX), as are the pieces of CreateIndex:
+    with only bounded inputs, + and CONCAT stop at 4,000 characters, and two column lists can be longer */
+CROSS APPLY (SELECT KeyColumns = ISNULL(CONVERT(NVARCHAR(MAX), M.EqualityColumns), N'')
                                  + CASE WHEN M.EqualityColumns IS NOT NULL AND M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END
                                  + ISNULL(M.InequalityColumns, N'')) K
 ORDER BY ISNULL(M.estimated_benefit, 0) DESC, M.SinceStartBenefit DESC, M.MissingIndexID;

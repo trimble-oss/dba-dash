@@ -55,7 +55,10 @@ SELECT	I.object_id,
 		ISNULL(P.partition_count,0) AS partition_count,
 		ISNULL(PS.row_count,0) AS row_count,
 		ISNULL(PS.used_pages,0) AS used_pages,
-		ISNULL(PS.reserved_pages,0) AS reserved_pages
+		ISNULL(PS.reserved_pages,0) AS reserved_pages,
+		/*	sys.dm_db_index_usage_stats doesn't count the use of a memory-optimized table's indexes.  The property is
+			SQL 2014+: NULL before, as for any property OBJECTPROPERTY doesn't know. */
+		CAST(ISNULL(OBJECTPROPERTY(I.object_id,'TableIsMemoryOptimized'),0) AS BIT) AS is_memory_optimized
 FROM sys.indexes I
 JOIN sys.objects O ON O.object_id = I.object_id
 JOIN sys.schemas S ON S.schema_id = O.schema_id

@@ -25,5 +25,6 @@ CREATE TYPE dbo.IndexDefinitions AS TABLE (
     partition_count INT NULL,
     row_count BIGINT NULL,
     used_pages BIGINT NULL,
-    reserved_pages BIGINT NULL
+    reserved_pages BIGINT NULL,
+    is_memory_optimized BIT NULL
 );

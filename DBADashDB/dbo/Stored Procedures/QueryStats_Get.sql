@@ -781,7 +781,7 @@ SELECT TOP (@Top)
                             N'CREATE NONCLUSTERED INDEX ',
                             QUOTENAME(LEFT(N'IX_' + MI.TableName + N'_' + REPLACE(REPLACE(REPLACE(K.KeyColumns, N'[', N''), N']', N''), N', ', N'_'), 128)),
                             N' ON ', QUOTENAME(MI.SchemaName), N'.', QUOTENAME(MI.TableName), N' (', K.KeyColumns, N')',
-                            N' INCLUDE (' + MI.IncludedColumns + N')',
+                            CONVERT(NVARCHAR(MAX), N' INCLUDE (') + MI.IncludedColumns + N')',
                             N';'),
        MI.FirstSeen,
        /* The oldest of the plans that wanted it: the impact is as of then */
@@ -791,8 +791,9 @@ JOIN dbo.MissingIndexes MI ON MI.InstanceID = M.InstanceID AND MI.MissingIndexID
 JOIN dbo.Instances I ON I.InstanceID = M.InstanceID
 LEFT JOIN dbo.Databases D ON D.DatabaseID = MI.DatabaseID
 LEFT JOIN dbo.QueryStatements TS ON TS.StatementID = M.TopStatementID
-/* Not CONCAT_WS, which the repository's oldest supported version lacks */
-CROSS APPLY (SELECT KeyColumns = ISNULL(MI.EqualityColumns, N'')
+/*  Not CONCAT_WS, which the repository's oldest supported version lacks.  NVARCHAR(MAX), as are the pieces of CreateIndex:
+    with only bounded inputs, + and CONCAT stop at 4,000 characters, and two column lists can be longer */
+CROSS APPLY (SELECT KeyColumns = ISNULL(CONVERT(NVARCHAR(MAX), MI.EqualityColumns), N'')
                                  + CASE WHEN MI.EqualityColumns IS NOT NULL AND MI.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END
                                  + ISNULL(MI.InequalityColumns, N'')) K
 ORDER BY M.BenefitWorkerTime DESC, M.MaxImpact DESC
