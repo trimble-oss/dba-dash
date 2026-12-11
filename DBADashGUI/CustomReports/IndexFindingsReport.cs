@@ -233,6 +233,9 @@ namespace DBADashGUI.CustomReports
                             { "@DatabaseID", "DatabaseID" },
                             { "@object_id", "object_id" }
                         },
+                        // A missing index's table is found among the collected index definitions - none where IndexDefinitions isn't collected
+                        RequiredColumns = ["object_id"],
+                        RequiredColumnsMessage = "The table's indexes aren't known: enable the IndexDefinitions collection for this instance to list them.",
                         ChildPanelTitle = "{Instance} | {Database} | {TableName}"
                     }
                 },

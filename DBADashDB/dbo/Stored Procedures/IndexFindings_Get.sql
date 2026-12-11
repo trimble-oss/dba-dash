@@ -71,7 +71,8 @@ CREATE TABLE #FFinding (
     Finding VARCHAR(50) COLLATE DATABASE_DEFAULT NOT NULL,
     TableName NVARCHAR(260) COLLATE DATABASE_DEFAULT NULL,
     IndexName NVARCHAR(128) COLLATE DATABASE_DEFAULT NULL,
-    Detail NVARCHAR(1000) COLLATE DATABASE_DEFAULT NULL,
+    /* A missing index's lists its columns, each list up to 4,000 characters */
+    Detail NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     SizeMB DECIMAL(19, 2) NULL,
     Rows BIGINT NULL,
     Reads BIGINT NULL,
@@ -130,8 +131,10 @@ SELECT M.InstanceID,
        'Missing index',
        M.TableName,
        NULL,
-       CONCAT(N'On ', ISNULL(M.EqualityColumns + CASE WHEN M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END, N''), M.InequalityColumns,
-              N' INCLUDE (' + M.IncludedColumns + N')',
+       /* NVARCHAR(MAX) pieces: with only bounded inputs, + and CONCAT stop at 4,000 characters */
+       CONCAT(CONVERT(NVARCHAR(MAX), N'On '),
+              ISNULL(CONVERT(NVARCHAR(MAX), M.EqualityColumns) + CASE WHEN M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END, N''), M.InequalityColumns,
+              CONVERT(NVARCHAR(MAX), N' INCLUDE (') + M.IncludedColumns + N')',
               N': wanted ', FORMAT(M.Uses, 'N0'), N' times in 7 days, ', FORMAT(M.AvgImpact, 'N0'), N'% cheaper on average'),
        M.EstimatedBenefit,
        N'SQL Server''s suggestion, from the missing index DMVs.  Weigh it against the indexes the table has - one of them may need only a column added - and against its other suggestions'
@@ -340,6 +343,7 @@ SELECT I.InstanceID,
        I.is_hypothetical,
        I.is_unique,
        I.is_primary_key,
+       I.is_unique_constraint,
        I.fill_factor,
        I.KeyColumnCount,
        IncludedColumnCount = CASE WHEN I.IncludedColumns IS NULL THEN 0
@@ -483,7 +487,13 @@ CROSS APPLY (
     SELECT 2, 'Disabled index', N'Disabled: kept as a definition, not maintained or used',
            N'A disabled index keeps its definition only.  Rebuild it to use it again, or drop it if it isn''t wanted - left disabled, it is a rebuild away from being maintained again, by anything that rebuilds every index.',
            N'-- Use it again:' + NCHAR(13) + NCHAR(10) + N'-- ALTER INDEX ' + N.OnTable + N' REBUILD;' + NCHAR(13) + NCHAR(10) + N'DROP INDEX ' + N.OnTable + N';'
-    WHERE I.is_disabled = 1 AND I.type NOT IN (0, 1, 5)
+    WHERE I.is_disabled = 1 AND I.type NOT IN (0, 1, 5) AND I.is_primary_key = 0 AND I.is_unique_constraint = 0
+    UNION ALL
+    /* A constraint's index can't be dropped with DROP INDEX: rebuilt, or the constraint dropped - a decision about the table */
+    SELECT 2, 'Disabled index', CASE WHEN I.is_primary_key = 1 THEN N'Disabled primary key: not enforced, maintained or used' ELSE N'Disabled unique constraint: not enforced, maintained or used' END,
+           N'A disabled constraint''s index keeps its definition only, and the constraint isn''t enforced while it is disabled: rows that break it can be added, and rebuilding it then fails.  Rebuild it to enforce the constraint again.  If the constraint isn''t wanted, drop it with ALTER TABLE ... DROP CONSTRAINT - once nothing, such as a foreign key, relies on it.',
+           N'ALTER INDEX ' + N.OnTable + N' REBUILD;'
+    WHERE I.is_disabled = 1 AND I.type NOT IN (0, 1, 5) AND (I.is_primary_key = 1 OR I.is_unique_constraint = 1)
     UNION ALL
     SELECT 2, 'Hypothetical index', N'Hypothetical: left behind by the Database Engine Tuning Advisor',
            N'A hypothetical index has statistics and no data: the tuning advisor creates them to test ideas and should remove them.  Nothing uses it; its statistics are kept up to date all the same.',

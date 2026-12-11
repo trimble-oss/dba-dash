@@ -246,7 +246,10 @@ SELECT P.InstanceID,
                        ELSE N'' END,
        DropScript = CASE WHEN P.Kind IN (1, 2, 4) AND A.is_primary_key = 0 AND A.is_unique_constraint = 0 AND ISNULL(PU.HintedQueries, 0) = 0
                          THEN CONCAT(N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
-                                     N'DROP INDEX ', QUOTENAME(A.IndexName), N' ON ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N';') END,
+                                     /* A memory-optimized table's index is part of the table: DROP INDEX doesn't apply */
+                                     CASE WHEN A.is_memory_optimized = 1
+                                          THEN CONCAT(N'ALTER TABLE ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N' DROP INDEX ', QUOTENAME(A.IndexName), N';')
+                                          ELSE CONCAT(N'DROP INDEX ', QUOTENAME(A.IndexName), N' ON ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N';') END) END,
        IndexFirstSeen = A.FirstSeen,
        Collected = DS.CollectedDate
 FROM #Pair P

@@ -20,7 +20,8 @@ AS
                     tracked for @MinDaysTracked days.
       Rarely used - @IncludeRarelyUsed only: read fewer times than the days tracked, and written more often than read.
 
-    Primary keys and unique constraints aren't listed.  Nor are unique indexes, unless @IncludeUnique - then without a drop
+    Primary keys and unique constraints aren't listed, nor are the indexes of memory-optimized tables, whose use the DMV
+    doesn't count.  Nor are unique indexes, unless @IncludeUnique - then without a drop
     script: one enforces uniqueness unread, so its not being read is rarely a reason to drop it.  An index created after the IndexDefinitions collection started is tracked from when it was first seen; one
     there before is assumed to be as old as the database's tracking.
 
@@ -121,17 +122,25 @@ AND MD.IsActive = 1;
 UPDATE DB
     SET DB.UsageSince = T.UsageSince,
         DB.UsageCollected = T.UsageCollected,
-        DB.Replicas = T.Replicas,
+        DB.Replicas = CASE WHEN G.Replicas > T.Members THEN G.Replicas ELSE T.Members END,
         DB.ReplicasCollected = T.ReplicasCollected
 FROM #DB DB
 CROSS APPLY (SELECT UsageSince = MAX(UD.TrackedSince),
                     UsageCollected = MIN(UD.SnapshotDate),
-                    Replicas = COUNT(*),
+                    Members = COUNT(*),
                     ReplicasCollected = COUNT(UD.DatabaseID)
              FROM #Member M
              LEFT JOIN dbo.IndexUsageDatabases UD WITH (FORCESEEK) ON UD.InstanceID = M.MemberInstanceID AND UD.DatabaseID = M.MemberDatabaseID
              WHERE M.InstanceID = DB.InstanceID
              AND M.DatabaseID = DB.DatabaseID) T
+/*  The availability group's replicas, from the replica ids the monitored replicas report: a replica that isn't
+    monitored is known only from the primary's rows, which carry the primary's DatabaseID, so it isn't a member above */
+OUTER APPLY (SELECT Replicas = COUNT(DISTINCT HA.replica_id)
+             FROM dbo.DatabasesHADR HA
+             JOIN dbo.Databases HD ON HD.DatabaseID = HA.DatabaseID
+             WHERE HA.group_database_id = DB.GroupDatabaseID
+             AND HD.IsActive = 1
+             AND HA.replica_id <> '00000000-0000-0000-0000-000000000000') G
 WHERE DB.IsShown = 1;
 
 /* When the IndexDefinitions collection first saw the database's indexes - an index seen later is newer */
@@ -221,6 +230,8 @@ AND DB.UsageSince IS NOT NULL
 AND I.type IN (2, 6)
 AND I.is_disabled = 0
 AND I.is_hypothetical = 0
+/* sys.dm_db_index_usage_stats doesn't count the use of a memory-optimized table's indexes: never read, by it */
+AND I.is_memory_optimized = 0
 AND I.is_primary_key = 0
 AND I.is_unique_constraint = 0
 AND (@IncludeUnique = 1 OR I.is_unique = 0)

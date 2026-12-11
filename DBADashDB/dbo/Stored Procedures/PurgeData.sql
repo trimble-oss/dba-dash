@@ -124,29 +124,40 @@ BEGIN
 		running these the other way round would leave the text behind for a day. */
 	/*	Missing index statistics first: a suggestion they no longer hold is released for dbo.PurgeQueryStatements to
 		remove, once no plan wants it either.  Kept as long as their daily history. */
+	/*	The index collections' retention: the default where there's no row, and 0 keeps everything - as for the tables
+		cleaned up above. */
 	PRINT 'Cleanup MissingIndexStats'
 	DECLARE @MissingIndexDays INT
-	SELECT @MissingIndexDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 90)
+	SELECT @MissingIndexDays = ISNULL(MAX(RetentionDays), 90)
 	FROM dbo.DataRetention
 	WHERE SchemaName = 'dbo'
 	AND TableName = 'MissingIndexStatsDaily'
-	EXEC dbo.MissingIndexStats_Del @DaysToKeep = @MissingIndexDays
+	IF @MissingIndexDays > 0
+	BEGIN
+		EXEC dbo.MissingIndexStats_Del @DaysToKeep = @MissingIndexDays
+	END
 
 	PRINT 'Cleanup IndexDefinitions'
 	DECLARE @IndexDefinitionDays INT
-	SELECT @IndexDefinitionDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 30)
+	SELECT @IndexDefinitionDays = ISNULL(MAX(RetentionDays), 30)
 	FROM dbo.DataRetention
 	WHERE SchemaName = 'dbo'
 	AND TableName = 'IndexDefinitionDatabases'
-	EXEC dbo.IndexDefinitions_Del @DaysToKeep = @IndexDefinitionDays
+	IF @IndexDefinitionDays > 0
+	BEGIN
+		EXEC dbo.IndexDefinitions_Del @DaysToKeep = @IndexDefinitionDays
+	END
 
 	PRINT 'Cleanup IndexUsage'
 	DECLARE @IndexUsageDays INT
-	SELECT @IndexUsageDays = ISNULL(NULLIF(MAX(RetentionDays), 0), 30)
+	SELECT @IndexUsageDays = ISNULL(MAX(RetentionDays), 30)
 	FROM dbo.DataRetention
 	WHERE SchemaName = 'dbo'
 	AND TableName = 'IndexUsageDatabases'
-	EXEC dbo.IndexUsage_Del @DaysToKeep = @IndexUsageDays
+	IF @IndexUsageDays > 0
+	BEGIN
+		EXEC dbo.IndexUsage_Del @DaysToKeep = @IndexUsageDays
+	END
 
 	PRINT 'Cleanup QueryStatements'
 	EXEC dbo.PurgeQueryStatements

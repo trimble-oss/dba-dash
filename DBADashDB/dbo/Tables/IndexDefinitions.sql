@@ -8,8 +8,11 @@
     missing index DMV's format - and included columns by name, so two indexes that include the same columns have the same
     list whatever order they were created with.
 
+    is_memory_optimized: an index of a memory-optimized table.  sys.dm_db_index_usage_stats doesn't count their use, and
+    they are dropped with ALTER TABLE ... DROP INDEX rather than DROP INDEX.
+
     FirstSeen: when the index was first collected - reset when an index with the same id has a different name or type,
-    which is a different index.  SnapshotDate: when the definition or sizes last changed - see
+    which is a different index (its usage is removed then too - see dbo.IndexDefinitions_Upd).  SnapshotDate: when the definition or sizes last changed - see
     dbo.IndexDefinitionDatabases.CollectedDate for when they were last known to be current.  Times are UTC.
 */
 CREATE TABLE dbo.IndexDefinitions (
@@ -45,6 +48,7 @@ CREATE TABLE dbo.IndexDefinitions (
     LeadingKeyColumn NVARCHAR(258) NULL,
     FirstSeen DATETIME2(2) NOT NULL,
     SnapshotDate DATETIME2(2) NOT NULL,
+    is_memory_optimized BIT NOT NULL CONSTRAINT DF_IndexDefinitions_is_memory_optimized DEFAULT(0),
     CONSTRAINT PK_IndexDefinitions PRIMARY KEY CLUSTERED (InstanceID, DatabaseID, object_id, index_id) WITH (DATA_COMPRESSION = PAGE),
     CONSTRAINT FK_IndexDefinitions_IndexDefinitionDatabases FOREIGN KEY (InstanceID, DatabaseID) REFERENCES dbo.IndexDefinitionDatabases (InstanceID, DatabaseID)
 );

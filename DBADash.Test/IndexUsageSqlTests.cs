@@ -348,6 +348,33 @@ SELECT InstanceID, DatabaseID, '{group}', {isPrimary}, NEWID(), 1 FROM dbo.Datab
         }
 
         [TestMethod]
+        public async Task WithOnlyThePrimaryMonitored_TheReplicasItReportsAreCounted_AndTheirReadsWarnedOf()
+        {
+            var primary = AddInstance();
+            await ImportDefinitionsAsync(primary);
+            await ImportAsync(primary, T0, Start0, []);
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                // The primary reports a row for each replica, all with its own DatabaseID: the secondary isn't monitored
+                Execute(cn, $@"DECLARE @Group UNIQUEIDENTIFIER = NEWID();
+INSERT INTO dbo.DatabasesHADR(InstanceID,DatabaseID,group_database_id,is_primary_replica,replica_id,is_local)
+SELECT InstanceID, DatabaseID, @Group, 1, NEWID(), 1 FROM dbo.Databases WHERE InstanceID = {primary}
+UNION ALL
+SELECT InstanceID, DatabaseID, @Group, 0, NEWID(), 0 FROM dbo.Databases WHERE InstanceID = {primary};");
+            }
+
+            var unused = Report(primary, minDaysTracked: 7).Unused.Single(r => (string)r["IndexName"] == "IX_T2_a");
+            Assert.AreEqual(2, (int)unused["Replicas"]);
+            Assert.AreEqual(1, (int)unused["ReplicasCollected"]);
+            StringAssert.Contains((string)unused["Advice"], "1 of the database's availability group replicas aren't collected");
+
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", primary)!;
+            var table = TableIndexes(primary, databaseID, (int)unused["object_id"]);
+            Assert.IsTrue(table.All(r => (int)r["Replicas"] == 2 && (int)r["ReplicasCollected"] == 1));
+        }
+
+        [TestMethod]
         public async Task AnIndexHintedOnAnotherReplica_HasNoDropScript_AndTheTableShowsItsQueries()
         {
             var primary = AddInstance();
@@ -422,6 +449,117 @@ FROM dbo.PlanIndexes WHERE InstanceID IN ({primary}, {secondary});");
             }
             Assert.AreEqual(0, Scalar("SELECT COUNT(*) FROM dbo.IndexUsageDaily WHERE InstanceID=@InstanceID", instanceID));
             Assert.AreEqual(0, Scalar("SELECT COUNT(*) FROM dbo.IndexUsageDatabases WHERE InstanceID=@InstanceID", instanceID));
+        }
+
+        [TestMethod]
+        public async Task AnIndexCreatedInPlaceOfOneDropped_DoesntTakeOnItsUsage()
+        {
+            using var target = new SqlConnection(ConnectionStringFor(Target));
+            target.Open();
+            Execute(target, @"CREATE TABLE dbo.Swap(id INT NOT NULL PRIMARY KEY, a INT, b INT); CREATE INDEX IX_Swap_a ON dbo.Swap(a);
+CREATE TABLE dbo.Gone(id INT NOT NULL PRIMARY KEY, a INT, b INT); CREATE INDEX IX_Gone_a ON dbo.Gone(a);");
+            try
+            {
+                // Usage collected before the database's first definitions: the indexes' own - kept
+                var first = AddInstance();
+                await ImportDefinitionsAsync(first, T0);
+                var swap = IndexOf(first, "IX_Swap_a");
+                var gone = IndexOf(first, "IX_Gone_a");
+                var other = AddInstance();
+                await ImportAsync(other, T0, Start0, [new Row(swap.ObjectID, swap.IndexID, 3)]);
+                await ImportDefinitionsAsync(other, T0.AddHours(1));
+                Assert.AreEqual(3L, UsageOf(other, swap), "No definitions before it to say the index wasn't there");
+
+                var instanceID = AddInstance();
+                await ImportDefinitionsAsync(instanceID, T0);
+                await ImportAsync(instanceID, T0.AddHours(1), Start0, [new Row(swap.ObjectID, swap.IndexID, 7), new Row(gone.ObjectID, gone.IndexID, 9)]);
+
+                // Swap: dropped and another created in its place between two definitions collections - stored with another name
+                // Gone: dropped, and its definition removed by a collection, before another takes its place
+                Execute(target, "DROP INDEX IX_Swap_a ON dbo.Swap; CREATE INDEX IX_Swap_b ON dbo.Swap(b); DROP INDEX IX_Gone_a ON dbo.Gone;");
+                await ImportDefinitionsAsync(instanceID, T0.AddHours(2));
+                Assert.AreEqual(swap, IndexOf(instanceID, "IX_Swap_b"), "The same id");
+                Assert.IsNull(UsageOf(instanceID, swap), "The old index's reads aren't the new one's");
+                Assert.AreEqual(9L, UsageOf(instanceID, gone), "Kept for its retention, as for any index gone");
+
+                Execute(target, "CREATE INDEX IX_Gone_b ON dbo.Gone(b);");
+                await ImportDefinitionsAsync(instanceID, T0.AddHours(3));
+                Assert.AreEqual(gone, IndexOf(instanceID, "IX_Gone_b"), "The same id");
+                Assert.IsNull(UsageOf(instanceID, gone), "First collected while the definitions said there was no such index");
+
+                // The new index's counters, when next sent, are all its own
+                await ImportAsync(instanceID, T0.AddHours(4), Start0, [new Row(swap.ObjectID, swap.IndexID, 2)]);
+                Assert.AreEqual(2L, UsageOf(instanceID, swap));
+
+                // A new index whose usage was first collected after the definitions were last current: its own - kept.
+                // The one stored with the same name keeps its usage too.
+                Execute(target, "CREATE INDEX IX_Swap_c ON dbo.Swap(a, b);");
+                var swapC = (swap.ObjectID, IndexID: swap.IndexID + 1);
+                await ImportAsync(instanceID, T0.AddHours(4).AddMinutes(30), Start0, [new Row(swap.ObjectID, swap.IndexID, 2), new Row(swapC.ObjectID, swapC.IndexID, 4)]);
+                await ImportDefinitionsAsync(instanceID, T0.AddHours(5));
+                Assert.AreEqual(swapC, IndexOf(instanceID, "IX_Swap_c"));
+                Assert.AreEqual(4L, UsageOf(instanceID, swapC));
+                Assert.AreEqual(2L, UsageOf(instanceID, swap));
+            }
+            finally
+            {
+                Execute(target, "DROP TABLE dbo.Swap; DROP TABLE dbo.Gone;");
+            }
+        }
+
+        [TestMethod]
+        public async Task AMemoryOptimizedTablesIndexes_AreNotUnused_AndShowNoUsage()
+        {
+            var instanceID = AddInstance();
+            await using (var cn = new SqlConnection(ConnectionStringFor("master")))
+            {
+                await cn.OpenAsync();
+                var definitions = await IndexDefinitionCollector.CollectAsync(cn, false, DatabaseNameFilter.Parse(Target), new IndexDefinitionLimits(), null, DateTime.UtcNow);
+                Assert.IsTrue(definitions.Indexes.Columns.Contains("is_memory_optimized"));
+                Assert.IsTrue(definitions.Indexes.Rows.Cast<DataRow>().All(r => (bool)r["is_memory_optimized"] == false), "Disk-based tables");
+                await DBImporter.UpdateIndexDefinitionsAsync(definitions.Databases, definitions.Indexes, definitions.Columns, instanceID, T0, RepositoryConnectionString);
+            }
+            await ImportAsync(instanceID, T0, Start0, []);
+            Assert.IsTrue(Report(instanceID, minDaysTracked: 0).Unused.Any(r => (string)r["IndexName"] == "IX_T2_a"), "Disk-based: unused");
+
+            // LocalDB has no In-Memory OLTP: T2 marked memory-optimized as the collection would mark it
+            using (var cn = new SqlConnection(RepositoryConnectionString))
+            {
+                cn.Open();
+                Execute(cn, $"UPDATE dbo.IndexDefinitions SET is_memory_optimized = 1 WHERE InstanceID = {instanceID} AND ObjectName = 'T2'");
+            }
+            Assert.IsFalse(Report(instanceID, minDaysTracked: 0).Unused.Any(r => (string)r["IndexName"] == "IX_T2_a"), "The DMV doesn't count its reads");
+            Assert.IsTrue(Report(instanceID, minDaysTracked: 0).Unused.Any(r => (string)r["IndexName"] == "IX_T1_b"), "The rest still listed");
+
+            var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", instanceID)!;
+            var t2 = IndexOf(instanceID, "IX_T2_a");
+            Assert.IsTrue(TableIndexes(instanceID, databaseID, t2.ObjectID).All(r => r["Reads"] == DBNull.Value && r["Writes"] == DBNull.Value), "Not known, rather than 0");
+        }
+
+        [TestMethod]
+        public async Task PurgeData_KeepsEverything_WhereTheRetentionIsZero()
+        {
+            var instanceID = AddInstance();
+            // T0 is over a month ago: past the 30 days kept by default
+            await ImportDefinitionsAsync(instanceID, T0);
+            await ImportAsync(instanceID, T0, Start0, [new Row(1, 2, 10)]);
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            try
+            {
+                Execute(cn, "UPDATE dbo.DataRetention SET RetentionDays = 0 WHERE SchemaName = 'dbo' AND TableName IN ('IndexDefinitionDatabases', 'IndexUsageDatabases', 'MissingIndexStatsDaily')");
+                Execute(cn, "EXEC dbo.PurgeData @Force = 1");
+                Assert.AreEqual(1, Scalar("SELECT COUNT(*) FROM dbo.IndexUsageDatabases WHERE InstanceID=@InstanceID", instanceID), "Kept: 0 is keep everything");
+                Assert.AreEqual(1, Scalar("SELECT COUNT(*) FROM dbo.IndexDefinitionDatabases WHERE InstanceID=@InstanceID", instanceID));
+            }
+            finally
+            {
+                Execute(cn, @"UPDATE dbo.DataRetention SET RetentionDays = 30 WHERE SchemaName = 'dbo' AND TableName IN ('IndexDefinitionDatabases', 'IndexUsageDatabases');
+UPDATE dbo.DataRetention SET RetentionDays = 90 WHERE SchemaName = 'dbo' AND TableName = 'MissingIndexStatsDaily';");
+            }
+            Execute(cn, "EXEC dbo.PurgeData @Force = 1");
+            Assert.AreEqual(0, Scalar("SELECT COUNT(*) FROM dbo.IndexUsageDatabases WHERE InstanceID=@InstanceID", instanceID), "30 days: removed");
+            Assert.AreEqual(0, Scalar("SELECT COUNT(*) FROM dbo.IndexDefinitionDatabases WHERE InstanceID=@InstanceID", instanceID));
         }
 
         [TestMethod]
@@ -553,13 +691,20 @@ SELECT InstanceID, DatabaseID, 1, 1, 'data', 'PRIMARY', 'x.mdf', 0, 1280, 640, 0
             Assert.AreEqual(DBNull.Value, files.Rows[0]["Tables"], "The file level");
         }
 
-        private static async Task ImportDefinitionsAsync(int instanceID)
+        private static async Task ImportDefinitionsAsync(int instanceID, DateTime? snapshot = null)
         {
             await using var cn = new SqlConnection(ConnectionStringFor("master"));
             await cn.OpenAsync();
             var definitions = await IndexDefinitionCollector.CollectAsync(cn, false, DatabaseNameFilter.Parse(Target), new IndexDefinitionLimits(), null, DateTime.UtcNow);
-            await DBImporter.UpdateIndexDefinitionsAsync(definitions.Databases, definitions.Indexes, definitions.Columns, instanceID, T0, RepositoryConnectionString);
+            await DBImporter.UpdateIndexDefinitionsAsync(definitions.Databases, definitions.Indexes, definitions.Columns, instanceID, snapshot ?? T0, RepositoryConnectionString);
         }
+
+        private static (int ObjectID, int IndexID) IndexOf(int instanceID, string indexName) =>
+            ((int)Scalar($"SELECT object_id FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND IndexName='{indexName}'", instanceID)!,
+             (int)Scalar($"SELECT index_id FROM dbo.IndexDefinitions WHERE InstanceID=@InstanceID AND IndexName='{indexName}'", instanceID)!);
+
+        private static object? UsageOf(int instanceID, (int ObjectID, int IndexID) index) =>
+            Scalar($"SELECT TotalSeeks FROM dbo.IndexUsageStats WHERE InstanceID=@InstanceID AND object_id={index.ObjectID} AND index_id={index.IndexID}", instanceID);
 
         private static List<DataRow> TableIndexes(int instanceID, int databaseID, int objectID)
         {

@@ -20,18 +20,22 @@ CREATE TABLE #Member (
     DatabaseID INT NOT NULL PRIMARY KEY
 );
 
+DECLARE @GroupDatabaseID UNIQUEIDENTIFIER;
+
+SELECT TOP (1) @GroupDatabaseID = HA.group_database_id
+FROM dbo.DatabasesHADR HA
+WHERE HA.DatabaseID = @DatabaseID
+ORDER BY HA.is_local DESC;
+
 INSERT INTO #Member (InstanceID, DatabaseID)
 SELECT @InstanceID, @DatabaseID
 WHERE @InstanceID IS NOT NULL AND @DatabaseID IS NOT NULL
 UNION
 SELECT MD.InstanceID, MD.DatabaseID
-FROM (SELECT TOP (1) HA.group_database_id
-      FROM dbo.DatabasesHADR HA
-      WHERE HA.DatabaseID = @DatabaseID
-      ORDER BY HA.is_local DESC) G
-JOIN dbo.DatabasesHADR HA ON HA.group_database_id = G.group_database_id
+FROM dbo.DatabasesHADR HA
 JOIN dbo.Databases MD ON MD.DatabaseID = HA.DatabaseID
-WHERE MD.IsActive = 1;
+WHERE HA.group_database_id = @GroupDatabaseID
+AND MD.IsActive = 1;
 
 DECLARE @Replicas INT,
         @ReplicasCollected INT,
@@ -44,6 +48,16 @@ SELECT @Replicas = COUNT(*),
        @UsageCollected = MIN(UD.SnapshotDate)
 FROM #Member M
 LEFT JOIN dbo.IndexUsageDatabases UD ON UD.InstanceID = M.InstanceID AND UD.DatabaseID = M.DatabaseID;
+
+/*  The availability group's replicas, from the replica ids the monitored replicas report: a replica that isn't
+    monitored is known only from the primary's rows, which carry the primary's DatabaseID, so it isn't a member above.
+    As dbo.UnusedIndexes_Get counts them. */
+SELECT @Replicas = CASE WHEN COUNT(DISTINCT HA.replica_id) > @Replicas THEN COUNT(DISTINCT HA.replica_id) ELSE @Replicas END
+FROM dbo.DatabasesHADR HA
+JOIN dbo.Databases HD ON HD.DatabaseID = HA.DatabaseID
+WHERE HA.group_database_id = @GroupDatabaseID
+AND HD.IsActive = 1
+AND HA.replica_id <> '00000000-0000-0000-0000-000000000000';
 
 CREATE TABLE #Usage (
     index_id INT NOT NULL PRIMARY KEY,
@@ -96,11 +110,13 @@ SELECT I.InstanceID,
        Reserved_KB = I.reserved_pages * 8,
        Used_KB = I.used_pages * 8,
        PctOfTable = I.used_pages * 1.0 / NULLIF(SUM(I.used_pages) OVER (), 0),
-       Reads = CASE WHEN @UsageSince IS NOT NULL THEN ISNULL(U.Seeks + U.Scans + U.Lookups, 0) END,
-       Writes = CASE WHEN @UsageSince IS NOT NULL THEN ISNULL(U.Updates, 0) END,
-       Seeks = CASE WHEN @UsageSince IS NOT NULL THEN ISNULL(U.Seeks, 0) END,
-       Scans = CASE WHEN @UsageSince IS NOT NULL THEN ISNULL(U.Scans, 0) END,
-       Lookups = CASE WHEN @UsageSince IS NOT NULL THEN ISNULL(U.Lookups, 0) END,
+       /* Blank, not 0, where usage isn't known: the database's isn't collected, or a memory-optimized table's index, which
+          sys.dm_db_index_usage_stats doesn't count */
+       Reads = CASE WHEN @UsageSince IS NOT NULL AND I.is_memory_optimized = 0 THEN ISNULL(U.Seeks + U.Scans + U.Lookups, 0) END,
+       Writes = CASE WHEN @UsageSince IS NOT NULL AND I.is_memory_optimized = 0 THEN ISNULL(U.Updates, 0) END,
+       Seeks = CASE WHEN @UsageSince IS NOT NULL AND I.is_memory_optimized = 0 THEN ISNULL(U.Seeks, 0) END,
+       Scans = CASE WHEN @UsageSince IS NOT NULL AND I.is_memory_optimized = 0 THEN ISNULL(U.Scans, 0) END,
+       Lookups = CASE WHEN @UsageSince IS NOT NULL AND I.is_memory_optimized = 0 THEN ISNULL(U.Lookups, 0) END,
        U.LastRead,
        U.LastWrite,
        UsageTrackedSince = @UsageSince,

@@ -178,7 +178,7 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
         }
 
         /// <summary>A missing index suggestion on T1 - none of its uses, then <paramref name="seeks"/> an hour later</summary>
-        private static async Task ImportMissingAsync(int instanceID, long seeks, double impact)
+        private static async Task ImportMissingAsync(int instanceID, long seeks, double impact, string includedColumns = "[b]")
         {
             foreach (var (snapshot, s) in new[] { (Now.AddHours(-2), 0L), (Now.AddHours(-1), seeks) })
             {
@@ -198,7 +198,7 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
                 stats.Columns.Add("avg_total_user_cost", typeof(double));
                 stats.Columns.Add("avg_user_impact", typeof(double));
                 stats.Columns.Add("sqlserver_start_time", typeof(DateTime));
-                stats.Rows.Add(Target, "dbo", "T1", 1, "[f]", DBNull.Value, "[b]", 1L, s, 0L, snapshot, DBNull.Value, 10.0, impact, Now.AddDays(-1));
+                stats.Rows.Add(Target, "dbo", "T1", 1, "[f]", DBNull.Value, includedColumns, 1L, s, 0L, snapshot, DBNull.Value, 10.0, impact, Now.AddDays(-1));
 
                 var queries = new DataTable(MissingIndexTables.QueriesTableName);
                 queries.Columns.Add("index_handle", typeof(int));
@@ -306,6 +306,59 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
             Assert.AreEqual(findings.Count, summary.Sum(r => (int)r["Findings"]), "Every finding counted");
             Assert.AreEqual(2, summary.Count(r => (string)r["Finding"] == "Unused index"), "One row for each finding and priority - unused indexes are high or low");
             Assert.IsTrue(summary.All(r => r["Description"] is string { Length: > 0 }));
+        }
+
+        [TestMethod]
+        public async Task ADisabledConstraint_IsRebuiltNotDropped_AMemoryOptimizedIndexIsDroppedWithAlterTable_AndALongSuggestionIsListedWhole()
+        {
+            using var target = new SqlConnection(ConnectionStringFor(Target));
+            target.Open();
+            Execute(target, @"CREATE TABLE dbo.UQ(id INT NOT NULL PRIMARY KEY, a INT CONSTRAINT UQ_UQ_a UNIQUE NONCLUSTERED);
+ALTER INDEX UQ_UQ_a ON dbo.UQ DISABLE;");
+            try
+            {
+                var (instanceID, _) = AddInstance();
+                await ImportDefinitionsAsync(instanceID);
+                await ImportUsageAsync(instanceID);
+                // 30 included columns with 128-character names: a list that fits the table's 4,000 characters, and a detail
+                // and script that don't
+                var included = string.Join(", ", Enumerable.Range(1, 30).Select(i => $"[{new string('c', 126)}{i:00}]"));
+                await ImportMissingAsync(instanceID, seeks: 500, impact: 80, includedColumns: included);
+
+                // LocalDB has no In-Memory OLTP: T1 marked memory-optimized as the collection would mark it
+                using (var cn = new SqlConnection(RepositoryConnectionString))
+                {
+                    cn.Open();
+                    Execute(cn, $"UPDATE dbo.IndexDefinitions SET is_memory_optimized = 1 WHERE InstanceID = {instanceID} AND ObjectName = 'T1'");
+                }
+
+                var (findings, _) = Findings(instanceID);
+
+                var constraint = Single(findings, "Disabled index", "UQ_UQ_a");
+                StringAssert.StartsWith((string)constraint["Detail"], "Disabled unique constraint");
+                StringAssert.Contains((string)constraint["Script"], "ALTER INDEX [UQ_UQ_a] ON [dbo].[UQ] REBUILD;");
+                Assert.IsFalse(((string)constraint["Script"]).Contains("DROP INDEX"), "SQL Server refuses DROP INDEX for a constraint's index");
+                StringAssert.Contains((string)Single(findings, "Disabled index", "IX_T1_dis")["Script"], "DROP INDEX [IX_T1_dis] ON [dbo].[T1];", "Not a constraint: can be dropped");
+
+                Assert.IsTrue(included.Length < 4000, $"{included.Length} characters");
+                var missingFinding = Single(findings, "Missing index");
+                var missing = (string)missingFinding["Detail"];
+                Assert.IsTrue(missing.Length > 4000, $"{missing.Length} characters");
+                StringAssert.Contains(missing, $"{new string('c', 126)}30])", "Not cut short");
+                StringAssert.EndsWith(missing, "% cheaper on average", "Not cut short");
+                var script = (string)missingFinding["Script"];
+                Assert.IsTrue(script.Length > 4000, $"{script.Length} characters");
+                StringAssert.EndsWith(script, $"{new string('c', 126)}30]);", "Not cut short");
+
+                var duplicate = findings.Single(r => (string)r["Finding"] == "Duplicate index");
+                StringAssert.Contains((string)duplicate["Script"], "ALTER TABLE [dbo].[T1] DROP INDEX [");
+                Assert.IsFalse(((string)duplicate["Script"]).Contains("] ON [dbo].[T1]"), "Not DROP INDEX ... ON");
+                Assert.IsFalse(findings.Any(r => (string)r["Finding"] == "Unused index" && (string)r["TableName"] == "dbo.T1"), "Its reads aren't counted by the DMV");
+            }
+            finally
+            {
+                Execute(target, "DROP TABLE dbo.UQ;");
+            }
         }
 
         [TestMethod]
