@@ -593,7 +593,7 @@ namespace DBADashGUI.Performance
 
         private void PerformanceCounterSummaryGrid1_CounterSelected(object sender, PerformanceCounterSummaryGrid.CounterSelectedEventArgs e)
         {
-            performanceCounters1.Metric.Counters = new List<Counter>
+            performanceCounters1.SetCounters(new[]
             {
                 new Counter
                 {
@@ -602,7 +602,7 @@ namespace DBADashGUI.Performance
                     ObjectName = e.ObjectName,
                     InstanceName = e.InstanceName
                 }
-            };
+            });
             ChartView = ChartViews.PerformanceCounter;
             RefreshPerformanceChart();
         }
