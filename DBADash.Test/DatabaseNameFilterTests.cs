@@ -24,6 +24,9 @@ namespace DBADash.Test
         [DataRow("Sales*", "OldSales", false)]
         [DataRow("*Sales*,-*Archive", "OldSalesArchive", false)]
         [DataRow("*Sales*,-*Archive", "OldSales", true)]
+        [DataRow("*,-Archive_%", "Archive_2026", false)] // % is a wildcard too, as in the table size filter
+        [DataRow("*,-Archive_%", "Archive", true)]
+        [DataRow("Sales%", "SalesArchive", true)]
         [DataRow("db_1", "dbx1", false)] // _ is a character, not a LIKE wildcard
         [DataRow("db.1", "dbx1", false)] // Nor . a regex one
         [DataRow(" , - ", "db1", true)] // Blanks are ignored
@@ -34,6 +37,7 @@ namespace DBADash.Test
         [DataRow(null, true)]
         [DataRow("*", true)]
         [DataRow("db1,*", true)]
+        [DataRow("%", true)]
         [DataRow("db1", false)]
         [DataRow("*,-db1", false)]
         public void IsAll(string? filter, bool expected) =>

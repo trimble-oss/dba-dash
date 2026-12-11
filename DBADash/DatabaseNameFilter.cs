@@ -8,8 +8,10 @@ namespace DBADash
 {
     /// <summary>
     /// A comma separated list of database names to include, where * matches any characters and a leading - excludes:
-    /// "db1,db2" is those two, "*,-db1" every database but db1, "Sales*" every database whose name starts Sales.  Names are
-    /// compared case insensitively.  A list with no includes - empty, null, or only exclusions - includes every database.
+    /// "db1,db2" is those two, "*,-db1" every database but db1, "Sales*" every database whose name starts Sales.  % matches
+    /// any characters too, as it does in the table size collection's filter, which is checked with LIKE - but _ is just a
+    /// character, not LIKE's any one character.  Names are compared case insensitively.  A list with no includes - empty,
+    /// null, or only exclusions - includes every database.
     ///
     /// <para>The format the table size collection takes (<see cref="DBADashSource.TableSizeDatabases"/>), checked in the
     /// service rather than on the monitored instance: the table size collection does it with STRING_SPLIT, which needs the
@@ -45,7 +47,7 @@ namespace DBADash
                 var isExclude = text.StartsWith('-');
                 if (isExclude) text = text[1..].Trim();
                 if (text.Length == 0) continue; // A blank include is all databases, which no includes already means.  A blank exclude excludes nothing.
-                if (!isExclude && text.Trim('*').Length == 0) hasAllInclude = true;
+                if (!isExclude && text.Trim(Wildcards).Length == 0) hasAllInclude = true;
                 (isExclude ? excludes : includes).Add(ToRegex(text));
             }
             return new DatabaseNameFilter(includes, excludes, includes.Count == 0 || hasAllInclude);
@@ -58,8 +60,10 @@ namespace DBADash
                    && !excludes.Any(r => r.IsMatch(databaseName));
         }
 
+        private static readonly char[] Wildcards = { '*', '%' };
+
         private static Regex ToRegex(string pattern) =>
-            new("^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$",
+            new("^" + string.Join(".*", pattern.Split(Wildcards).Select(Regex.Escape)) + "$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
     }
 }
