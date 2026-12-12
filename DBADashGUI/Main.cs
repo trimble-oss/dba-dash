@@ -2071,6 +2071,11 @@ namespace DBADashGUI
                     tabPerformance, tabAzureSummary, tabAzureDB, tabMetrics,tabDBADashAlerts, tabSlowQueries, tabObjectExecutionSummary,
                     tabQueryStats, tabWaits, tabRunningQueries, tabFiles, tabTopQueries, tabQueryStoreForcedPlans, tabTuningRecommendations
                 });
+                // Memory clerks are collected for Azure SQL DB too - not for master, which has no user workload
+                if (!string.Equals(n.DatabaseName, "master", StringComparison.InvariantCultureIgnoreCase))
+                {
+                    allowedTabs.Insert(allowedTabs.IndexOf(tabRunningQueries) + 1, tabMemory);
+                }
                 // Latch and spinlock stats can be collected for Azure SQL DB too - only shown where enabled or there's data, as for an instance
                 if (n.Context.HasLatchStats)
                 {
