@@ -2129,6 +2129,7 @@ USING (VALUES
 	('sys.dm_os_nodes','Count of Nodes Reporting thread resources Low','',1.0,9999999999999999999.999999999,0.000000001,1.0,0,0),
 	('sys.dm_os_sys_memory','System Low Memory Signal State','',1.0,9999999999999999999.999999999,0.000000001,1.0,0,0),
 	('sys.dm_os_sys_memory','Available Physical Memory (KB)','',0,262144,262144,524288,NULL,NULL),
+	('sys.dm_os_memory_health_history','Memory Health Max Severity','',3,9999999999999999999.999999999,2,3,0,1),
 	('Memory Manager','Memory Grants Pending','',1.0,9999999999999999999.999999999,0.000000001,1.0,0,0),
 	('Locks','Number of Deadlocks/sec','_Total',1,9999999999999999999.999999999,0.000000001,1,0,0),
 	('Plan Cache','Cache Object Counts','_Total',0,200,200,1000,NULL,NULL),

@@ -58,6 +58,12 @@ SELECT 	'sys.dm_os_sys_memory' AS object_name,
 		'System High Memory Signal State' AS counter_name,
 		'' AS instance_name
 UNION ALL
+SELECT 	'sys.dm_os_memory_health_history' AS object_name,
+		counter_name,
+		'' AS instance_name
+FROM (VALUES('Memory Health Max Severity'),('Allocation Potential Memory (MB)'),('Reclaimable Cache Memory (MB)')) AS T(counter_name)
+WHERE OBJECT_ID('sys.dm_os_memory_health_history') IS NOT NULL
+UNION ALL
 SELECT 	'sys.dm_tran_persistent_version_store_stats' AS object_name,
 		'Max Persistent Version Store Size (KB)' AS counter_name,
 		'' AS instance_name
