@@ -21,8 +21,13 @@ AS
                                  other doesn't enforce the same - that is "Covered, but unique".
       Same keys as clustered   - a nonclustered index keyed exactly as the clustered index.  Narrower, so it can be
                                  cheaper to scan - but rarely worth its upkeep.
-      Same leading key column  - @IncludeOverlapping only: two nonclustered indexes on the same first key column that
-                                 are none of the above.  Often one index could serve both; a judgement, not a duplicate.
+      Same leading key column  - @IncludeOverlapping only: two nonclustered indexes on the same first key column, with
+                                 the same filter, that are none of the above.  Often one index could serve both; a
+                                 judgement, not a duplicate.
+
+    Every kind needs the same filter - the same filter_definition, as SQL Server normalizes it, or neither filtered.  A
+    filtered index holds a subset of the rows: one beside an unfiltered index on the same keys, or two filtered
+    differently, are a deliberate choice, and no one index serves both without the smaller giving up its filter.
 
     A nonclustered index holds the clustered index's keys as well as its own columns, so they count as held.  The drop
     script is for an index that isn't a constraint, and that no query the Query Stats collection captured names in a
@@ -192,7 +197,8 @@ JOIN #Ix A ON A.InstanceID = P.InstanceID AND A.DatabaseID = P.DatabaseID AND A.
 JOIN #Ix B ON B.InstanceID = P.InstanceID AND B.DatabaseID = P.DatabaseID AND B.object_id = P.object_id AND B.index_id = P.BIndexID
 LEFT JOIN #Pair R ON R.InstanceID = P.InstanceID AND R.DatabaseID = P.DatabaseID AND R.object_id = P.object_id AND R.AIndexID = P.BIndexID AND R.BIndexID = P.AIndexID;
 
-/*  5 Same leading key column: two nonclustered indexes related no other way, either way round - once a pair */
+/*  5 Same leading key column: two nonclustered indexes with the same filter, related no other way, either way round -
+    once a pair */
 IF @IncludeOverlapping = 1
 BEGIN
     UPDATE P
@@ -202,6 +208,7 @@ BEGIN
     WHERE P.Kind IS NULL
     AND B.type = 2
     AND P.AIndexID < P.BIndexID
+    AND P.SameFilter = 1
     AND NOT EXISTS (SELECT 1
                     FROM #Pair R
                     WHERE R.InstanceID = P.InstanceID
@@ -251,7 +258,10 @@ SELECT P.InstanceID,
                                           THEN CONCAT(N'ALTER TABLE ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N' DROP INDEX ', QUOTENAME(A.IndexName), N';')
                                           ELSE CONCAT(N'DROP INDEX ', QUOTENAME(A.IndexName), N' ON ', QUOTENAME(A.SchemaName), N'.', QUOTENAME(A.ObjectName), N';') END) END,
        IndexFirstSeen = A.FirstSeen,
-       Collected = DS.CollectedDate
+       Collected = DS.CollectedDate,
+       /* The table's name in parts, for its definition - TableName joins them */
+       A.SchemaName,
+       A.ObjectName
 FROM #Pair P
 JOIN dbo.IndexDefinitions A ON A.InstanceID = P.InstanceID AND A.DatabaseID = P.DatabaseID AND A.object_id = P.object_id AND A.index_id = P.AIndexID
 JOIN dbo.IndexDefinitions B ON B.InstanceID = P.InstanceID AND B.DatabaseID = P.DatabaseID AND B.object_id = P.object_id AND B.index_id = P.BIndexID

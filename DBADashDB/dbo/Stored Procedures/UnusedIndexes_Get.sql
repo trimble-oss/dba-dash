@@ -295,7 +295,10 @@ SELECT X.InstanceID,
                          THEN CONCAT(N'USE ', QUOTENAME(D.name), N';', NCHAR(13), NCHAR(10),
                                      N'DROP INDEX ', QUOTENAME(X.IndexName), N' ON ', QUOTENAME(X.SchemaName), N'.', QUOTENAME(X.ObjectName), N';') END,
        X.UsageCollected,
-       X.DefinitionsCollected
+       X.DefinitionsCollected,
+       /* The table's name in parts, for its definition - TableName joins them */
+       X.SchemaName,
+       X.ObjectName
 FROM #Unused X
 JOIN dbo.Instances Inst ON Inst.InstanceID = X.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = X.DatabaseID
