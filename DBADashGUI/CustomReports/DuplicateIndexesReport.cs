@@ -37,13 +37,21 @@ namespace DBADashGUI.CustomReports
                         ["InstanceID"] = new ColumnMetadata { Visible = false },
                         ["DatabaseID"] = new ColumnMetadata { Visible = false },
                         ["object_id"] = new ColumnMetadata { Visible = false },
+                        ["SchemaName"] = new ColumnMetadata { Visible = false },
+                        ["ObjectName"] = new ColumnMetadata { Visible = false },
                         ["Instance"] = new ColumnMetadata { DisplayIndex = 1 },
                         ["Database"] = new ColumnMetadata { DisplayIndex = 2 },
-                        ["TableName"] = new ColumnMetadata { DisplayIndex = 3, Alias = "Table" },
+                        ["TableName"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 3,
+                            Alias = "Table",
+                            Description = "Click for the table's definition, with all its indexes: from the latest schema snapshot, or from the instance where there is none and messaging is enabled.",
+                            Link = new TableDefinitionLinkColumnInfo()
+                        },
                         ["Kind"] = new ColumnMetadata
                         {
                             DisplayIndex = 4,
-                            Description = "Exact duplicate: the same keys and filter, and the same columns held - an included clustered key column, which every nonclustered index holds anyway, makes no difference.  Covered by a wider index: the other's key starts with this one's and it holds every column this one does.  Covered, but unique: as covered, but this one enforces uniqueness the other doesn't.  Same keys as clustered: keyed as the clustered index.  Same leading key column: shown with Include overlapping - often one index could serve both."
+                            Description = "Exact duplicate: the same keys and filter, and the same columns held - an included clustered key column, which every nonclustered index holds anyway, makes no difference.  Covered by a wider index: the other's key starts with this one's and it holds every column this one does.  Covered, but unique: as covered, but this one enforces uniqueness the other doesn't.  Same keys as clustered: keyed as the clustered index.  Same leading key column: shown with Include overlapping - often one index could serve both.  Every kind needs the same filter: a filtered index beside an unfiltered one, or two filtered differently, are a deliberate choice and not shown."
                         },
                         ["IndexName"] = new ColumnMetadata { DisplayIndex = 5, Alias = "Index", Description = "The index that could go." },
                         ["IndexKeys"] = new ColumnMetadata { DisplayIndex = 6, Alias = "Keys", Description = "Its key columns, in order." },

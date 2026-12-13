@@ -36,9 +36,17 @@ namespace DBADashGUI.CustomReports
                         ["InstanceID"] = new ColumnMetadata { Visible = false },
                         ["DatabaseID"] = new ColumnMetadata { Visible = false },
                         ["object_id"] = new ColumnMetadata { Visible = false },
+                        ["SchemaName"] = new ColumnMetadata { Visible = false },
+                        ["ObjectName"] = new ColumnMetadata { Visible = false },
                         ["Instance"] = new ColumnMetadata { DisplayIndex = 1 },
                         ["Database"] = new ColumnMetadata { DisplayIndex = 2 },
-                        ["TableName"] = new ColumnMetadata { DisplayIndex = 3, Alias = "Table" },
+                        ["TableName"] = new ColumnMetadata
+                        {
+                            DisplayIndex = 3,
+                            Alias = "Table",
+                            Description = "Click for the table's definition, with all its indexes: from the latest schema snapshot, or from the instance where there is none and messaging is enabled.",
+                            Link = new TableDefinitionLinkColumnInfo()
+                        },
                         ["Kind"] = new ColumnMetadata
                         {
                             DisplayIndex = 4,

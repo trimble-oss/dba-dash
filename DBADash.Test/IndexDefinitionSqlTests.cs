@@ -247,7 +247,7 @@ VALUES(@InstanceID,@Name,@ID,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
             var overlapping = Kinds(Report(instanceID, includeOverlapping: true).Duplicates);
             Assert.AreEqual("Same leading key column", overlapping["IX_T5_ab>IX_T5_ac"]);
             Assert.IsFalse(overlapping.ContainsKey("IX_T5_ac>IX_T5_ab"), "Once a pair");
-            Assert.AreEqual("Same leading key column", overlapping["IX_T2_a>IX_T2_a_filtered"], "Filtered differently, so only overlapping");
+            Assert.IsFalse(overlapping.Keys.Any(k => k.Contains("filtered")), "Filtered differently, so not overlapping either");
             Assert.IsFalse(overlapping.ContainsKey("IX_T3_ab>UX_T3_a"), "Related another way already");
         }
 
