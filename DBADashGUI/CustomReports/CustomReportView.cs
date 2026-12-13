@@ -3109,6 +3109,8 @@ namespace DBADashGUI.CustomReports
                 }
 
                 ClearResults();
+                // A child panel drills into a row of the results just cleared - it belongs to them, not to the view
+                HideChildReport();
                 IsMessageInProgress = false;
                 CurrentMessageGroup = Guid.Empty;
                 this.context = _context;
