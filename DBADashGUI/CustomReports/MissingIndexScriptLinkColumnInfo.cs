@@ -26,9 +26,10 @@ namespace DBADashGUI.CustomReports
     /// comments, as the plan viewer's Tables tab shows a table.
     ///
     /// The table's definition is read as the plan viewer's Tables tab reads it - the latest schema snapshot, or the
-    /// instance through the DBA Dash service where there is none - and its rows from the table size collection.  Both
-    /// can take a moment, so the script opens at once as the suggestions alone have it, under a note that the
-    /// definition is being read, and is swapped for the checked script when they're in.
+    /// instance through the DBA Dash service where there is none or it is old - and its rows from the table size
+    /// collection.  Both can take a moment, so the script opens at once as the suggestions alone have it, under a note that
+    /// the definition is being read, and is swapped for the checked script when they're in.  The viewer's toolbar says how
+    /// current the definition is and can get it from the instance (<see cref="TableScriptLoader"/>).
     /// </summary>
     public class MissingIndexScriptLinkColumnInfo : LinkColumnInfo
     {
@@ -55,28 +56,13 @@ namespace DBADashGUI.CustomReports
 
         public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
         {
-            if (row.DataGridView == null || Read(row) is not { } chosen) return;
-
-            // The table's suggestions in the grid's order - by estimated benefit, as it is sorted.  For a suggestion's own
-            // script, the one clicked goes first.
-            var indexes = row.DataGridView.Rows.Cast<DataGridViewRow>()
-                .OrderByDescending(r => !IncludeDefinition && r == row)
-                .Select(r => r == row ? chosen : Read(r))
-                .Where(s => s != null && s.SameTable(chosen))
-                .Select(s => s.Index)
-                .ToList();
+            if (TableOf(row) is not { } table) return;
 
             CodeViewer viewer;
             try
             {
-                var name = (chosen.Schema + "." + chosen.Table).Replace("*/", "* /").Replace("/*", "/ *"); // In a comment, which the name can't end or nest
-                var pending = IncludeDefinition
-                    ? $"/* Reading the definition of {name} - it appears here when it's in.\n*/\n\n"
-                    : $"/* Reading the definition of {name} to check these suggestions against its indexes - the\n" +
-                      "   advice appears here when it's in.\n*/\n";
-                viewer = CommonShared.ShowCodeViewer(
-                    pending + PlanScripts.WorkloadMissingIndexes(TableIndexAdvisor.Advise(indexes, null), null, definition: IncludeDefinition ? string.Empty : null),
-                    (IncludeDefinition ? "Table - " : "Create Index - ") + chosen.Schema + "." + chosen.Table);
+                viewer = CommonShared.ShowCodeViewer(PendingScript(table, IncludeDefinition),
+                    (IncludeDefinition ? "Table - " : "Create Index - ") + table.Schema + "." + table.Table);
             }
             catch (Exception ex)
             {
@@ -84,82 +70,91 @@ namespace DBADashGUI.CustomReports
                 return;
             }
 
-            _ = AdviseAsync(viewer, chosen, indexes);
+            _ = new TableScriptLoader(viewer.ToolBar, script => viewer.Code = script)
+                .LoadAsync(fromInstance => ScriptAsync(table, IncludeDefinition, fromInstance), PendingScript(table, IncludeDefinition));
         }
 
         /// <summary>
-        /// Reads the table's definition and rows, and swaps the viewer's script for the one checked against them - unless
-        /// the reader has closed it, or opened another, which closes this one.
+        /// The clicked row's table and its suggestions in the grid's order - by estimated benefit, as it is sorted.  For a
+        /// suggestion's own script, the one clicked goes first.  Null when the row isn't a suggestion.
         /// </summary>
-        private async Task AdviseAsync(CodeViewer viewer, Suggestion chosen, IReadOnlyList<PlanMissingIndex> indexes)
+        internal MissingIndexTable TableOf(DataGridViewRow row)
         {
-            TableDefinitionModel definition = null;
-            string ddl = null;
-            string source;
-            try
-            {
-                var context = CommonData.Instances?.Rows.Cast<DataRow>().Any(r => r.Field<int>("InstanceID") == chosen.InstanceID) == true
-                    ? CommonData.GetDBADashContext(chosen.InstanceID)
-                    : null;
-                if (RepositoryObjectScriptSource.Create(context) is not { } definitions || string.IsNullOrEmpty(chosen.Database))
-                {
-                    source = "its instance or database is no longer listed, so its definition can't be read";
-                }
-                else
-                {
-                    var result = await definitions.GetAsync(new ObjectScriptRequest(chosen.Database, chosen.Schema, chosen.Table), false, CancellationToken.None);
-                    ddl = result.Ddl;
-                    definition = TableDefinitionParser.TryParse(ddl, chosen.Schema + "." + chosen.Table);
-                    source = definition != null ? Describe(result) : result.Message ?? "its definition couldn't be read";
-                }
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Information(ex, "Missing index script for {Table} goes without the table's definition", chosen.Table);
-                source = "its definition couldn't be read: " + ex.Message;
-            }
+            if (row.DataGridView == null || Read(row) is not { } chosen) return null;
+            var indexes = row.DataGridView.Rows.Cast<DataGridViewRow>()
+                .OrderByDescending(r => !IncludeDefinition && r == row)
+                .Select(r => r == row ? chosen : Read(r))
+                .Where(s => s != null && s.SameTable(chosen))
+                .Select(s => s.Index)
+                .ToList();
+            return new MissingIndexTable(chosen.InstanceID, chosen.DatabaseID, chosen.Database, chosen.Schema, chosen.Table, indexes);
+        }
+
+        /// <summary>
+        /// The script to show while the definition is read: the suggestions as they are, under a note that the advice, or
+        /// the definition, is on its way.
+        /// </summary>
+        internal static string PendingScript(MissingIndexTable table, bool includeDefinition)
+        {
+            var name = (table.Schema + "." + table.Table).Replace("*/", "* /").Replace("/*", "/ *"); // In a comment, which the name can't end or nest
+            var pending = includeDefinition
+                ? $"/* Reading the definition of {name} - it appears here when it's in.\n*/\n\n"
+                : $"/* Reading the definition of {name} to check these suggestions against its indexes - the\n" +
+                  "   advice appears here when it's in.\n*/\n";
+            return pending + PlanScripts.WorkloadMissingIndexes(TableIndexAdvisor.Advise(table.Indexes, null), null, definition: includeDefinition ? string.Empty : null);
+        }
+
+        /// <summary>
+        /// The suggestions checked against the table's definition and rows: the definition read as the plan viewer's Tables
+        /// tab reads it, the rows from the table size collection.  With <paramref name="includeDefinition"/>, the table's
+        /// script with the suggestions after it.  No script where the advice itself fails - the pending one is all there is.
+        /// </summary>
+        /// <param name="fromInstance">True to read the definition from the instance, however new the schema snapshot is.</param>
+        internal static async Task<TableScript> ScriptAsync(MissingIndexTable table, bool includeDefinition, bool fromInstance)
+        {
+            var read = await TableDefinitionRead.GetAsync(table.InstanceID, new ObjectScriptRequest(table.Database, table.Schema, table.Table), fromInstance);
+            var ddl = read.Result?.Ddl;
+            var definition = TableDefinitionParser.TryParse(ddl, table.Schema + "." + table.Table);
+            var source = definition != null ? read.Source : read.Missing ?? "Its definition couldn't be read.";
 
             (long Rows, DateTime AsOf)? size = null;
             try
             {
-                size = await Task.Run(() => FetchRowCount(chosen));
+                size = await Task.Run(() => FetchRowCount(table));
             }
             catch (Exception ex)
             {
-                Serilog.Log.Information(ex, "Missing index script for {Table} goes without the table's row count", chosen.Table);
+                Serilog.Log.Information(ex, "Missing index script for {Table} goes without the table's row count", table.Table);
             }
 
-            if (viewer.IsDisposed) return;
             try
             {
-                var advice = TableIndexAdvisor.Advise(indexes, definition, size?.Rows);
-                viewer.Code = PlanScripts.WorkloadMissingIndexes(advice, source,
+                var advice = TableIndexAdvisor.Advise(table.Indexes, definition, size?.Rows);
+                return new TableScript(PlanScripts.WorkloadMissingIndexes(advice, source,
                     size is { } known ? "at its last table size collection, " + known.AsOf.ToAppTimeZone().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture) : null,
-                    IncludeDefinition ? ddl ?? string.Empty : null);
+                    includeDefinition ? ddl ?? string.Empty : null), read);
             }
             catch (Exception ex)
             {
-                Serilog.Log.Warning(ex, "Missing index advice for {Table} failed", chosen.Table);
+                Serilog.Log.Warning(ex, "Missing index advice for {Table} failed", table.Table);
+                return new TableScript(null, read);
             }
         }
-
-        /// <summary>"the schema snapshot taken 2026-12-01 06:00", "SQL01 just now".</summary>
-        private static string Describe(ObjectScriptResult result) =>
-            result.Origin == ObjectScriptOrigin.Instance
-                ? (result.SourceDescription ?? "the instance") + " just now"
-                : result.SnapshotValidated is { } taken
-                    ? "the schema snapshot taken " + taken.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
-                    : "the latest schema snapshot";
 
         private Suggestion Read(DataGridViewRow row)
         {
             if (Value(row, InstanceIDColumn) is not int instanceId || Value(row, DatabaseIDColumn) is not int databaseId) return null;
             if (Value(row, SchemaColumn) is not string schema || Value(row, TableColumn) is not string table) return null;
 
+            // A suggestion has equality or inequality columns: a row without either - another finding on the same table, in a
+            // report listing more than suggestions - isn't one
+            var equality = Value(row, EqualityColumn) as string;
+            var inequality = Value(row, InequalityColumn) as string;
+            if (string.IsNullOrEmpty(equality) && string.IsNullOrEmpty(inequality)) return null;
+
             var database = Value(row, DatabaseColumn) as string;
             var impact = Value(row, ImpactColumn) is { } value ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : 0;
-            var index = PlanMissingIndex.FromDmv(database, schema, table, Value(row, EqualityColumn) as string, Value(row, InequalityColumn) as string,
-                Value(row, IncludedColumn) as string, impact);
+            var index = PlanMissingIndex.FromDmv(database, schema, table, equality, inequality, Value(row, IncludedColumn) as string, impact);
             return new Suggestion(instanceId, databaseId, database, schema, table, index);
         }
 
@@ -167,7 +162,7 @@ namespace DBADashGUI.CustomReports
             string.IsNullOrEmpty(column) || row.DataGridView?.Columns.Contains(column) != true ? null : row.Cells[column].Value.DBNullToNull();
 
         /// <summary>The table's rows at its latest table size collection, or null when it isn't collected - see dbo.TableRowCount_Get.</summary>
-        private static (long Rows, DateTime AsOf)? FetchRowCount(Suggestion table)
+        private static (long Rows, DateTime AsOf)? FetchRowCount(MissingIndexTable table)
         {
             using var connection = new SqlConnection(Common.ConnectionString);
             using var command = new SqlCommand("dbo.TableRowCount_Get", connection)
@@ -185,4 +180,7 @@ namespace DBADashGUI.CustomReports
             return (Convert.ToInt64(reader["row_count"], CultureInfo.InvariantCulture), (DateTime)reader["SnapshotDate"]);
         }
     }
+
+    /// <summary>A table and missing index suggestions for it - what <see cref="MissingIndexScriptLinkColumnInfo"/> scripts.</summary>
+    internal sealed record MissingIndexTable(int InstanceID, int DatabaseID, string Database, string Schema, string Table, IReadOnlyList<PlanMissingIndex> Indexes);
 }

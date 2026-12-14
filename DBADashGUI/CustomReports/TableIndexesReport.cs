@@ -4,27 +4,36 @@ namespace DBADashGUI.CustomReports
 {
     /// <summary>
     /// The indexes of one table with their sizes, from the IndexDefinitions collection, and their usage where the
-    /// IndexUsage collection is enabled - see dbo.TableIndexes_Get.  Opened from a table in the Table Size report, and
-    /// the second result of the Table Size History report.  Not listed with the system reports: it needs a table.
+    /// IndexUsage collection is enabled - see dbo.TableIndexes_Get - with the table's script beside them
+    /// (<see cref="TableIndexesView"/>).  Opened from a table in the Table Size report and the index reports
+    /// (<see cref="TableIndexesLinkColumnInfo"/>), and the second result of the Table Size History report.  Not listed
+    /// with the system reports: it needs a table.
     /// </summary>
     internal class TableIndexesReport
     {
         private const string ProcedureName = "TableIndexes_Get";
 
-        public static SystemReport Instance => new()
+        public static SystemReport Instance => Configure(new SystemReport());
+
+        /// <summary>Opened from a missing index suggestion: the script beside the grid has the table's suggestions after it.</summary>
+        public static SystemReport For(MissingIndexTable missingIndexes) =>
+            Configure(new TableIndexesSystemReport { MissingIndexes = missingIndexes });
+
+        private static SystemReport Configure(SystemReport report)
         {
-            SchemaName = "dbo",
-            ProcedureName = ProcedureName,
-            QualifiedProcedureName = "dbo." + ProcedureName,
-            ReportName = "Table Indexes",
-            Description = "The indexes of a table with their sizes, from the IndexDefinitions collection, and how each has been used where the IndexUsage collection is enabled.",
-            CanEditReport = false,
-            TriggerCollectionTypes = new List<string> { DBADash.CollectionType.IndexDefinitions.ToString(), DBADash.CollectionType.IndexUsage.ToString() },
-            CustomReportResults = new Dictionary<int, CustomReportResult>
+            report.SchemaName = "dbo";
+            report.ProcedureName = ProcedureName;
+            report.QualifiedProcedureName = "dbo." + ProcedureName;
+            report.ReportName = "Table Indexes";
+            report.Description = "The indexes of a table with their sizes, from the IndexDefinitions collection, and how each has been used where the IndexUsage collection is enabled - with the table's script beside them.";
+            report.CanEditReport = false;
+            report.ViewType = typeof(TableIndexesView);
+            report.TriggerCollectionTypes = new List<string> { DBADash.CollectionType.IndexDefinitions.ToString(), DBADash.CollectionType.IndexUsage.ToString() };
+            report.CustomReportResults = new Dictionary<int, CustomReportResult>
             {
                 [0] = Result()
-            },
-            Params = new Params
+            };
+            report.Params = new Params
             {
                 ParamList = new List<Param>
                 {
@@ -32,8 +41,9 @@ namespace DBADashGUI.CustomReports
                     new() { ParamName = "@DatabaseID", ParamType = "INT" },
                     new() { ParamName = "@object_id", ParamType = "INT" }
                 }
-            }
-        };
+            };
+            return report;
+        }
 
         /// <summary>The result's columns - shared with the Table Size History report, which returns the same result second</summary>
         public static CustomReportResult Result() => new()
@@ -97,7 +107,10 @@ namespace DBADashGUI.CustomReports
                 ["Replicas"] = new ColumnMetadata { DisplayIndex = 29, Visible = false, Description = "Availability group replicas of the database - 1 if it isn't in one." },
                 ["ReplicasCollected"] = new ColumnMetadata { DisplayIndex = 30, Alias = "Replicas Collected", Visible = false, Description = "Replicas whose usage is collected.  Reads on the others aren't known." },
                 ["FirstSeen"] = new ColumnMetadata { DisplayIndex = 31, Alias = "First Seen", Description = "When the IndexDefinitions collection first saw the index.  UTC." },
-                ["DefinitionsCollected"] = new ColumnMetadata { DisplayIndex = 32, Alias = "Definitions Collected", Description = "When the sizes and definitions were last known to be current.  UTC." }
+                ["DefinitionsCollected"] = new ColumnMetadata { DisplayIndex = 32, Alias = "Definitions Collected", Description = "When the sizes and definitions were last known to be current.  UTC." },
+                // The table's names apart, for the script beside the grid: a name can hold a dot
+                ["SchemaName"] = new ColumnMetadata { Visible = false },
+                ["ObjectName"] = new ColumnMetadata { Visible = false }
             }
         };
     }

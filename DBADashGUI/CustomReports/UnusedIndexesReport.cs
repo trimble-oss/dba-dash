@@ -44,8 +44,8 @@ namespace DBADashGUI.CustomReports
                         {
                             DisplayIndex = 3,
                             Alias = "Table",
-                            Description = "Click for the table's definition, with all its indexes: from the latest schema snapshot, or from the instance where there is none and messaging is enabled.",
-                            Link = new TableDefinitionLinkColumnInfo()
+                            Description = "Click for the table's indexes in a panel below - their sizes and usage, with the table's script beside them, from its latest schema snapshot or the instance where there is none and messaging is enabled.  Ctrl+click opens them in a window.",
+                            Link = new TableIndexesLinkColumnInfo()
                         },
                         ["Kind"] = new ColumnMetadata
                         {

@@ -157,7 +157,11 @@ SELECT M.InstanceID,
                             N';'),
        M.FirstSeen,
        M.FirstCollected,
-       M.LastCollected
+       M.LastCollected,
+       /*  The table among the IndexDefinitions collection's, for the Table link's indexes - by name, as the suggestion has
+           no object_id, and by its exact case, as a case-sensitive database can have another that differs only in that.
+           None where the collection doesn't have it. */
+       T.object_id
 FROM #Suggestion M
 JOIN dbo.Instances I ON I.InstanceID = M.InstanceID
 LEFT JOIN dbo.Databases D ON D.DatabaseID = M.DatabaseID
@@ -179,6 +183,14 @@ OUTER APPLY (SELECT Queries = NULLIF(COUNT(*), 0)
              FROM dbo.MissingIndexQueries MQ
              WHERE MQ.InstanceID = M.InstanceID
              AND MQ.MissingIndexID = M.MissingIndexID) Q
+OUTER APPLY (SELECT TOP (1) ID.object_id
+             FROM dbo.IndexDefinitions ID
+             WHERE ID.InstanceID = M.InstanceID
+             AND ID.DatabaseID = M.DatabaseID
+             AND ID.SchemaName = M.SchemaName
+             AND ID.ObjectName = M.TableName
+             AND ID.SchemaName COLLATE Latin1_General_BIN2 = M.SchemaName COLLATE Latin1_General_BIN2
+             AND ID.ObjectName COLLATE Latin1_General_BIN2 = M.TableName COLLATE Latin1_General_BIN2) T
 /*  Not CONCAT_WS, which the repository's oldest supported version lacks.  NVARCHAR(MAX), as are the pieces of CreateIndex:
     with only bounded inputs, + and CONCAT stop at 4,000 characters, and two column lists can be longer */
 CROSS APPLY (SELECT KeyColumns = ISNULL(CONVERT(NVARCHAR(MAX), M.EqualityColumns), N'')

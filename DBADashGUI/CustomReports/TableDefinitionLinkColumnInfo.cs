@@ -1,10 +1,6 @@
 using DBADash.QueryPlan.Model;
 using DBADashGUI.Viewers;
 using System;
-using System.Data;
-using System.Globalization;
-using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -12,9 +8,9 @@ namespace DBADashGUI.CustomReports
 {
     /// <summary>
     /// A table name that opens the table's script - with its indexes, constraints and triggers - read as the plan viewer's
-    /// Tables tab reads it: the latest schema snapshot, or the instance through the DBA Dash service where there is none.
+    /// Tables tab reads it: the latest schema snapshot, or the instance through the DBA Dash service where there is none or it is old.
     /// That can take a moment, so the viewer opens at once under a note that the definition is being read, and the script
-    /// replaces it when it's in.
+    /// replaces it when it's in.  Its toolbar says how current the script is and can get it from the instance (<see cref="TableScriptLoader"/>).
     /// </summary>
     public class TableDefinitionLinkColumnInfo : LinkColumnInfo
     {
@@ -35,7 +31,7 @@ namespace DBADashGUI.CustomReports
             CodeViewer viewer;
             try
             {
-                viewer = CommonShared.ShowCodeViewer($"/* Reading the definition of {Commented(name)} - it appears here when it's in. */\n", "Table - " + name);
+                viewer = CommonShared.ShowCodeViewer(PendingScript(name), "Table - " + name);
             }
             catch (Exception ex)
             {
@@ -43,47 +39,23 @@ namespace DBADashGUI.CustomReports
                 return;
             }
 
-            _ = ShowAsync(viewer, instanceId, new ObjectScriptRequest(database, schema, table));
+            var request = new ObjectScriptRequest(database, schema, table);
+            _ = new TableScriptLoader(viewer.ToolBar, script => viewer.Code = script)
+                .LoadAsync(fromInstance => ScriptAsync(instanceId, request, fromInstance), PendingScript(name));
         }
 
-        /// <summary>Reads the definition and puts it in the viewer - unless the reader has closed it meanwhile.</summary>
-        private static async Task ShowAsync(CodeViewer viewer, int instanceId, ObjectScriptRequest request)
+        /// <summary>What to show while the definition of <paramref name="name"/> (schema.table) is read.</summary>
+        internal static string PendingScript(string name) => $"/* Reading the definition of {Commented(name)} - it appears here when it's in. */\n";
+
+        /// <summary>The table's script, or a comment saying why there is none.</summary>
+        /// <param name="fromInstance">True to script it from the instance, however new the schema snapshot is.</param>
+        internal static async Task<TableScript> ScriptAsync(int instanceId, ObjectScriptRequest request, bool fromInstance)
         {
-            string script;
-            try
-            {
-                var context = CommonData.Instances?.Rows.Cast<DataRow>().Any(r => r.Field<int>("InstanceID") == instanceId) == true
-                    ? CommonData.GetDBADashContext(instanceId)
-                    : null;
-                if (RepositoryObjectScriptSource.Create(context) is not { } definitions)
-                {
-                    script = $"/* {Commented(request.ToString())} can't be scripted: its instance is no longer listed. */\n";
-                }
-                else
-                {
-                    var result = await definitions.GetAsync(request, false, CancellationToken.None);
-                    script = string.IsNullOrWhiteSpace(result.Ddl)
-                        ? $"/* {Commented(result.Message ?? $"{request} couldn't be scripted.")} */\n"
-                        : $"/* From {Commented(Describe(result))}. */\n" + PlanScripts.TableDefinition(result.Ddl, request.Database);
-                }
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Information(ex, "Definition of {Table} couldn't be read", request.Name);
-                script = $"/* {Commented(request.ToString())} couldn't be scripted: {Commented(ex.Message)} */\n";
-            }
-
-            if (viewer.IsDisposed) return;
-            viewer.Code = script;
+            var definition = await TableDefinitionRead.GetAsync(instanceId, request, fromInstance);
+            return new TableScript(definition.HasDefinition
+                ? $"/* From {Commented(definition.Source)}. */\n" + PlanScripts.TableDefinition(definition.Result.Ddl, request.Database)
+                : $"/* {Commented(request.ToString())} can't be scripted.  {Commented(definition.Missing)} */\n", definition);
         }
-
-        /// <summary>"the schema snapshot taken 2026-12-01 06:00", "SQL01 just now".</summary>
-        private static string Describe(ObjectScriptResult result) =>
-            result.Origin == ObjectScriptOrigin.Instance
-                ? (result.SourceDescription ?? "the instance") + " just now"
-                : result.SnapshotValidated is { } taken
-                    ? "the schema snapshot taken " + taken.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
-                    : "the latest schema snapshot";
 
         /// <summary>Text for a block comment, which it can't end or nest.</summary>
         private static string Commented(string text) => text.Replace("*/", "* /").Replace("/*", "/ *");

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,8 +20,8 @@ namespace DBADashGUI.Viewers
 
         /// <summary>
         /// The object's definition.  With <paramref name="fromInstance"/> false the source answers the quickest way it
-        /// can - a schema snapshot, where it has one - and goes to the instance itself when it has nothing else.  True
-        /// asks the instance for its current definition.  Throws, with a message for the reader, when it can't be had.
+        /// can - a schema snapshot, where it has one - and goes to the instance itself when it has nothing else, or only
+        /// an old snapshot (<see cref="SnapshotRefresh"/>).  True asks the instance for its current definition.  Throws, with a message for the reader, when it can't be had.
         /// </summary>
         Task<ObjectScriptResult> GetAsync(ObjectScriptRequest request, bool fromInstance, CancellationToken cancellationToken);
     }
@@ -41,7 +42,7 @@ namespace DBADashGUI.Viewers
     }
 
     /// <summary>What <see cref="IObjectScriptSource.GetAsync"/> found.</summary>
-    public sealed class ObjectScriptResult
+    public sealed record ObjectScriptResult
     {
         /// <summary>The definition, or null when there is no such object - <see cref="Message"/> says why.</summary>
         public string Ddl { get; init; }
@@ -57,6 +58,15 @@ namespace DBADashGUI.Viewers
         /// </summary>
         public DateTime? SnapshotValidated { get; init; }
 
+        /// <summary>For a snapshot, how long ago <see cref="SnapshotValidated"/> was when it was read.</summary>
+        public TimeSpan? SnapshotAge { get; init; }
+
+        /// <summary>True for a definition from a snapshot old enough to warn about - see <see cref="SnapshotRefresh.WarnAfter"/>.</summary>
+        public bool IsOldSnapshot => Ddl != null && Origin == ObjectScriptOrigin.Snapshot && SnapshotAge > SnapshotRefresh.WarnAfter;
+
+        /// <summary>True when the reader needs warning: there is no definition, or it is from an old snapshot.</summary>
+        public bool NeedsWarning => Ddl == null || IsOldSnapshot;
+
         /// <summary>For a snapshot, when it first saw this definition, in the host's time zone.</summary>
         public DateTime? DefinitionSince { get; init; }
 
@@ -68,5 +78,29 @@ namespace DBADashGUI.Viewers
 
         /// <summary>When it was fetched, local time.</summary>
         public DateTime Retrieved { get; init; } = DateTime.Now;
+
+        /// <summary>Where the definition came from and how current it is, for the reader - or why there is none.</summary>
+        public string Describe()
+        {
+            if (Ddl == null) return Message ?? "No definition was found.";
+
+            var type = string.IsNullOrEmpty(TypeDescription) ? string.Empty : TypeDescription + " ";
+            string from;
+            if (Origin == ObjectScriptOrigin.Snapshot)
+            {
+                from = SnapshotValidated is { } validated
+                    ? $"{type}from the schema snapshot taken {validated.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)}"
+                    : $"{type}from a schema snapshot";
+                if (IsOldSnapshot) from += $" ({SnapshotRefresh.Age(SnapshotAge!.Value)} old - it can have changed since)";
+                else if (DefinitionSince is { } since) from += $", unchanged since {since.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)}";
+            }
+            else
+            {
+                from = $"{type}scripted from {SourceDescription ?? "the instance"} at {Retrieved.ToString("HH:mm:ss", CultureInfo.CurrentCulture)}";
+            }
+
+            from = char.ToUpper(from[0], CultureInfo.CurrentCulture) + from[1..];
+            return Message == null ? from : Message + "  " + from;
+        }
     }
 }

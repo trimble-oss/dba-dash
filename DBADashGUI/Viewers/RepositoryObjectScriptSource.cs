@@ -3,6 +3,7 @@ using DBADash.Messaging;
 using DBADashGUI.Messaging;
 using Microsoft.Data.SqlClient;
 using System;
+using System.Collections.Concurrent;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,11 +15,20 @@ namespace DBADashGUI.Viewers
     /// repository (dbo.SchemaSnapshotObject_Get), and the instance as it is now through the DBA Dash service
     /// (<see cref="ObjectScriptMessage"/>) where messaging is enabled.  Without being asked for the instance, a snapshot
     /// is shown when there is one - it is instant and needs no messaging - and the instance is asked only when there
-    /// isn't.
+    /// isn't, or it is over a week old (<see cref="SnapshotRefresh"/>).
     /// </summary>
     internal sealed class RepositoryObjectScriptSource : IObjectScriptSource
     {
         private readonly DBADashContext _context;
+
+        /// <summary>
+        /// When an instance last left an automatic refresh unanswered (UTC), so that each table opened from it doesn't wait
+        /// in turn: a service that is down is down for all of them.  The reader asking for the instance always asks.
+        /// </summary>
+        private static readonly ConcurrentDictionary<int, DateTime> Unanswered = new();
+
+        /// <summary>How long to leave an instance that didn't answer before refreshing from it automatically again.</summary>
+        private static readonly TimeSpan RetryUnansweredAfter = TimeSpan.FromMinutes(10);
 
         private RepositoryObjectScriptSource(DBADashContext context)
         {
@@ -36,10 +46,35 @@ namespace DBADashGUI.Viewers
             if (fromInstance) return await FromInstanceAsync(request, null, cancellationToken);
 
             var snapshot = await FromSnapshotAsync(request, cancellationToken);
-            if (snapshot.Ddl != null || !CanScriptFromInstance) return snapshot;
+            if (!CanScriptFromInstance) return snapshot;
+            if (snapshot.Ddl != null)
+            {
+                return await SnapshotRefresh.RefreshIfOldAsync(snapshot, token => RefreshAsync(request, token, cancellationToken), cancellationToken);
+            }
 
             // Nothing in the snapshots: the instance is the only place left to look, and the reader would ask for it next.
             return await FromInstanceAsync(request, snapshot.Message, cancellationToken);
+        }
+
+        /// <summary>Asks the instance for a definition the reader hasn't, to replace an old snapshot - unless it lately didn't answer.</summary>
+        /// <param name="limit">Cancelled when the time allowed for it is up.</param>
+        /// <param name="cancellationToken">Cancelled when the reader has moved on, which says nothing of the instance.</param>
+        private async Task<ObjectScriptResult> RefreshAsync(ObjectScriptRequest request, CancellationToken limit, CancellationToken cancellationToken)
+        {
+            if (Unanswered.TryGetValue(_context.InstanceID, out var asked) && DateTime.UtcNow - asked < RetryUnansweredAfter)
+            {
+                throw new InvalidOperationException($"There was no answer when it was last asked, at {asked.ToAppTimeZone():HH:mm}.");
+            }
+
+            try
+            {
+                return await FromInstanceAsync(request, null, limit);
+            }
+            catch (Exception) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                Unanswered[_context.InstanceID] = DateTime.UtcNow;
+                throw;
+            }
         }
 
         private async Task<ObjectScriptResult> FromSnapshotAsync(ObjectScriptRequest request, CancellationToken cancellationToken)
@@ -66,7 +101,8 @@ namespace DBADashGUI.Viewers
                 };
             }
 
-            var validated = ((DateTime)reader["LastValidated"]).ToAppTimeZone();
+            var validatedUtc = (DateTime)reader["LastValidated"];
+            var validated = validatedUtc.ToAppTimeZone();
             if (reader["DDL"] is not byte[] ddl)
             {
                 return new ObjectScriptResult
@@ -83,6 +119,7 @@ namespace DBADashGUI.Viewers
                 Ddl = SMOBaseClass.Unzip(ddl),
                 TypeDescription = reader["TypeDescription"] as string,
                 SnapshotValidated = validated,
+                SnapshotAge = DateTime.UtcNow - validatedUtc,
                 DefinitionSince = reader["SnapshotValidFrom"] is DateTime since ? since.ToAppTimeZone() : null
             };
         }
@@ -113,6 +150,8 @@ namespace DBADashGUI.Viewers
             {
                 throw new InvalidOperationException(lastFailure ?? outcome.Error);
             }
+
+            Unanswered.TryRemove(_context.InstanceID, out _);
 
             var table = outcome.Data is { Tables.Count: > 0 } ? outcome.Data.Tables[0] : null;
             var row = table is { Rows.Count: > 0 } ? table.Rows[0] : null;

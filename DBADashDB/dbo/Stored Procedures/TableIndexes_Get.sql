@@ -128,7 +128,10 @@ SELECT I.InstanceID,
        HintedQueries = NULLIF(PU.HintedQueries, 0),
        PU.LastHintedRun,
        I.FirstSeen,
-       DefinitionsCollected = DD.CollectedDate
+       DefinitionsCollected = DD.CollectedDate,
+       /* The names apart, for the table's script beside the grid: a name can hold a dot */
+       I.SchemaName,
+       I.ObjectName
 FROM dbo.IndexDefinitions I
 JOIN dbo.IndexDefinitionDatabases DD ON DD.InstanceID = I.InstanceID AND DD.DatabaseID = I.DatabaseID
 JOIN dbo.Instances Inst ON Inst.InstanceID = I.InstanceID

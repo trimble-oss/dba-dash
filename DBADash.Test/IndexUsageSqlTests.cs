@@ -372,6 +372,7 @@ SELECT InstanceID, DatabaseID, @Group, 0, NEWID(), 0 FROM dbo.Databases WHERE In
             var databaseID = (int)Scalar("SELECT DatabaseID FROM dbo.Databases WHERE InstanceID=@InstanceID", primary)!;
             var table = TableIndexes(primary, databaseID, (int)unused["object_id"]);
             Assert.IsTrue(table.All(r => (int)r["Replicas"] == 2 && (int)r["ReplicasCollected"] == 1));
+            Assert.IsTrue(table.All(r => (string)r["SchemaName"] == "dbo" && (string)r["ObjectName"] == "T2"), "The names apart, for the table's script");
         }
 
         [TestMethod]
