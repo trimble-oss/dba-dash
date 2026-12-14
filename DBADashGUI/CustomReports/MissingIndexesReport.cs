@@ -49,8 +49,8 @@ namespace DBADashGUI.CustomReports
                         {
                             DisplayIndex = 3,
                             Alias = "Table",
-                            Link = new MissingIndexScriptLinkColumnInfo { IncludeDefinition = true, ImpactColumn = "AvgImpact" },
-                            Description = "Click for the table's definition - from its latest schema snapshot, or the instance - with its suggestions in this list after it, in comments, checked against its indexes: as the plan viewer's Tables tab shows a table."
+                            Link = new TableIndexesLinkColumnInfo { WithMissingIndexes = true },
+                            Description = "Click for the table's indexes in a panel below - their sizes and usage, with the table's script beside them, from its latest schema snapshot or the instance - and its suggestions in this list after the script, in comments, checked against its indexes.  Ctrl+click opens them in a window.  Where the IndexDefinitions collection doesn't have the table, the script opens alone."
                         },
                         ["EqualityColumns"] = new ColumnMetadata
                         {
@@ -180,7 +180,8 @@ namespace DBADashGUI.CustomReports
                             Description = "When DBA Dash first saw the suggestion - from the DMVs, or a captured plan that wanted it."
                         },
                         ["FirstCollected"] = new ColumnMetadata { DisplayIndex = 24, Alias = "First Collected", Description = "When the MissingIndexes collection first read the suggestion." },
-                        ["LastCollected"] = new ColumnMetadata { DisplayIndex = 25, Alias = "Last Collected", Description = "The latest collection the suggestion was in." }
+                        ["LastCollected"] = new ColumnMetadata { DisplayIndex = 25, Alias = "Last Collected", Description = "The latest collection the suggestion was in." },
+                        ["object_id"] = new ColumnMetadata { Visible = false }
                     }
                 },
                 [1] = new CustomReportResult

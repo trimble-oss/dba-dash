@@ -178,7 +178,12 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
         }
 
         /// <summary>A missing index suggestion on T1 - none of its uses, then <paramref name="seeks"/> an hour later</summary>
-        private static async Task ImportMissingAsync(int instanceID, long seeks, double impact, string includedColumns = "[b]")
+        private static Task ImportMissingAsync(int instanceID, long seeks, double impact, string includedColumns = "[b]") =>
+            ImportSuggestionsAsync(instanceID, seeks, impact, ("T1", "[f]", null, includedColumns));
+
+        /// <summary>Missing index suggestions on these tables - none of their uses, then <paramref name="seeks"/> an hour later</summary>
+        private static async Task ImportSuggestionsAsync(int instanceID, long seeks, double impact,
+            params (string Table, string? Equality, string? Inequality, string? Included)[] suggestions)
         {
             foreach (var (snapshot, s) in new[] { (Now.AddHours(-2), 0L), (Now.AddHours(-1), seeks) })
             {
@@ -198,7 +203,12 @@ VALUES(@InstanceID,@Name,5,GETUTCDATE(),150,0,0,0,0,0,0,0,0,0,1,0,0,1)", cn);
                 stats.Columns.Add("avg_total_user_cost", typeof(double));
                 stats.Columns.Add("avg_user_impact", typeof(double));
                 stats.Columns.Add("sqlserver_start_time", typeof(DateTime));
-                stats.Rows.Add(Target, "dbo", "T1", 1, "[f]", DBNull.Value, includedColumns, 1L, s, 0L, snapshot, DBNull.Value, 10.0, impact, Now.AddDays(-1));
+                for (var i = 0; i < suggestions.Length; i++)
+                {
+                    var (table, equality, inequality, included) = suggestions[i];
+                    stats.Rows.Add(Target, "dbo", table, i + 1, (object?)equality ?? DBNull.Value, (object?)inequality ?? DBNull.Value, (object?)included ?? DBNull.Value,
+                        1L, s, 0L, snapshot, DBNull.Value, 10.0, impact, Now.AddDays(-1));
+                }
 
                 var queries = new DataTable(MissingIndexTables.QueriesTableName);
                 queries.Columns.Add("index_handle", typeof(int));
@@ -358,6 +368,154 @@ ALTER INDEX UQ_UQ_a ON dbo.UQ DISABLE;");
             finally
             {
                 Execute(target, "DROP TABLE dbo.UQ;");
+            }
+        }
+
+        [TestMethod]
+        public async Task MissingIndexes_AreWeighedAgainstTheTablesIndexes()
+        {
+            using var target = new SqlConnection(ConnectionStringFor(Target));
+            target.Open();
+            Execute(target, @"CREATE TABLE dbo.M1(id INT NOT NULL PRIMARY KEY, a INT, b INT, c INT, d INT, e INT, g INT, h INT, i INT, j INT);
+CREATE INDEX IX_M1_a ON dbo.M1(a, g) INCLUDE (b) WITH (FILLFACTOR = 90);
+CREATE INDEX IX_M1_d ON dbo.M1(d);
+CREATE TABLE dbo.M2(id INT NOT NULL PRIMARY KEY, [we]]ird, col] INT, z INT);
+CREATE INDEX IX_M2_w ON dbo.M2([we]]ird, col]);");
+            try
+            {
+                var (instanceID, _) = AddInstance();
+                await ImportDefinitionsAsync(instanceID);
+                await ImportSuggestionsAsync(instanceID, 500, 80,
+                    ("M1", "[a]", null, "[b], [c]"),
+                    ("M1", "[a]", null, "[g]"),
+                    ("M1", "[d], [e]", null, "[h]"),
+                    ("M1", "[a], [c]", null, "[b], [g]"),
+                    ("M1", "[a], [h]", null, "[c], [i], [j]"),
+                    ("M2", "[we]]ird, col]", null, "[z]"));
+
+                var findings = Findings(instanceID).Findings;
+                var missing = findings.Where(r => (string)r["Finding"] == "Missing index").ToList();
+                DataRow On(string detail) => missing.Single(r => ((string)r["Detail"]).StartsWith(detail + ":", StringComparison.Ordinal));
+                string Create(string name, string columns) => $"USE [{Target}];\r\nCREATE NONCLUSTERED INDEX [{name}] ON [dbo].[M1] {columns};";
+
+                // Leading on the same column: the existing index with the column it lacks included, rather than another index.
+                // The script is the suggestion's own - the report's link re-creates the index, from its full definition.
+                var widen = On("On [a] INCLUDE ([b], [c])");
+                Assert.AreEqual((byte)2, widen["Priority"]);
+                StringAssert.EndsWith((string)widen["Detail"], " - or add [c] to IX_M1_a");
+                StringAssert.Contains((string)widen["Advice"], "IX_M1_a ([a], [g]) INCLUDE ([b]) already seeks on these columns and lacks only [c]: adding it as an included column");
+                Assert.AreEqual(Create("IX_M1_a", "([a]) INCLUDE ([b], [c])"), widen["Script"]);
+                StringAssert.Contains((string)widen["Advice"], "already has an index named IX_M1_a", "The suggestion's script would fail");
+
+                // The suggestion, for the link
+                Assert.AreEqual("dbo", widen["SchemaName"]);
+                Assert.AreEqual("M1", widen["ObjectName"]);
+                Assert.AreEqual("[a]", widen["EqualityColumns"]);
+                Assert.AreEqual(DBNull.Value, widen["InequalityColumns"]);
+                Assert.AreEqual("[b], [c]", widen["IncludedColumns"]);
+                Assert.AreEqual(80.0, (double)widen["AvgImpact"], 0.001);
+                Assert.IsTrue(findings.Where(r => (string)r["Finding"] != "Missing index")
+                    .All(r => r["EqualityColumns"] == DBNull.Value && r["InequalityColumns"] == DBNull.Value), "Only a suggestion has them - how the link tells them apart");
+
+                var covered = On("On [a] INCLUDE ([g])");
+                Assert.AreEqual((byte)3, covered["Priority"], "Covered already: nothing to do");
+                StringAssert.EndsWith((string)covered["Detail"], " - already covered by IX_M1_a");
+                Assert.AreEqual(DBNull.Value, covered["Script"], "No index to add");
+                Assert.IsFalse(((string)covered["Advice"]).Contains("rename it"), "No script to rename in");
+
+                var replace = On("On [d], [e] INCLUDE ([h])");
+                StringAssert.EndsWith((string)replace["Detail"], " - or re-create IX_M1_d with a wider key");
+                StringAssert.Contains((string)replace["Advice"], "re-created as ([d], [e]) with the included columns of both");
+                Assert.AreEqual(Create("IX_M1_d_e", "([d], [e]) INCLUDE ([h])"), replace["Script"]);
+
+                var compromise = On("On [a], [c] INCLUDE ([b], [g])");
+                StringAssert.EndsWith((string)compromise["Detail"], " - or, as a compromise, add [c] to IX_M1_a");
+                StringAssert.Contains((string)compromise["Advice"], "seeks on [a] and holds every other column this suggestion wants but [c]");
+                StringAssert.Contains((string)compromise["Advice"], "ahead of [g]", "Why seeking on [c] too needs another index");
+
+                var overlap = On("On [a], [h] INCLUDE ([c], [i], [j])");
+                StringAssert.EndsWith((string)overlap["Detail"], " - overlaps IX_M1_a");
+                StringAssert.Contains((string)overlap["Advice"], "starts with 1 of this suggestion's 2 equality columns");
+                Assert.IsFalse(((string)overlap["Advice"]).Contains("rename it"), "IX_M1_a_h isn't taken");
+
+                var weird = On("On [we]]ird, col] INCLUDE ([z])");
+                StringAssert.EndsWith((string)weird["Detail"], " - or add [z] to IX_M2_w", "A name with ] and a comma in it is one column");
+                StringAssert.Contains((string)weird["Advice"], "IX_M2_w ([we]]ird, col]) already seeks on these columns and lacks only [z]");
+            }
+            finally
+            {
+                Execute(target, "DROP TABLE dbo.M1; DROP TABLE dbo.M2;");
+            }
+        }
+
+        [TestMethod]
+        public async Task MissingIndexes_AreWeighedAgainstAnEnabledIndex_BeforeADisabledOneThatServesAsWell()
+        {
+            using var target = new SqlConnection(ConnectionStringFor(Target));
+            target.Open();
+            // The disabled one first by name in each pair
+            Execute(target, @"CREATE TABLE dbo.M3(id INT NOT NULL PRIMARY KEY, a INT, b INT, c INT, d INT);
+CREATE INDEX IX_M3_1 ON dbo.M3(a) INCLUDE (b);
+CREATE INDEX IX_M3_2 ON dbo.M3(a) INCLUDE (b);
+CREATE INDEX IX_M3_3 ON dbo.M3(d);
+ALTER INDEX IX_M3_1 ON dbo.M3 DISABLE;
+ALTER INDEX IX_M3_3 ON dbo.M3 DISABLE;");
+            try
+            {
+                var (instanceID, _) = AddInstance();
+                await ImportDefinitionsAsync(instanceID);
+                await ImportSuggestionsAsync(instanceID, 500, 80,
+                    ("M3", "[a]", null, "[b]"),
+                    ("M3", "[a]", null, "[b], [c]"),
+                    ("M3", "[d]", null, null));
+
+                var missing = Findings(instanceID).Findings.Where(r => (string)r["Finding"] == "Missing index").ToList();
+                DataRow On(string detail) => missing.Single(r => ((string)r["Detail"]).StartsWith(detail + ":", StringComparison.Ordinal));
+
+                var covered = On("On [a] INCLUDE ([b])");
+                StringAssert.EndsWith((string)covered["Detail"], " - already covered by IX_M3_2");
+                Assert.AreEqual((byte)3, covered["Priority"]);
+                StringAssert.EndsWith((string)On("On [a] INCLUDE ([b], [c])")["Detail"], " - or add [c] to IX_M3_2");
+
+                var disabled = On("On [d]");
+                StringAssert.EndsWith((string)disabled["Detail"], " - IX_M3_3 would cover it, but is disabled", "No enabled one to prefer");
+                Assert.AreEqual((byte)2, disabled["Priority"]);
+            }
+            finally
+            {
+                Execute(target, "DROP TABLE dbo.M3;");
+            }
+        }
+
+        [TestMethod]
+        public async Task MissingIndexes_OnACaseSensitiveDatabase_TellNamesApartByCase()
+        {
+            using var target = new SqlConnection(ConnectionStringFor(Target));
+            target.Open();
+            Execute(target, "CREATE TABLE dbo.M4(id INT NOT NULL PRIMARY KEY, a INT, b INT); CREATE INDEX IX_M4_a ON dbo.M4(a) INCLUDE (b);");
+            try
+            {
+                var (instanceID, _) = AddInstance();
+                await ImportDefinitionsAsync(instanceID);
+                // As for a table with both a and A, beside a table m4 - the target isn't case-sensitive, so it can't have them
+                await ImportSuggestionsAsync(instanceID, 500, 80,
+                    ("M4", "[A]", null, "[b]"),
+                    ("M4", "[a]", null, "[b], [A]"),
+                    ("m4", "[a]", null, "[c]"));
+
+                var missing = Findings(instanceID).Findings.Where(r => (string)r["Finding"] == "Missing index").ToList();
+                DataRow On(string detail) => missing.Single(r => ((string)r["Detail"]).StartsWith(detail + ":", StringComparison.Ordinal));
+
+                var other = On("On [A] INCLUDE ([b])");
+                Assert.AreEqual((byte)2, other["Priority"], "IX_M4_a is on a, not A");
+                StringAssert.Contains((string)other["Advice"], "None of them is close to it.");
+                Assert.AreNotEqual(DBNull.Value, other["Script"]);
+                StringAssert.EndsWith((string)On("On [a] INCLUDE ([b], [A])")["Detail"], " - or add [A] to IX_M4_a");
+                Assert.AreEqual(DBNull.Value, On("On [a] INCLUDE ([c])")["object_id"], "Another table, whose indexes aren't collected");
+            }
+            finally
+            {
+                Execute(target, "DROP TABLE dbo.M4;");
             }
         }
 

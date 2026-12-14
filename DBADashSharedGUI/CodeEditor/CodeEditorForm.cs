@@ -184,6 +184,11 @@ namespace DBADashGUI.SchemaCompare
             };
         }
 
+        /// <summary>The form's toolbar, for a caller with something of its own to add to it - how to refresh the text, say.</summary>
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public ToolStrip ToolBar => toolStrip1;
+
         private async void InitializeAsync()
         {
             isWebViewInit = true;

@@ -557,31 +557,36 @@ namespace DBADashGUI.CustomReports
         private SplitContainer splitChildReport;
         private CustomReportView childReportView;
         private CustomReportView parentReportView;
+        private ChildReportFrame childFrame;
 
         public void ShowChildReport(CustomReport report, DBADashContext newContext, List<CustomSqlParameter> customParams, Dictionary<int, string> filters, string title = null)
         {
             EnsureChildSplitContainer();
 
-            if (childReportView != null && report.ViewType != null && !report.ViewType.IsAssignableFrom(childReportView.GetType()))
+            // The report's own view, not one derived from it: a plain report in another's view would get its extras too - the
+            // script beside Table Indexes' grid
+            var viewType = report.ViewType ?? typeof(CustomReportView);
+            if (childReportView != null && childReportView.GetType() != viewType)
             {
                 HideChildReport();
             }
 
             if (childReportView == null)
             {
-                var viewType = report.ViewType ?? typeof(CustomReportView);
                 childReportView = (CustomReportView)Activator.CreateInstance(viewType);
                 childReportView.Dock = DockStyle.Fill;
                 childReportView.parentReportView = this;
                 childReportView.statusStrip1.Visible = false;
-                splitChildReport.Panel2.Controls.Add(childReportView);
+                childFrame = new ChildReportFrame(childReportView);
+                childFrame.MaximizeClicked += ParentChildMaximize_Click;
+                childFrame.CloseClicked += (_, _) => HideChildReport();
+                splitChildReport.Panel2.Controls.Add(childFrame);
             }
 
             childReportView.Report = report;
             childReportView.PreventReportOverwrite = true;
             childReportView.DrillDownGridFilters = filters;
-            ShowChildCloseButton();
-            SetChildPanelTitle(title ?? report.ReportName);
+            childFrame.Title = title ?? report.ReportName;
             splitChildReport.Panel2Collapsed = false;
             SetChildSplitterDistance();
             _ = childReportView.SetContext(newContext, customParams);
@@ -590,76 +595,31 @@ namespace DBADashGUI.CustomReports
         public void HideChildReport()
         {
             if (splitChildReport == null) return;
-            HideChildCloseButton();
             splitChildReport.Panel1Collapsed = false;
             splitChildReport.Panel2Collapsed = true;
-            if (childReportView != null)
+            if (childFrame != null)
             {
-                splitChildReport.Panel2.Controls.Remove(childReportView);
-                childReportView.Dispose();
+                splitChildReport.Panel2.Controls.Remove(childFrame);
+                childFrame.Dispose(); // With the child report in it
+                childFrame = null;
                 childReportView = null;
-                childTitleLabel = null;
-                childMaximizeButton = null;
             }
-        }
-
-        private ToolStripButton childMaximizeButton;
-
-        private void ShowChildCloseButton()
-        {
-            if (childReportView == null) return;
-            if (childMaximizeButton == null)
-            {
-                childMaximizeButton = new ToolStripButton("+", null, ParentChildMaximize_Click)
-                {
-                    Alignment = ToolStripItemAlignment.Right,
-                    DisplayStyle = ToolStripItemDisplayStyle.Text,
-                };
-                childReportView.ToolStrip.Items.Add(childMaximizeButton);
-            }
-            childMaximizeButton.Visible = true;
         }
 
         private void ParentChildMaximize_Click(object sender, EventArgs e)
         {
-            if (splitChildReport == null) return;
-            var btn = sender as ToolStripButton;
+            if (splitChildReport == null || childFrame == null) return;
             if (splitChildReport.Panel1Collapsed)
             {
                 splitChildReport.Panel1Collapsed = false;
                 SetChildSplitterDistance();
-                if (btn != null) btn.Text = "+";
+                childFrame.Maximized = false;
             }
             else
             {
                 splitChildReport.Panel1Collapsed = true;
-                if (btn != null) btn.Text = "-";
+                childFrame.Maximized = true;
             }
-        }
-
-        private void HideChildCloseButton()
-        {
-            if (childMaximizeButton != null)
-            {
-                childMaximizeButton.Visible = false;
-            }
-        }
-
-        private ToolStripLabel childTitleLabel;
-
-        private void SetChildPanelTitle(string title)
-        {
-            if (childReportView == null) return;
-            if (childTitleLabel == null)
-            {
-                childTitleLabel = new ToolStripLabel
-                {
-                    Alignment = ToolStripItemAlignment.Right,
-                    Font = new Font(Font.FontFamily, 9F, FontStyle.Bold),
-                };
-                childReportView.ToolStrip.Items.Add(childTitleLabel);
-            }
-            childTitleLabel.Text = title;
         }
 
         private void SetChildSplitterDistance()
@@ -694,6 +654,28 @@ namespace DBADashGUI.CustomReports
 
 
         #endregion Child report panel
+
+        #region Results side panel
+
+        private SplitContainer splitResultsSide;
+
+        /// <summary>
+        /// A panel to the right of the results, for a view that shows something beside its grids - the table's script beside
+        /// its indexes, say.  Made on first use: the results move into the left panel, the right one is the caller's.
+        /// </summary>
+        protected SplitContainer ResultsSidePanel()
+        {
+            if (splitResultsSide != null) return splitResultsSide;
+
+            splitResultsSide = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
+            var parent = splitTablesCharts.Parent;
+            parent.Controls.Remove(splitTablesCharts);
+            splitResultsSide.Panel1.Controls.Add(splitTablesCharts);
+            parent.Controls.Add(splitResultsSide);
+            return splitResultsSide;
+        }
+
+        #endregion Results side panel
 
         private void TsSinglePage_CheckedChanged(object sender, EventArgs e)
         {

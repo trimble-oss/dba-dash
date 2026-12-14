@@ -222,22 +222,9 @@ namespace DBADashGUI.CustomReports
                 {
                     DisplayIndex = 5,
                     Alias = "Table",
-                    Description = "Click to view the table's indexes, with their sizes and usage.",
-                    Link = new SystemDrillDownLinkColumnInfo
-                    {
-                        ReportFactory = () => TableIndexesReport.Instance,
-                        DrillDownMode = DrillDownMode.ChildPanel,
-                        ColumnToParameterMap = new Dictionary<string, string>
-                        {
-                            { "@InstanceID", "InstanceID" },
-                            { "@DatabaseID", "DatabaseID" },
-                            { "@object_id", "object_id" }
-                        },
-                        // A missing index's table is found among the collected index definitions - none where IndexDefinitions isn't collected
-                        RequiredColumns = ["object_id"],
-                        RequiredColumnsMessage = "The table's indexes aren't known: enable the IndexDefinitions collection for this instance to list them.",
-                        ChildPanelTitle = "{Instance} | {Database} | {TableName}"
-                    }
+                    Description = "Click for the table's indexes in a panel below - their sizes and usage, with the table's script beside them, from its latest schema snapshot or the instance where there is none and messaging is enabled.  Ctrl+click opens them in a window.  A missing index's suggestions on the table follow the script, checked against its indexes; where the IndexDefinitions collection doesn't have its table, the script opens alone.",
+                    // A missing index's table is found among the collected index definitions - none where IndexDefinitions isn't collected
+                    Link = new TableIndexesLinkColumnInfo { WithMissingIndexes = true }
                 },
                 ["IndexName"] = new ColumnMetadata { DisplayIndex = 6, Alias = "Index" },
                 ["Detail"] = new ColumnMetadata { DisplayIndex = 7 },
@@ -256,9 +243,16 @@ namespace DBADashGUI.CustomReports
                 ["Script"] = new ColumnMetadata
                 {
                     DisplayIndex = 15,
-                    Description = "A script to review and run - none where it needs a closer look first, as for a unique index or one a captured query names in a hint.  Script an index before dropping it, so it can be created again.  Click to view.",
-                    Link = new TextLinkColumnInfo { TargetColumn = "Script", TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL }
-                }
+                    Description = "A script to review and run - none where it needs a closer look first, as for a unique index or one a captured query names in a hint.  Script an index before dropping it, so it can be created again.  A missing index's opens as Missing Indexes' Create Index does: checked against the table's definition, from its latest schema snapshot or the instance, and its other suggestions in this list - with the existing index changed instead, where that would do.  Click to view.",
+                    Link = new IndexFindingScriptLinkColumnInfo()
+                },
+                // A missing index's suggestion, for the Script link
+                ["SchemaName"] = new ColumnMetadata { Visible = false },
+                ["ObjectName"] = new ColumnMetadata { Visible = false },
+                ["EqualityColumns"] = new ColumnMetadata { Visible = false },
+                ["InequalityColumns"] = new ColumnMetadata { Visible = false },
+                ["IncludedColumns"] = new ColumnMetadata { Visible = false },
+                ["AvgImpact"] = new ColumnMetadata { Visible = false }
             }
         };
     }

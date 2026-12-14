@@ -648,9 +648,9 @@ namespace DBADashGUI.QueryPlans
             _fromInstance.Enabled = true;
             _fromInstance.Text = result.Origin == ObjectScriptOrigin.Instance ? "Refresh from Instance" : "Get Current from Instance";
 
-            var status = Describe(result);
-            SetStatus(status, result.Ddl == null ? DashColors.Warning : DashColors.Information);
-            _status.ToolTipText = result.Message ?? status;
+            var status = result.Describe();
+            SetStatus(status, result.NeedsWarning ? DashColors.Warning : DashColors.Information);
+            _status.ToolTipText = status;
 
             if (_pendingMissingIndexes)
             {
@@ -683,29 +683,6 @@ namespace DBADashGUI.QueryPlans
             _fromInstance.Enabled = true;
             SetStatus($"Unable to script {table.QualifiedName}: {message}", DashColors.Fail);
             _status.ToolTipText = message;
-        }
-
-        /// <summary>Where the script came from and how current it is - a snapshot can be days old.</summary>
-        private static string Describe(ObjectScriptResult result)
-        {
-            if (result.Ddl == null) return result.Message ?? "No definition was found.";
-
-            var type = string.IsNullOrEmpty(result.TypeDescription) ? string.Empty : result.TypeDescription + " ";
-            string from;
-            if (result.Origin == ObjectScriptOrigin.Snapshot)
-            {
-                from = result.SnapshotValidated is { } validated
-                    ? $"{type}from the schema snapshot taken {validated.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)}"
-                    : $"{type}from a schema snapshot";
-                if (result.DefinitionSince is { } since) from += $", unchanged since {since.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)}";
-            }
-            else
-            {
-                from = $"{type}scripted from {result.SourceDescription ?? "the instance"} at {result.Retrieved.ToString("HH:mm:ss", CultureInfo.CurrentCulture)}";
-            }
-
-            from = char.ToUpper(from[0], CultureInfo.CurrentCulture) + from[1..];
-            return result.Message == null ? from : result.Message + "  " + from;
         }
 
         private void SetStatus(string text, System.Drawing.Color color)

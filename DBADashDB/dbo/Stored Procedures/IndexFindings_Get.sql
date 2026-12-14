@@ -42,7 +42,8 @@ AS
     take on sp_BlitzIndex.  From the index collections, each optional: what one doesn't collect isn't found.
 
       From the other index reports, as they find them (each read with its first result only):
-        Missing        - dbo.MissingIndexes_Get: suggestions still made, wanted often enough by queries they would help enough
+        Missing        - dbo.MissingIndexes_Get: suggestions still made, wanted often enough by queries they would help enough,
+                         weighed against the table's indexes - one may serve it already, or with columns added
         Duplicates     - dbo.DuplicateIndexes_Get: exact duplicates, and indexes another covers
         Unused         - dbo.UnusedIndexes_Get: not read since tracked, and rarely used
       From the IndexDefinitions collection here:
@@ -82,7 +83,15 @@ CREATE TABLE #FFinding (
     Advice NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     Script NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     /* The size or benefit the findings of a priority are ordered by */
-    Rank FLOAT NOT NULL
+    Rank FLOAT NOT NULL,
+    /*  A missing index's suggestion, for the report's script link: it weighs it against the table's definition and the
+        table's other suggestions, as the Missing Indexes report's does */
+    SchemaName NVARCHAR(128) COLLATE DATABASE_DEFAULT NULL,
+    ObjectName NVARCHAR(128) COLLATE DATABASE_DEFAULT NULL,
+    EqualityColumns NVARCHAR(4000) COLLATE DATABASE_DEFAULT NULL,
+    InequalityColumns NVARCHAR(4000) COLLATE DATABASE_DEFAULT NULL,
+    IncludedColumns NVARCHAR(4000) COLLATE DATABASE_DEFAULT NULL,
+    AvgImpact FLOAT NULL
 );
 
 /* ---------------------------------------------------------------- Missing */
@@ -116,18 +125,317 @@ CREATE TABLE #FMissing (
     CreateIndex NVARCHAR(MAX) COLLATE DATABASE_DEFAULT NULL,
     FirstSeen DATETIME2 NULL,
     FirstCollected DATETIME2 NULL,
-    LastCollected DATETIME2 NULL
+    LastCollected DATETIME2 NULL,
+    object_id INT NULL
 );
 
 INSERT INTO #FMissing
 EXEC dbo.MissingIndexes_Get @InstanceIDs = @InstanceIDs, @InstanceID = @InstanceID, @DatabaseID = @DatabaseID, @StillSuggested = 1,
                             @Top = @MissingTop, @FindingsOnly = 1;
 
-INSERT INTO #FFinding (InstanceID, DatabaseID, object_id, Priority, Finding, TableName, IndexName, Detail, EstimatedBenefit, Advice, Script, Rank)
+/* The suggestions wanted often enough, with their table among the collected definitions, where it is */
+SELECT M.InstanceID,
+       M.MissingIndexID,
+       M.DatabaseID,
+       M.[Database],
+       M.TableName,
+       M.SchemaName,
+       M.ObjectName,
+       M.EqualityColumns,
+       M.InequalityColumns,
+       M.IncludedColumns,
+       M.Uses,
+       M.AvgImpact,
+       M.EstimatedBenefit,
+       M.OtherSuggestionsOnTable,
+       M.CreateIndex,
+       M.object_id
+INTO #FMissingFound
+FROM #FMissing M
+WHERE M.DatabaseID IS NOT NULL
+AND ISNULL(M.Uses, 0) >= @MissingMinUses
+AND ISNULL(M.AvgImpact, 0) >= @MissingMinImpact;
+
+/*  Each suggestion weighed against the indexes its table has, as the plan viewer weighs a plan's (TableIndexAdvisor) -
+    without the plan, so from the columns alone.  So the reader sees "add two included columns to IX_X" rather than a new
+    index that is nearly IX_X.  For the Detail, Advice and priority only: the scripts that change an existing index come
+    from TableIndexAdvisor itself, through the report's script link, which has the table's full definition - where it
+    is stored, its other suggestions, its columns' types.
+
+    The columns of each suggestion's lists: the DMV gives them as "[a], [b]", with any ] in a name doubled.  Split on the
+    "], [" between names once the doubled ] are set aside - binary, as a linguistic collation can ignore the control
+    characters that stand in for them.  Each list in its order, for the columns the advice names.
+
+    The names stay binary here and in #FMissingIxCol, to be compared exactly as TableIndexAdvisor does: on a case-sensitive
+    database a and A are two columns, whatever the repository's collation.  Both come from that database's metadata, so
+    they are in the same case where they are the same column. */
+SELECT M.InstanceID,
+       M.MissingIndexID,
+       L.Kind,
+       Seq = L.KindOrder * 10000
+             + ROW_NUMBER() OVER (PARTITION BY M.InstanceID, M.MissingIndexID, L.Kind
+                                  ORDER BY CHARINDEX(NCHAR(30) + S.value + NCHAR(30), NCHAR(30) + P.List + NCHAR(30))),
+       ColumnName = CONVERT(NVARCHAR(128), REPLACE(S.value, NCHAR(31), N']')) COLLATE Latin1_General_BIN2
+INTO #FMissingCol
+FROM #FMissingFound M
+/* E: equality, R: range (inequality), N: included */
+CROSS APPLY (VALUES ('E', 1, M.EqualityColumns), ('R', 2, M.InequalityColumns), ('N', 3, M.IncludedColumns)) L (Kind, KindOrder, Columns)
+CROSS APPLY (SELECT List = REPLACE(REPLACE(SUBSTRING(CONVERT(NVARCHAR(MAX), L.Columns) COLLATE Latin1_General_BIN2, 2, LEN(L.Columns) - 2),
+                                           N']]', NCHAR(31)), N'], [', NCHAR(30))) P
+CROSS APPLY STRING_SPLIT(P.List, NCHAR(30)) S
+WHERE M.object_id IS NOT NULL
+AND L.Columns IS NOT NULL;
+
+/* The columns of the indexes of their tables that can serve a seek: enabled or not, rowstore, not hypothetical */
+SELECT I.InstanceID,
+       I.DatabaseID,
+       I.object_id,
+       I.index_id,
+       I.type,
+       C.key_ordinal,
+       C.is_included_column,
+       C.index_column_id,
+       ColumnName = C.ColumnName COLLATE Latin1_General_BIN2,
+       C.TypeName
+INTO #FMissingIxCol
+FROM (SELECT DISTINCT InstanceID, DatabaseID, object_id FROM #FMissingFound WHERE object_id IS NOT NULL) T
+JOIN dbo.IndexDefinitions I ON I.InstanceID = T.InstanceID AND I.DatabaseID = T.DatabaseID AND I.object_id = T.object_id
+JOIN dbo.IndexDefinitionColumns C ON C.InstanceID = I.InstanceID AND C.DatabaseID = I.DatabaseID AND C.object_id = I.object_id AND C.index_id = I.index_id
+WHERE I.type IN (1, 2)
+AND I.is_hypothetical = 0
+AND I.is_memory_optimized = 0;
+
+CREATE CLUSTERED INDEX IX_FMissingIxCol ON #FMissingIxCol (InstanceID, DatabaseID, object_id, index_id);
+
+/*  Each suggestion and each index of its table: how far the index's key serves the suggestion's seek, and what it lacks.
+    Equality columns are listed in the table's column order, not by selectivity - for the query that asked, any order of
+    them seeks equally well - so a key whose leading columns are the same set, in any order, matches (EqualityMatched).
+    Full: every equality column first, then one of the range columns - the whole seek.  A nonclustered index carries
+    the clustering key, and the clustered index every column, so neither lacks what it has already. */
+SELECT M.InstanceID,
+       M.MissingIndexID,
+       I.index_id,
+       I.IndexName,
+       I.type,
+       I.is_unique,
+       I.is_primary_key,
+       IsConstraint = CAST(CASE WHEN I.is_primary_key = 1 OR I.is_unique_constraint = 1 THEN 1 ELSE 0 END AS BIT),
+       I.is_disabled,
+       I.has_filter,
+       I.KeyColumns,
+       I.KeyColumnCount,
+       Described = CONCAT(CONVERT(NVARCHAR(MAX), I.IndexName), N' (', I.KeyColumns, N')', N' INCLUDE (' + I.IncludedColumns + N')'),
+       N.EqCount,
+       N.NeedCount,
+       EqualityMatched = ISNULL(EM.FirstOther - 1, I.KeyColumnCount),
+       IsFull = CAST(CASE WHEN ISNULL(EM.FirstOther - 1, I.KeyColumnCount) = N.EqCount
+                           AND (N.RangeCount = 0
+                                OR EXISTS (SELECT 1
+                                           FROM #FMissingIxCol K
+                                           JOIN #FMissingCol R ON R.ColumnName = K.ColumnName
+                                           WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+                                           AND K.key_ordinal = N.EqCount + 1
+                                           AND R.InstanceID = M.InstanceID AND R.MissingIndexID = M.MissingIndexID AND R.Kind = 'R'))
+                          THEN 1 ELSE 0 END AS BIT),
+       Lacking = CASE WHEN I.type = 1 THEN 0 ELSE LK.Lacking END,
+       LackingList = CASE WHEN I.type = 1 THEN NULL ELSE LL.LackingList END,
+       /* The key columns it seeks on now, the one after them, and whether those it shares with the suggestion are all bits */
+       LL.LeadingList,
+       LL.NextKey,
+       LL.SharedAllBit,
+       /* Re-created to serve both: its key, then the suggestion's key columns it hasn't */
+       RK.ReplaceKeys
+INTO #FMissingVsIx
+FROM #FMissingFound M
+JOIN dbo.IndexDefinitions I ON I.InstanceID = M.InstanceID AND I.DatabaseID = M.DatabaseID AND I.object_id = M.object_id
+CROSS APPLY (SELECT EqCount = SUM(CASE WHEN C.Kind = 'E' THEN 1 ELSE 0 END),
+                    RangeCount = SUM(CASE WHEN C.Kind = 'R' THEN 1 ELSE 0 END),
+                    NeedCount = COUNT(*)
+             FROM #FMissingCol C
+             WHERE C.InstanceID = M.InstanceID AND C.MissingIndexID = M.MissingIndexID) N
+/* The first key column that isn't an equality column */
+OUTER APPLY (SELECT FirstOther = MIN(K.key_ordinal)
+             FROM #FMissingIxCol K
+             WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+             AND K.key_ordinal > 0
+             AND NOT EXISTS (SELECT 1
+                             FROM #FMissingCol E
+                             WHERE E.InstanceID = M.InstanceID AND E.MissingIndexID = M.MissingIndexID AND E.Kind = 'E'
+                             AND E.ColumnName = K.ColumnName)) EM
+/* The suggestion's columns it doesn't hold: in its key, included, or - for a nonclustered index - the clustered key */
+CROSS APPLY (SELECT Lacking = COUNT(*)
+             FROM #FMissingCol C
+             WHERE C.InstanceID = M.InstanceID AND C.MissingIndexID = M.MissingIndexID
+             AND NOT EXISTS (SELECT 1
+                             FROM #FMissingIxCol H
+                             WHERE H.InstanceID = I.InstanceID AND H.DatabaseID = I.DatabaseID AND H.object_id = I.object_id
+                             AND (H.index_id = I.index_id OR (H.type = 1 AND H.key_ordinal > 0))
+                             AND H.ColumnName = C.ColumnName)) LK
+CROSS APPLY (SELECT LackingList = STUFF((SELECT N', ' + QUOTENAME(C.ColumnName)
+                                         FROM #FMissingCol C
+                                         WHERE C.InstanceID = M.InstanceID AND C.MissingIndexID = M.MissingIndexID
+                                         AND NOT EXISTS (SELECT 1
+                                                         FROM #FMissingIxCol H
+                                                         WHERE H.InstanceID = I.InstanceID AND H.DatabaseID = I.DatabaseID AND H.object_id = I.object_id
+                                                         AND (H.index_id = I.index_id OR (H.type = 1 AND H.key_ordinal > 0))
+                                                         AND H.ColumnName = C.ColumnName)
+                                         ORDER BY C.Seq
+                                         FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, N''),
+                    LeadingList = STUFF((SELECT N', ' + QUOTENAME(K.ColumnName)
+                                         FROM #FMissingIxCol K
+                                         WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+                                         AND K.key_ordinal BETWEEN 1 AND ISNULL(EM.FirstOther - 1, I.KeyColumnCount)
+                                         ORDER BY K.key_ordinal
+                                         FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, N''),
+                    NextKey = (SELECT QUOTENAME(K.ColumnName) COLLATE DATABASE_DEFAULT
+                               FROM #FMissingIxCol K
+                               WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+                               AND K.key_ordinal = ISNULL(EM.FirstOther - 1, I.KeyColumnCount) + 1),
+                    SharedAllBit = CASE WHEN EXISTS (SELECT 1
+                                                     FROM #FMissingIxCol K
+                                                     WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+                                                     AND K.key_ordinal BETWEEN 1 AND ISNULL(EM.FirstOther - 1, I.KeyColumnCount)
+                                                     AND ISNULL(K.TypeName, N'') <> N'bit')
+                                        THEN 0 ELSE 1 END) LL
+CROSS APPLY (SELECT ReplaceKeys = I.KeyColumns
+                                  + ISNULL((SELECT N', ' + QUOTENAME(C.ColumnName)
+                                            FROM #FMissingCol C
+                                            WHERE C.InstanceID = M.InstanceID AND C.MissingIndexID = M.MissingIndexID AND C.Kind IN ('E', 'R')
+                                            AND NOT EXISTS (SELECT 1
+                                                            FROM #FMissingIxCol K
+                                                            WHERE K.InstanceID = I.InstanceID AND K.DatabaseID = I.DatabaseID AND K.object_id = I.object_id AND K.index_id = I.index_id
+                                                            AND K.key_ordinal > 0
+                                                            AND K.ColumnName = C.ColumnName)
+                                            ORDER BY C.Seq
+                                            FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), N'')) RK
+WHERE M.object_id IS NOT NULL
+AND I.type IN (1, 2)
+AND I.is_hypothetical = 0
+AND I.is_memory_optimized = 0;
+
+/*  What each index means for the suggestion, as TableIndexAdvisor finds it, by group:
+      1  It covers it already - or would but is disabled
+      2  It seeks on these columns and lacks only columns to include: widened, it serves both
+      3  Its key is the start of the suggestion's: re-created with a wider key, it serves both
+      4-6  As 1-3, but it can't be used or changed so - a filter, a constraint, a unique key
+      7  It seeks on some of the equality columns and lacks a column or two: included, it is a compromise
+      8  It shares the leading equality columns, and no more - unless only bits, and little else wanted
+    Filtered indexes are taken as not serving the suggestion: the optimizer asked for an index without the filter. */
+SELECT V.*,
+       G.Grp,
+       G.Tie,
+       G.Summary,
+       G.Text,
+       Caveats = CASE WHEN V.is_disabled = 1 OR (V.is_unique = 1 AND V.IsConstraint = 0)
+                      THEN N'  Note it is ' + CASE WHEN V.is_disabled = 1 AND V.is_unique = 1 AND V.IsConstraint = 0 THEN N'disabled and it is unique'
+                                                   WHEN V.is_disabled = 1 THEN N'disabled' ELSE N'unique' END + N'.'
+                      ELSE N'' END
+INTO #FMissingNote
+FROM #FMissingVsIx V
+CROSS APPLY (SELECT Filtered = N'it is filtered, and the optimizer asked for an index without the filter: it serves only a query that always meets the filter, with literals - a parameter can''t be matched against a filtered index unless the statement is compiled for its value (OPTION (RECOMPILE)).',
+                    Lacks = CASE WHEN V.Lacking <= 6 THEN N'only ' + V.LackingList
+                                 ELSE CONCAT(V.Lacking, N' of the ', V.NeedCount, N' columns this suggestion wants') END) W
+CROSS APPLY (
+    SELECT CASE WHEN V.has_filter = 1 THEN 4 ELSE 1 END,
+           0,
+           CASE WHEN V.has_filter = 1 THEN V.IndexName + N' would cover it, but is filtered'
+                WHEN V.is_disabled = 1 THEN V.IndexName + N' would cover it, but is disabled'
+                ELSE N'already covered by ' + V.IndexName END,
+           CASE WHEN V.type = 1 THEN N'The clustered index ' + V.IndexName + N' already seeks on these columns and holds every column'
+                ELSE V.Described + N' already seeks on these columns and holds every column wanted' END
+           + CASE WHEN V.has_filter = 1 THEN N', but ' + W.Filtered
+                  WHEN V.is_disabled = 1 THEN N', but it is disabled: rebuilding it (ALTER INDEX ... REBUILD) enables it.'
+                  ELSE N'.  Creating an index on a table clears its suggestions, so this one is probably older than the index - check it is still made, at the next missing index collection, before adding anything.' END
+    WHERE V.IsFull = 1 AND V.Lacking = 0
+    UNION ALL
+    SELECT CASE WHEN V.IsConstraint = 0 AND V.has_filter = 0 THEN 2 ELSE 5 END,
+           V.Lacking,
+           CASE WHEN V.IsConstraint = 0 AND V.has_filter = 0 THEN N'or add ' + CASE WHEN V.Lacking <= 6 THEN V.LackingList ELSE CONCAT(V.Lacking, N' columns') END + N' to ' + V.IndexName
+                WHEN V.has_filter = 1 THEN N'close to filtered ' + V.IndexName
+                ELSE N'close to ' + V.IndexName END,
+           V.Described + N' already seeks on these columns and lacks ' + W.Lacks
+           + CASE WHEN V.has_filter = 1 THEN N', but ' + W.Filtered
+                  WHEN V.IsConstraint = 1 THEN N'.  It is the index of the ' + CASE WHEN V.is_primary_key = 1 THEN N'primary key' ELSE N'unique constraint' END
+                                               + N', which can''t be re-created with included columns while the constraint uses it - the suggestion as a separate index, or the constraint dropped and added again, are the choices.'
+                  ELSE N': adding ' + CASE WHEN V.Lacking = 1 THEN N'it as an included column' ELSE N'them as included columns' END
+                       + N' covers these queries without another index to maintain.  Every query that uses it reads a wider index afterwards.' END
+    WHERE V.IsFull = 1 AND V.Lacking > 0
+    UNION ALL
+    SELECT CASE WHEN V.is_unique = 0 AND V.IsConstraint = 0 AND V.has_filter = 0 THEN 3 ELSE 6 END,
+           -V.EqualityMatched,
+           CASE WHEN V.is_unique = 0 AND V.IsConstraint = 0 AND V.has_filter = 0 THEN N'or re-create ' + V.IndexName + N' with a wider key'
+                WHEN V.has_filter = 1 THEN N'close to filtered ' + V.IndexName
+                ELSE N'close to unique ' + V.IndexName END,
+           V.Described + N' is keyed on the start of this suggestion''s key'
+           + CASE WHEN V.is_unique = 1 OR V.IsConstraint = 1 THEN N', but it is unique: more key columns would change what it enforces, so it can''t simply be widened.'
+                  WHEN V.has_filter = 1 THEN N', but ' + W.Filtered
+                  ELSE N': re-created as (' + V.ReplaceKeys + N') with the included columns of both, it still serves every query ' + V.IndexName
+                       + N' serves now - its key is the new key''s leading columns - and this one too, one index to maintain instead of two.  The key is wider, so the index is bigger.' END
+    WHERE V.IsFull = 0 AND V.EqualityMatched > 0 AND V.EqualityMatched = V.KeyColumnCount AND V.type = 2
+    UNION ALL
+    SELECT 7,
+           V.Lacking * 1000 - V.EqualityMatched,
+           N'or, as a compromise, add ' + V.LackingList + N' to ' + V.IndexName,
+           V.Described + N' seeks on ' + V.LeadingList + N' and holds every other column this suggestion wants but ' + V.LackingList + N'.  With '
+           + CASE WHEN V.Lacking = 1 THEN N'it added as an included column' ELSE N'them added as included columns' END
+           + N', it answers these queries without lookups, but still seeks only on ' + V.LeadingList
+           + N' and checks the rest row by row: worth it when few rows match that - check how many - and no new index to maintain.'
+           + CASE WHEN V.NextKey IS NOT NULL
+                  THEN N'  Seeking on the rest too needs a new index: putting them in this one''s key ahead of ' + V.NextKey
+                       + N' would change it for every query that seeks on ' + V.NextKey + N' now.'
+                  ELSE N'' END
+    WHERE V.IsFull = 0 AND V.EqualityMatched > 0 AND NOT (V.EqualityMatched = V.KeyColumnCount AND V.type = 2)
+    AND V.type = 2 AND V.IsConstraint = 0 AND V.is_disabled = 0 AND V.has_filter = 0
+    AND V.Lacking BETWEEN 1 AND CASE WHEN V.NeedCount / 3 < 2 THEN V.NeedCount / 3 ELSE 2 END
+    UNION ALL
+    SELECT 8,
+           -V.EqualityMatched,
+           N'overlaps ' + V.IndexName,
+           CONCAT(V.IndexName, N' (', V.KeyColumns, N') starts with ', V.EqualityMatched, N' of this suggestion''s ', V.EqCount,
+                  CASE WHEN V.EqCount = 1 THEN N' equality column' ELSE N' equality columns' END, N': it can seek on ',
+                  CASE WHEN V.EqualityMatched = 1 THEN N'that one' ELSE N'those' END,
+                  N', leaving the rest as residual predicates.  Before adding another index, check whether one index could serve both.')
+    WHERE V.IsFull = 0 AND V.EqualityMatched > 0 AND NOT (V.EqualityMatched = V.KeyColumnCount AND V.type = 2)
+    AND NOT (V.type = 2 AND V.IsConstraint = 0 AND V.is_disabled = 0 AND V.has_filter = 0
+             AND V.Lacking BETWEEN 1 AND CASE WHEN V.NeedCount / 3 < 2 THEN V.NeedCount / 3 ELSE 2 END)
+    AND NOT (V.SharedAllBit = 1 AND V.Lacking * 2 > V.NeedCount)
+) G (Grp, Tie, Summary, Text);
+
+/*  What is said about each suggestion.  An index that serves it - as it is, or changed by a script - is said alone.
+    Otherwise up to two: the one that looks right but can't be used or changed, the one a column or two short of
+    covering, then those that share its leading columns.  An enabled index before a disabled one that serves it as well. */
+WITH Ranked AS (
+    SELECT N.*,
+           InCategory = ROW_NUMBER() OVER (PARTITION BY N.InstanceID, N.MissingIndexID, CASE WHEN N.Grp <= 6 THEN 1 ELSE N.Grp END
+                                           ORDER BY N.Grp, N.Tie, N.is_disabled, N.IndexName)
+    FROM #FMissingNote N
+),
+Kept AS (
+    SELECT R.*,
+           Place = ROW_NUMBER() OVER (PARTITION BY R.InstanceID, R.MissingIndexID ORDER BY R.Grp, R.Tie, R.is_disabled, R.IndexName),
+           Best = MIN(R.Grp) OVER (PARTITION BY R.InstanceID, R.MissingIndexID)
+    FROM Ranked R
+    WHERE R.InCategory <= CASE WHEN R.Grp = 8 THEN 2 ELSE 1 END
+)
+SELECT K.InstanceID,
+       K.MissingIndexID,
+       K.Place,
+       K.Grp,
+       K.IndexName,
+       K.is_disabled,
+       K.Summary,
+       Text = K.Text + K.Caveats
+INTO #FMissingSaid
+FROM Kept K
+WHERE K.Place <= CASE WHEN K.Best <= 3 THEN 1 ELSE 2 END;
+
+INSERT INTO #FFinding (InstanceID, DatabaseID, object_id, Priority, Finding, TableName, IndexName, Detail, EstimatedBenefit, Advice, Script, Rank,
+                       SchemaName, ObjectName, EqualityColumns, InequalityColumns, IncludedColumns, AvgImpact)
 SELECT M.InstanceID,
        M.DatabaseID,
-       T.object_id,
-       2,
+       M.object_id,
+       /* Covered already: worth knowing, not acting on - unless the index is disabled */
+       CASE WHEN N1.Grp = 1 AND N1.is_disabled = 0 THEN 3 ELSE 2 END,
        'Missing index',
        M.TableName,
        NULL,
@@ -135,24 +443,40 @@ SELECT M.InstanceID,
        CONCAT(CONVERT(NVARCHAR(MAX), N'On '),
               ISNULL(CONVERT(NVARCHAR(MAX), M.EqualityColumns) + CASE WHEN M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END, N''), M.InequalityColumns,
               CONVERT(NVARCHAR(MAX), N' INCLUDE (') + M.IncludedColumns + N')',
-              N': wanted ', FORMAT(M.Uses, 'N0'), N' times in 7 days, ', FORMAT(M.AvgImpact, 'N0'), N'% cheaper on average'),
+              N': wanted ', FORMAT(M.Uses, 'N0'), N' times in 7 days, ', FORMAT(M.AvgImpact, 'N0'), N'% cheaper on average',
+              N' - ' + N1.Summary),
        M.EstimatedBenefit,
-       N'SQL Server''s suggestion, from the missing index DMVs.  Weigh it against the indexes the table has - one of them may need only a column added - and against its other suggestions'
+       CASE WHEN M.object_id IS NULL
+            THEN N'SQL Server''s suggestion, from the missing index DMVs.  Weigh it against the indexes the table has - one of them may need only a column added - and against its other suggestions'
+            ELSE CONCAT(CONVERT(NVARCHAR(MAX), N'SQL Server''s suggestion, from the missing index DMVs, weighed against the table''s indexes as last collected.  '),
+                        ISNULL(N1.Text + ISNULL(N'  ' + N2.Text, N''), N'None of them is close to it.'),
+                        /* Where there is a script - not where an index covers it */
+                        CASE WHEN ISNULL(N1.Grp, 0) <> 1
+                              AND EXISTS (SELECT 1
+                                          FROM dbo.IndexDefinitions I
+                                          WHERE I.InstanceID = M.InstanceID AND I.DatabaseID = M.DatabaseID AND I.object_id = M.object_id
+                                          AND I.IndexName = SN.SuggestedName)
+                             THEN N'  The table already has an index named ' + SN.SuggestedName + N', the name the suggestion''s script gives this one: rename it before creating it.' END,
+                        N'  Weigh it against the table''s other suggestions too') END
        + CASE WHEN M.OtherSuggestionsOnTable > 0 THEN N' (' + CAST(M.OtherSuggestionsOnTable AS NVARCHAR(10)) + N' more)' ELSE N'' END
        + N': one index can often serve several.  Every index added is maintained by every write to the table.',
-       M.CreateIndex,
-       ISNULL(M.EstimatedBenefit, 0)
-FROM #FMissing M
-/* The table, for its indexes - by name: the suggestion has no object_id */
-OUTER APPLY (SELECT TOP (1) I.object_id
-             FROM dbo.IndexDefinitions I
-             WHERE I.InstanceID = M.InstanceID
-             AND I.DatabaseID = M.DatabaseID
-             AND I.SchemaName = M.SchemaName
-             AND I.ObjectName = M.ObjectName) T
-WHERE M.DatabaseID IS NOT NULL
-AND ISNULL(M.Uses, 0) >= @MissingMinUses
-AND ISNULL(M.AvgImpact, 0) >= @MissingMinImpact;
+       /* The suggestion's own - none where an index covers it already.  The report's link weighs it against the table. */
+       CASE WHEN N1.Grp = 1 THEN NULL ELSE M.CreateIndex END,
+       ISNULL(M.EstimatedBenefit, 0),
+       M.SchemaName,
+       M.ObjectName,
+       M.EqualityColumns,
+       M.InequalityColumns,
+       M.IncludedColumns,
+       M.AvgImpact
+FROM #FMissingFound M
+LEFT JOIN #FMissingSaid N1 ON N1.InstanceID = M.InstanceID AND N1.MissingIndexID = M.MissingIndexID AND N1.Place = 1
+LEFT JOIN #FMissingSaid N2 ON N2.InstanceID = M.InstanceID AND N2.MissingIndexID = M.MissingIndexID AND N2.Place = 2
+/* The name the suggestion's script gives the index - as dbo.MissingIndexes_Get names it */
+CROSS APPLY (SELECT SuggestedName = LEFT(N'IX_' + M.ObjectName + N'_'
+                                         + REPLACE(REPLACE(REPLACE(ISNULL(CONVERT(NVARCHAR(MAX), M.EqualityColumns), N'')
+                                                                   + CASE WHEN M.EqualityColumns IS NOT NULL AND M.InequalityColumns IS NOT NULL THEN N', ' ELSE N'' END
+                                                                   + ISNULL(M.InequalityColumns, N''), N'[', N''), N']', N''), N', ', N'_'), 128)) SN;
 
 /* ---------------------------------------------------------------- Duplicates */
 CREATE TABLE #FDuplicate (
@@ -573,7 +897,7 @@ INSERT INTO #FKind (Finding, SortOrder, Description)
 VALUES ('Disabled clustered index', 1, N'A disabled clustered index: the table can''t be used until it is rebuilt.'),
        ('Unused index', 2, N'Not read since its usage has been tracked.  High where it is big or busy - maintained for nothing; medium where it is written, low where it isn''t.'),
        ('Duplicate index', 3, N'The same keys, filter and columns as another index on the table.  High where it is big or busy.'),
-       ('Missing index', 4, N'An index SQL Server said queries wanted, often enough and with enough benefit.'),
+       ('Missing index', 4, N'An index SQL Server said queries wanted, often enough and with enough benefit - weighed against the table''s indexes, one of which may serve it with a column or two added.'),
        ('Covered index', 5, N'Another index on the table serves every seek it does.'),
        ('Same keys as clustered', 6, N'A nonclustered index keyed as the clustered index.'),
        ('Rarely used index', 7, N'Read fewer times than the days tracked, and written more often than read.'),
@@ -622,7 +946,13 @@ SELECT TOP (@Top)
        F.WritesPerDay,
        F.EstimatedBenefit,
        F.Advice,
-       F.Script
+       F.Script,
+       F.SchemaName,
+       F.ObjectName,
+       F.EqualityColumns,
+       F.InequalityColumns,
+       F.IncludedColumns,
+       F.AvgImpact
 FROM #FFinding F
 JOIN dbo.Instances Inst ON Inst.InstanceID = F.InstanceID
 JOIN dbo.Databases D ON D.DatabaseID = F.DatabaseID
