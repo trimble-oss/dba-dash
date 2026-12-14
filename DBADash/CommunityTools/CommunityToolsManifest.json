@@ -173,7 +173,7 @@
       "DisplayName": "Ola Hallengren's SQL Server Maintenance Solution",
       "Author": "Ola Hallengren",
       "Repository": "olahallengren/sql-server-maintenance-solution",
-      "Ref": "2e384cf8e142fc4fa6fdcb70ed80ffb3210ffb6b",
+      "Ref": "268238c2add8e405256e8f93e600e15233a76207",
       "LatestRef": "branch:main",
       "License": "MIT",
       "LicenseUrl": "https://github.com/olahallengren/sql-server-maintenance-solution/blob/main/LICENSE",
@@ -191,28 +191,28 @@
           "Name": "CommandExecute",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
-          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-11-29 11:30:33", "VersionDate": "20261129113033", "Sha256": "7953561ceef7e052771379704ee0cf61a3b4667e3df4972bf45e466a87ac8e60" } ]
+          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "3a95b2646da3d9fcbe7c953be6611ebc657d54808cb541a4dadb8877111a7a10" } ]
         },
         {
           "Name": "DatabaseBackup",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-11-29 11:30:33", "VersionDate": "20261129113033", "Sha256": "80723aeba6545384fef957e344768079af0fd6c37cd74d5a16f37fc11e6d30d2" } ]
+          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "4da165a79041e0ce0e7e02e886a39a10c2a4b2c22c30a65d0562f49286702d1a" } ]
         },
         {
           "Name": "DatabaseIntegrityCheck",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-11-29 11:30:33", "VersionDate": "20261129113033", "Sha256": "f392fba3c732cf0f5276cc5284bfba7e9c75e89826cbfb95d35455b8127c681d" } ]
+          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "f22f6f6d120503aff65568752f55370a47fc04c4834d9347425ca8cd0950cefd" } ]
         },
         {
           "Name": "IndexOptimize",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-11-29 11:30:33", "VersionDate": "20261129113033", "Sha256": "866b452e8f006735fee45b58e6100620ed6f6921fadfaf9aa2d157260ba5f09d" } ]
+          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "fdfdd0a1609e7a2811354c8e4ce1d451dba98f5844c14f71711a9e4aeb8a2405" } ]
         }
       ]
     }
