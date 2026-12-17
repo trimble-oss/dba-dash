@@ -8,6 +8,9 @@ BEGIN TRAN
 DELETE Alert.NotificationChannelSchedule 
 WHERE NotificationChannelID = @NotificationChannelID
 
+DELETE Alert.NotificationChannelGroupMember
+WHERE NotificationChannelID = @NotificationChannelID
+
 DELETE Alert.NotificationChannel
 WHERE NotificationChannelID = @NotificationChannelID
 COMMIT

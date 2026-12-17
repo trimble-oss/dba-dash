@@ -544,6 +544,7 @@ INSERT INTO Alert.NotificationChannel(NotificationChannelTypeID,ChannelName,Chan
 SELECT MIN(NotificationChannelTypeID),N'Delay test',N'{}'
 FROM Alert.NotificationChannelType
 DECLARE @ChannelID INT = SCOPE_IDENTITY()
+INSERT INTO Alert.NotificationChannelGroupMember(NotificationChannelID,GroupID) VALUES(@ChannelID,0)
 INSERT INTO Alert.NotificationChannelSchedule(NotificationChannelID,AlertNotificationLevel,ApplyToTagID)
 VALUES(@ChannelID,41,-1)
 SELECT @InstanceID,@RuleID,@ChannelID",

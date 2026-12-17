@@ -12,12 +12,25 @@ namespace DBADashGUI.DBADashAlerts
     public class NotificationChannelGroupConverter : TypeConverter
     {
         private static List<NotificationChannelGroup> _groups;
+        private static string _groupsConnectionString;
 
         /// <summary>Called by AlertConfig after groups may have changed to force a fresh load next time.</summary>
         public static void Invalidate() => _groups = null;
 
-        private static List<NotificationChannelGroup> Groups
-            => _groups ??= NotificationChannelGroup.GetGroups(Common.ConnectionString);
+        /// <summary>The groups in the repository the GUI is connected to - loaded again after switching repositories, as IDs repeat across them</summary>
+        internal static List<NotificationChannelGroup> Groups
+        {
+            get
+            {
+                var connectionString = Common.ConnectionString;
+                if (_groups == null || _groupsConnectionString != connectionString)
+                {
+                    _groups = NotificationChannelGroup.GetGroups(connectionString);
+                    _groupsConnectionString = connectionString;
+                }
+                return _groups;
+            }
+        }
 
         public override bool GetStandardValuesSupported(ITypeDescriptorContext context) => true;
 

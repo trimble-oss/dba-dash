@@ -9,6 +9,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.Caching;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -75,10 +76,15 @@ namespace DBADashGUI.DBADashAlerts
         public bool AcknowledgedNotification { get; set; } = true;
 
         [JsonIgnore]
-        [DisplayName("Notification Channel Group")]
-        [Description("Assign this channel to a notification channel group. Channels in a named group only receive alerts from rules assigned to the same group. Channels with no group (default) receive alerts from rules with no group.")]
+        [DisplayName("Notification Channel Groups")]
+        [Description("The groups this channel belongs to. It receives alerts from the rules in any of them. To alert several teams, add each team's channel to a shared group and assign the rule to it.")]
         [Category("DBA Dash Notification Channel")]
-        public int GroupID { get; set; } = 0;
+        // Named by string: the picker lives in the GUI assembly (DBADash), which this assembly can't reference
+        [Editor("DBADashGUI.DBADashAlerts.NotificationChannelGroupsEditor, DBADash", "System.Drawing.Design.UITypeEditor, System.Drawing")]
+        public IReadOnlyList<int> GroupIDs { get; set; } = new[] { DefaultGroupID };
+
+        /// <summary>The group for channels and rules that haven't been assigned to another</summary>
+        public const int DefaultGroupID = 0;
 
         public const int DefaultAlertConsolidationThreshold = 5;
 
@@ -202,6 +208,22 @@ namespace DBADashGUI.DBADashAlerts
             return dt;
         }
 
+        private SqlParameter GetGroupIDsParameter()
+        {
+            var dt = new DataTable();
+            dt.Columns.Add("ID", typeof(int));
+            foreach (var groupID in (GroupIDs ?? Array.Empty<int>()).Distinct())
+            {
+                dt.Rows.Add(groupID);
+            }
+            return new SqlParameter("@GroupIDs", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = dt };
+        }
+
+        private static IReadOnlyList<int> ParseGroupIDs(string groupIDs) =>
+            string.IsNullOrEmpty(groupIDs)
+                ? new[] { DefaultGroupID }
+                : groupIDs.Split(',').Select(id => int.Parse(id, CultureInfo.InvariantCulture)).ToArray();
+
         public void Delete(string connectionString)
         {
             if (ChannelID == null)
@@ -234,7 +256,7 @@ namespace DBADashGUI.DBADashAlerts
             cmd.Parameters.AddWithValue("@NotificationChannelTypeID", NotificationChannelType);
             cmd.Parameters.AddWithValue("@ChannelDetails", GetChannelDetails());
             cmd.Parameters.AddWithValue("@AcknowledgedNotification", AcknowledgedNotification);
-            cmd.Parameters.AddWithValue("@GroupID", GroupID);
+            cmd.Parameters.Add(GetGroupIDsParameter());
             cmd.Parameters.AddWithValue("@EmailServerID", (object)EmailServerID ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
@@ -251,7 +273,7 @@ namespace DBADashGUI.DBADashAlerts
             cmd.Parameters.AddWithValue("@ChannelDetails", GetChannelDetails());
             cmd.Parameters.AddWithValue("@NotificationChannelTypeID", NotificationChannelType);
             cmd.Parameters.AddWithValue("@AcknowledgedNotification", AcknowledgedNotification);
-            cmd.Parameters.AddWithValue("@GroupID", GroupID);
+            cmd.Parameters.Add(GetGroupIDsParameter());
             cmd.Parameters.AddWithValue("@EmailServerID", (object)EmailServerID ?? DBNull.Value);
             var pChannelID = new SqlParameter("@NotificationChannelID", SqlDbType.Int)
             { Direction = ParameterDirection.Output };
@@ -307,7 +329,7 @@ namespace DBADashGUI.DBADashAlerts
                 channel.DisableTo = rdr["DisableTo"] == DBNull.Value ? null : (DateTime)rdr["DisableTo"];
                 channel.Schedules = GetSchedules(channelId, connectionString);
                 channel.AcknowledgedNotification = (bool)rdr["AcknowledgedNotification"];
-                channel.GroupID = rdr["GroupID"] == DBNull.Value ? 0 : Convert.ToInt32(rdr["GroupID"]);
+                channel.GroupIDs = ParseGroupIDs(rdr["GroupIDs"] as string);
                 channel.EmailServerID = rdr["EmailServerID"] == DBNull.Value ? null : Convert.ToInt32(rdr["EmailServerID"]);
                 if (channel is EmailNotificationChannel { EmailServerID: null } email)
                 {

@@ -41,7 +41,7 @@ namespace DBADashGUI.DBADashAlerts
 
             var tsManageGroups = new ToolStripButton("Add Group", Properties.Resources.GroupBy_16x)
             {
-                ToolTipText = "Click to add a new notification channel group. Notification channel groups allow you to target alerts to specific notification channels. After creating a group, edit your channels and rules to assign them to the group."
+                ToolTipText = "Click to add a new notification channel group. Notification channel groups allow you to target alerts to specific notification channels. After creating a group, edit your channels and rules to assign them to the group. A channel can be in several groups - to send alerts to several teams, add each team's channel to a shared group."
             };
             tsManageGroups.Click += ManageGroups_Click;
             customReportView1.ToolStrip.Items.Add(tsManageGroups);
@@ -104,10 +104,10 @@ namespace DBADashGUI.DBADashAlerts
 
         private void EditChannel(NotificationChannelBase channel)
         {
-            // Attach the group converter so the PropertyGrid shows a dropdown instead of a raw int
+            // Attach converters so the PropertyGrid shows names instead of raw IDs
             TypeDescriptor.AddProviderTransparent(
                 new PropertyConverterProvider(TypeDescriptor.GetProvider(channel),
-                    new PropertyConverter("GroupID", new NotificationChannelGroupConverter()),
+                    new PropertyConverter("GroupIDs", new NotificationChannelGroupsConverter()),
                     new PropertyConverter("EmailServerID", new EmailServerConverter())),
                 channel);
 
@@ -490,7 +490,7 @@ namespace DBADashGUI.DBADashAlerts
                         break;
 
                     case "colDelete":
-                        if (MessageBox.Show($"Delete group '{groupName}'?\nChannels and rules in this group will revert to the default group.\nActive alerts associated with the group will be closed.",
+                        if (MessageBox.Show($"Delete group '{groupName}'?\nRules in this group will revert to the default group, as will channels that aren't in another group.\nActive alerts associated with the group will be closed.",
                                 @"Delete Group", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                         group.Delete(Common.ConnectionString);
                         NotificationChannelGroupConverter.Invalidate();
@@ -913,7 +913,8 @@ namespace DBADashGUI.DBADashAlerts
                             {"LastFailure","Last Failure"},
                             {"LastFailureStatus","Last Failure Status"},
                             {"GroupID", "Group ID"},
-                            {"GroupName", "Group"},
+                            {"GroupName", "Groups"},
+                            {"GroupIDs", "Group IDs"},
                         },
                          ColumnLayout = new List<KeyValuePair<string, PersistedColumnLayout>>()
                             {
@@ -935,6 +936,7 @@ namespace DBADashGUI.DBADashAlerts
                                 new("LastFailureStatus", new PersistedColumnLayout(){Visible = false}),
                                 new("GroupID", new PersistedColumnLayout { Visible = false }),
                                 new("GroupName", new PersistedColumnLayout { Visible = true }),
+                                new("GroupIDs", new PersistedColumnLayout { Visible = false }),
                             },
                         CellHighlightingRules =
                         {

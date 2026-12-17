@@ -178,7 +178,7 @@ namespace DBADashGUI.DBADashAlerts.Rules
         [JsonIgnore]
         [DisplayName("Notification Channel Group")]
         [Category("DBA Dash Notification")]
-        [Description("Assign this rule to a notification channel group. Alerts from this rule will only be sent to channels in the same group.")]
+        [Description("Assign this rule to a notification channel group. Alerts from this rule will only be sent to channels in the same group. Channels can be in several groups, so to reach several teams use a group that contains each team's channel.")]
         public int GroupID { get; set; } = 0;
 
         public abstract (bool isValid, string message) Validate();

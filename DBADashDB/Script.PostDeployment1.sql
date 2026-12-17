@@ -2269,6 +2269,29 @@ BEGIN
 	SET IDENTITY_INSERT Alert.NotificationChannelGroup OFF
 END
 
+/* One-time: channels keep the group they had when they could only be in 1.  Script.PreDeployment1.sql saved it before the column was dropped.
+   There wasn't a foreign key on the group, so a channel in a group that doesn't exist goes in the default group.
+   Dynamic SQL: the table isn't in the model, so the script mustn't reference it directly.
+*/
+IF OBJECT_ID('Alert.NotificationChannelGroupMigration') IS NOT NULL
+BEGIN
+	EXEC sp_executesql N'
+	SET XACT_ABORT ON
+	BEGIN TRAN
+	INSERT INTO Alert.NotificationChannelGroupMember(NotificationChannelID,GroupID)
+	SELECT NC.NotificationChannelID,ISNULL(G.GroupID,0)
+	FROM Alert.NotificationChannel NC
+	JOIN Alert.NotificationChannelGroupMigration M ON M.NotificationChannelID = NC.NotificationChannelID
+	LEFT JOIN Alert.NotificationChannelGroup G ON G.GroupID = M.GroupID
+	WHERE NOT EXISTS(SELECT 1
+				FROM Alert.NotificationChannelGroupMember GM
+				WHERE GM.NotificationChannelID = NC.NotificationChannelID
+				);
+
+	DROP TABLE Alert.NotificationChannelGroupMigration;
+	COMMIT'
+END
+
 /*
 	ResourceGovernorConfiguration collection no longer run non-enterprise edition engines.
 	Remove the row from CollectionDates to prevent warnings about snapshot age for this collection
