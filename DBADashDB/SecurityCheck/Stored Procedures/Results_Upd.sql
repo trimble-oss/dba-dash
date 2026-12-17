@@ -340,7 +340,7 @@ WHERE I.IsClustered = 1
 INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
 SELECT I.InstanceID, C.CheckID, 'N/A', N'Doesn''t apply to Amazon RDS.'
 FROM #Inst I
-CROSS JOIN (VALUES(8),(12),(18),(28),(30),(44),(45),(48),(50),(51),(67)) C(CheckID)
+CROSS JOIN (VALUES(8),(12),(18),(28),(30),(44),(45),(48),(50),(51),(67),(74)) C(CheckID)
 WHERE I.IsRDS = 1
 
 /* Checks that don't apply to a managed instance (configured by Microsoft) */
@@ -607,32 +607,47 @@ WHERE C.MsdbProxiesReadable = 0
 
 /*
 	40 sysadmin & 41 securityadmin (which can grant itself anything) members.  Exclude approved administrators.
-	Built in: sa, NT SERVICE accounts, the Database Engine & Agent service accounts, ## certificate logins and rdsa on RDS.
+	Built in: sa, the NT SERVICE logins that SQL Server setup creates, ## certificate logins and rdsa on RDS.
+	The Database Engine & Agent get their access from their NT SERVICE login, whichever account they run as.  So the account itself doesn't need to
+	be a member, and is reported if it is: anything else that uses the account would have the same access.
 */
 INSERT INTO #Findings(InstanceID, CheckID, Item, Details)
 SELECT RM.InstanceID,
 	CASE RM.role_principal_id WHEN 3 THEN 40 ELSE 41 END,
 	M.name,
 	N'Member of ' + CASE RM.role_principal_id WHEN 3 THEN N'sysadmin' ELSE N'securityadmin' END + ISNULL(N' (' + M.type_desc + N')', N'') + N'.'
+		+ CASE WHEN EXISTS(	SELECT 1
+							FROM dbo.ServerServices S
+							WHERE S.InstanceID = RM.InstanceID
+							AND S.service_account = M.name
+							AND (S.servicename LIKE N'SQL Server (%' OR S.servicename LIKE N'SQL Server Agent (%')
+							)
+				THEN N'  The Database Engine or SQL Agent runs as this account, but gets its access from its NT SERVICE login.'
+				ELSE N'' END
 FROM dbo.ServerRoleMembers RM
 JOIN #Inst I ON I.InstanceID = RM.InstanceID
 JOIN dbo.ServerPrincipals M ON M.InstanceID = RM.InstanceID AND M.principal_id = RM.member_principal_id
 WHERE RM.role_principal_id IN(3, 4)
 AND ISNULL(M.sid, 0x00) <> 0x01
-AND M.name NOT LIKE N'NT SERVICE\%'
+AND M.name NOT IN(N'NT SERVICE\SQLWriter', N'NT SERVICE\Winmgmt', N'NT SERVICE\MSSQLSERVER', N'NT SERVICE\SQLSERVERAGENT')
+AND M.name NOT LIKE N'NT SERVICE\MSSQL$%' /* Named instances */
+AND M.name NOT LIKE N'NT SERVICE\SQLAgent$%'
 AND M.name NOT LIKE N'##%##'
 AND NOT (I.IsRDS = 1 AND M.name = N'rdsa')
-AND NOT EXISTS(	SELECT 1
-				FROM dbo.ServerServices S
-				WHERE S.InstanceID = RM.InstanceID
-				AND S.service_account = M.name
-				AND (S.servicename LIKE N'SQL Server (%' OR S.servicename LIKE N'SQL Server Agent (%')
-				)
 
-/* 44 Members of the msdb roles that can change SQL Agent jobs & proxies, or run every job (SQLAgentOperatorRole).  A contained AG's msdb has its own jobs. */
+/*
+	44 Members of the msdb admin roles, which can be used to elevate to sysadmin: msdb has to be TRUSTWORTHY and is normally owned by sa.  The SQL
+	Agent roles aren't included - they're for running jobs, and PolicyAdministratorRole is a member of SQLAgentOperatorRole by default.  A contained
+	AG has its own msdb.
+	74 Members of the msdb Integration Services & data collector admin roles, which can change SSIS packages that SQL Agent runs.
+	MS_DataCollectorInternalUser is a member of dc_admin by default.
+*/
 INSERT INTO #Findings(InstanceID, CheckID, Item, DatabaseName, Details)
-SELECT D.InstanceID, 44, D.name + N'.' + M.name, D.name,
-	N'Member of ' + R.name + CASE WHEN R.name = N'SQLAgentOperatorRole' THEN N' - it can start, enable and disable every job.' ELSE N'.' END
+SELECT D.InstanceID,
+	CASE WHEN R.name IN(N'db_ssisadmin', N'dc_admin') THEN 74 ELSE 44 END,
+	D.name + N'.' + M.name,
+	D.name,
+	N'Member of ' + R.name + N'.'
 FROM dbo.DatabaseRoleMembers RM
 JOIN dbo.Databases D ON D.DatabaseID = RM.DatabaseID
 JOIN #Inst I ON I.InstanceID = D.InstanceID
@@ -641,8 +656,32 @@ JOIN dbo.DatabasePrincipals M ON M.DatabaseID = RM.DatabaseID AND M.principal_id
 LEFT JOIN #ContainedAGDBs CAG ON CAG.DatabaseID = D.DatabaseID
 WHERE (D.name = N'msdb' OR CAG.SystemDB = N'msdb')
 AND D.IsActive = 1
-AND R.name IN(N'db_owner', N'db_securityadmin', N'db_ddladmin', N'db_datawriter', N'SQLAgentOperatorRole')
+AND R.name IN(N'db_owner', N'db_securityadmin', N'db_ddladmin', N'db_datawriter', N'db_ssisadmin', N'dc_admin')
 AND M.name <> N'dbo'
+AND NOT (R.name = N'dc_admin' AND M.name = N'MS_DataCollectorInternalUser')
+
+/*
+	Without access to msdb its users aren't collected, and without VIEW ANY DEFINITION only the collection's own role memberships are - so finding no
+	members isn't a pass.  A member that's seen still fails.
+*/
+INSERT INTO #NotChecked(InstanceID, CheckID, Result, Details)
+SELECT I.InstanceID,
+	CK.CheckID,
+	'Unknown',
+	CASE WHEN M.IsCollected = 0 THEN N'The collection couldn''t read the users in msdb.' ELSE N'The collection needs VIEW ANY DEFINITION to see every role member in msdb.' END
+FROM #Inst I
+CROSS JOIN (VALUES(44),(74)) CK(CheckID)
+CROSS APPLY(SELECT CASE WHEN EXISTS(SELECT 1
+									FROM dbo.Databases D
+									JOIN dbo.DatabasePrincipals DP ON DP.DatabaseID = D.DatabaseID
+									WHERE D.InstanceID = I.InstanceID
+									AND D.name = N'msdb'
+									AND D.IsActive = 1
+									) THEN 1 ELSE 0 END AS IsCollected
+			) M
+LEFT JOIN #Config C ON C.InstanceID = I.InstanceID
+WHERE (M.IsCollected = 0 OR C.CanViewDefinitions = 0)
+AND NOT EXISTS(SELECT 1 FROM #Findings F WHERE F.InstanceID = I.InstanceID AND F.CheckID = CK.CheckID)
 
 /* 42 CONTROL SERVER (equivalent to sysadmin) */
 INSERT INTO #Findings(InstanceID, CheckID, Item, Details)
