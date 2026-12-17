@@ -27,10 +27,10 @@ namespace DBADash.Alert
 
         [Category("Email Config")]
         [DisplayName("To Email")]
-        [Description("Email address to send alert to")]
+        [Description("Email address to send alert to.  Separate multiple addresses with a semicolon - they all receive the same email.  Include a name with: Name <name@example.com>")]
         public string ToEmail { get; set; }
 
-        [Description("Name associated with to email address.  Default to channel name.")]
+        [Description("Name associated with to email address.  Default to channel name.  Not used if there is more than one address.")]
         [Category("Email Config")]
         public string To { get; set; }
 
@@ -47,10 +47,10 @@ namespace DBADash.Alert
 
         [Category("Email Config")]
         [DisplayName("Resolution To Email")]
-        [Description("Optional. Email address to send resolved alert notifications to. If blank, uses To Email.")]
+        [Description("Optional. Email address to send resolved alert notifications to. If blank, uses To Email.  Separate multiple addresses with a semicolon.")]
         public string ResolutionToEmail { get; set; }
 
-        [Description("Optional. Name associated with resolution email address. Defaults to ResolutionToEmail if specified, otherwise defaults to To (which defaults to channel name).")]
+        [Description("Optional. Name associated with resolution email address. Defaults to ResolutionToEmail if specified, otherwise defaults to To (which defaults to channel name).  Not used if there is more than one address.")]
         [Category("Email Config")]
         [DisplayName("Resolution To")]
         public string ResolutionTo { get; set; }
@@ -79,17 +79,33 @@ namespace DBADash.Alert
         /// <returns>True if the resolution recipient should be used; otherwise false</returns>
         private bool ShouldUseResolutionRecipient(Alert alert)
         {
-            return alert.IsResolved && !string.IsNullOrWhiteSpace(ResolutionToEmail);
+            return alert.IsResolved && EmailRecipients.Parse(ResolutionToEmail).Count > 0;
         }
 
         /// <summary>
-        /// Gets the recipient email address based on alert resolution status and configuration.
+        /// Gets the recipient email address(es) based on alert resolution status and configuration.
         /// </summary>
         /// <param name="alert">The alert to determine the recipient for</param>
-        /// <returns>The recipient email address</returns>
+        /// <returns>The recipient email address, or a list of them as entered by the user</returns>
         public string GetRecipientEmail(Alert alert)
         {
             return ShouldUseResolutionRecipient(alert) ? ResolutionToEmail : ToEmail;
+        }
+
+        /// <summary>
+        /// The mailboxes to send the alert to.  To/ResolutionTo names the recipient when there is only one.  It can't describe each address in a
+        /// list, so those only have a name if it's included with the address.
+        /// </summary>
+        internal List<MailboxAddress> GetRecipients(Alert alert)
+        {
+            var mailboxes = EmailRecipients.Parse(GetRecipientEmail(alert)).Select(MailboxAddress.Parse).ToList();
+            if (mailboxes.Count == 1 && string.IsNullOrEmpty(mailboxes[0].Name))
+            {
+                mailboxes[0].Name = ShouldUseResolutionRecipient(alert)
+                    ? (string.IsNullOrWhiteSpace(ResolutionTo) ? mailboxes[0].Address : ResolutionTo)
+                    : (string.IsNullOrWhiteSpace(To) ? ChannelName : To);
+            }
+            return mailboxes;
         }
 
         /// <summary>
@@ -118,15 +134,10 @@ namespace DBADash.Alert
         protected override async Task InternalSendNotificationAsync(Alert alert, string connectionString)
         {
             var server = LoadServer(connectionString);
-            var recipientEmail = GetRecipientEmail(alert);
-            var useResolutionRecipient = ShouldUseResolutionRecipient(alert);
-            var recipientName = useResolutionRecipient
-                ? (string.IsNullOrWhiteSpace(ResolutionTo) ? ResolutionToEmail : ResolutionTo)
-                : (string.IsNullOrWhiteSpace(To) ? ChannelName : To);
 
             using var message = new MimeMessage();
             message.From.Add(new MailboxAddress(server.From, server.FromEmail));
-            message.To.Add(new MailboxAddress(recipientName, recipientEmail));
+            message.To.AddRange(GetRecipients(alert));
             message.Subject = ReplacePlaceholders(alert, GetEmailSubjectTemplate());
 
             message.Body = new TextPart(IsHTML ? "html" : "plain")
@@ -144,9 +155,20 @@ namespace DBADash.Alert
                 yield return new ValidationResult("Select an Email Server. Use New server... to create one.");
             }
 
-            if (string.IsNullOrEmpty(ToEmail))
+            var toAddresses = EmailRecipients.Parse(ToEmail);
+            if (toAddresses.Count == 0)
             {
                 yield return new ValidationResult("Email to is required");
+            }
+            var invalid = EmailRecipients.Invalid(toAddresses);
+            if (invalid.Count > 0)
+            {
+                yield return new ValidationResult($"To Email has addresses that aren't valid: {string.Join("; ", invalid)}");
+            }
+            var invalidResolution = EmailRecipients.Invalid(EmailRecipients.Parse(ResolutionToEmail));
+            if (invalidResolution.Count > 0)
+            {
+                yield return new ValidationResult($"Resolution To Email has addresses that aren't valid: {string.Join("; ", invalidResolution)}");
             }
             if (!string.IsNullOrEmpty(EmailMessageTemplate) && !string.IsNullOrEmpty(EmailSubjectTemplate))
             {
