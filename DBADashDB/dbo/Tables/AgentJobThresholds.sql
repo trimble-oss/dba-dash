@@ -16,6 +16,8 @@
     LastFailIsCritical BIT NOT NULL,
     LastFailIsWarning BIT NOT NULL,
     AgentIsRunningCheck BIT NOT NULL CONSTRAINT DF_AgentIsRunningCheck DEFAULT (1),
+    /* Cancelled executions count as failures unless this is set */
+    IgnoreCancelled BIT NOT NULL CONSTRAINT DF_AgentJobThresholds_IgnoreCancelled DEFAULT (0),
     CONSTRAINT PK_AgentJobThresholds PRIMARY KEY CLUSTERED (InstanceID ASC, job_id ASC)
 );
 

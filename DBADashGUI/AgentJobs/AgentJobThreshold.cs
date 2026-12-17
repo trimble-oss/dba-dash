@@ -25,6 +25,9 @@ namespace DBADashGUI.AgentJobs
         public bool LastFailIsWarning { get; set; }
         public bool AgentIsRunningCheck { get; set; }
 
+        /// <summary>Cancelled executions count as failures unless this is set</summary>
+        public bool IgnoreCancelled { get; set; }
+
         public string ConfiguredAt { get; set; }
 
         public bool IsRootLevel => InstanceID == -1 && JobID == Guid.Empty;
@@ -61,6 +64,7 @@ namespace DBADashGUI.AgentJobs
                 threshold.LastFailIsCritical = rdr["LastFailIsCritical"] != DBNull.Value && (bool)rdr["LastFailIsCritical"];
                 threshold.LastFailIsWarning = rdr["LastFailIsWarning"] != DBNull.Value && (bool)rdr["LastFailIsWarning"];
                 threshold.AgentIsRunningCheck = rdr["AgentIsRunningCheck"] != DBNull.Value && (bool)rdr["AgentIsRunningCheck"];
+                threshold.IgnoreCancelled = rdr["IgnoreCancelled"] != DBNull.Value && (bool)rdr["IgnoreCancelled"];
             }
             else if (JobID != Guid.Empty) // No threshold at Job level.  Get threshold for instance, marking as inherited
             {
@@ -126,6 +130,7 @@ namespace DBADashGUI.AgentJobs
             cmd.Parameters.AddWithValue("LastFailIsWarning", LastFailIsWarning);
             cmd.Parameters.AddWithValue("Inherit", IsInherited);
             cmd.Parameters.AddWithValue("AgentIsRunningCheck", AgentIsRunningCheck);
+            cmd.Parameters.AddWithValue("IgnoreCancelled", IgnoreCancelled);
             cmd.ExecuteNonQuery();
         }
 

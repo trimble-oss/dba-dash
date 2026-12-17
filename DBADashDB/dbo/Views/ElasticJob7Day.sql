@@ -17,7 +17,12 @@ WITH agg AS (
 			SUM(CASE WHEN JS.step_id > 0 THEN JS.RetryCount ELSE 0 END) AS RetryCount7Days,
 			SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id > 0 THEN JS.RetryCount ELSE 0 END) AS RetryCount24Hrs,
 			MAX(CASE WHEN JS.step_id = 0 THEN JS.MaxRunDurationSec ELSE NULL END) AS MaxDurationSec,
-			SUM(CASE WHEN JS.step_id = 0 THEN JS.RunDurationSec ELSE 0 END) / NULLIF(SUM(CASE WHEN JS.step_id = 0 THEN JS.TimedCount ELSE 0 END),0) AS AvgDurationSec
+			SUM(CASE WHEN JS.step_id = 0 THEN JS.RunDurationSec ELSE 0 END) / NULLIF(SUM(CASE WHEN JS.step_id = 0 THEN JS.TimedCount ELSE 0 END),0) AS AvgDurationSec,
+			/* Included in the fail counts */
+			SUM(CASE WHEN JS.step_id = 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS CancelledCount7Days,
+			SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id = 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS CancelledCount24Hrs,
+			SUM(CASE WHEN JS.step_id > 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS JobStepCancelled7Days,
+			SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id > 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS JobStepCancelled24Hrs
 	FROM dbo.ElasticJobStats_60MIN JS
 	WHERE JS.RunDateTime >= CAST(DATEADD(d,-7,GETUTCDATE()) AS DATETIME2(2))
 	GROUP BY JS.InstanceID,
@@ -54,7 +59,13 @@ SELECT	I.InstanceID,
 		J.AckDate,
 		J.StepLastFailed,
 		DATEDIFF(mi,J.LastFailed,GETUTCDATE()) AS TimeSinceLastFailedMin,
-		DATEDIFF(mi,J.LastSucceeded,GETUTCDATE()) AS TimeSinceLastSucceededMin
+		DATEDIFF(mi,J.LastSucceeded,GETUTCDATE()) AS TimeSinceLastSucceededMin,
+		ISNULL(agg.CancelledCount7Days,0) AS CancelledCount7Days,
+		ISNULL(agg.CancelledCount24Hrs,0) AS CancelledCount24Hrs,
+		ISNULL(agg.JobStepCancelled7Days,0) AS JobStepCancelled7Days,
+		ISNULL(agg.JobStepCancelled24Hrs,0) AS JobStepCancelled24Hrs,
+		J.LastFailedExCancelled,
+		J.StepLastFailedExCancelled
 FROM dbo.Instances I
 JOIN dbo.ElasticJobs J ON I.InstanceID = J.InstanceID
 LEFT JOIN agg ON J.job_id = agg.job_id AND J.InstanceID = agg.InstanceID

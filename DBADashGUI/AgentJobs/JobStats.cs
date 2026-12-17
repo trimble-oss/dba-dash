@@ -98,12 +98,14 @@ namespace DBADashGUI.AgentJobs
 
         private readonly Dictionary<string, ColumnMetaData> columns = new() {
               {"SucceededCount", new ColumnMetaData{Name="Succeeded Count",IsVisible=true,axis=1 } },
-                {"FailedCount", new ColumnMetaData{Name="Failed Count",IsVisible=true, axis=1  } },
+                {"FailedCount", new ColumnMetaData{Name="Failed Count (incl. cancelled)",IsVisible=true, axis=1  } },
                 {"RetryCount", new ColumnMetaData{Name="Retry Count",IsVisible=false,axis=1 } },
                 {"AvgDurationSec", new ColumnMetaData{Name="Avg Duration",IsVisible=true } },
                 {"MaxDurationSec", new ColumnMetaData{Name="Max Duration",IsVisible=false } },
                 {"MinDurationSec", new ColumnMetaData{Name="Min Duration",IsVisible=false } },
-                {"TotalDurationSec", new ColumnMetaData{Name="Total Duration",IsVisible=false } }
+                {"TotalDurationSec", new ColumnMetaData{Name="Total Duration",IsVisible=false } },
+                // Last, as the colours are by position
+                {"CancelledCount", new ColumnMetaData{Name="Cancelled Count",IsVisible=false, axis=1  } }
         };
 
         public void SetContext(DBADashContext _context)
@@ -210,7 +212,8 @@ namespace DBADashGUI.AgentJobs
             dgv.Columns.Add(new DataGridViewLinkColumn() { Name = "colJob", HeaderText = "Job", DataPropertyName = "JobName", SortMode = DataGridViewColumnSortMode.Automatic, LinkColor = DashColors.LinkColor });
             dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Step", DataPropertyName = "JobStep" });
             dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Step ID", DataPropertyName = "step_id" });
-            dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Failed", DataPropertyName = "FailedCount" });
+            dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Failed (incl. cancelled)", DataPropertyName = "FailedCount", ToolTipText = "Executions that failed or were cancelled.  Ignore Cancelled in the job thresholds doesn't apply here" });
+            dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Cancelled", DataPropertyName = "CancelledCount", ToolTipText = "Executions that were cancelled.  Included in Failed (incl. cancelled).  Older executions, from before this was recorded, aren't counted" });
             dgv.Columns.Add(new DataGridViewTextBoxColumn() { HeaderText = "Succeeded", DataPropertyName = "SucceededCount" });
             dgv.Columns.Add(new DataGridViewTextBoxColumn() { Name = "colRetry", HeaderText = "Retry", DataPropertyName = "RetryCount" });
             if (ElasticJobs)

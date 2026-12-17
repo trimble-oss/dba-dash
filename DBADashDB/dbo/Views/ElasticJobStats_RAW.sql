@@ -18,6 +18,7 @@ SELECT	E.InstanceID,
 		CAST(ISNULL(D.DurationSec,0) AS BIGINT) AS RunDurationSec,
 		D.DurationSec AS MaxRunDurationSec,
 		D.DurationSec AS MinRunDurationSec,
+		CAST(O.IsCancelled AS INT) AS CancelledCount,
 		E.create_time
 FROM dbo.ElasticJobExecutions E
 CROSS APPLY dbo.ElasticJobOutcome(E.lifecycle,E.is_active) O

@@ -36,6 +36,7 @@ namespace DBADashGUI.AgentJobs
             numTimeSinceLastSucceededWarning.Value = threshold.TimeSinceLastSucceededWarning ?? 0;
             chkLastFailIsCritical.Checked = threshold.LastFailIsCritical;
             chkLastFailIsWarning.Checked = threshold.LastFailIsWarning;
+            chkIgnoreCancelled.Checked = threshold.IgnoreCancelled;
             chkAgentIsRunningCheck.Checked = JobID != Guid.Empty || threshold.AgentIsRunningCheck;
             chkAgentIsRunningCheck.Visible = JobID == Guid.Empty;
         }
@@ -85,6 +86,7 @@ namespace DBADashGUI.AgentJobs
                 threshold.IsInherited = chkInherit.Checked;
                 threshold.LastFailIsCritical = chkLastFailIsCritical.Checked;
                 threshold.LastFailIsWarning = chkLastFailIsWarning.Checked;
+                threshold.IgnoreCancelled = chkIgnoreCancelled.Checked;
                 return threshold;
             }
         }

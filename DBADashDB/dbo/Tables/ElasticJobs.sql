@@ -21,6 +21,9 @@ CREATE TABLE dbo.ElasticJobs(
 	LastFailed DATETIME2(2) NULL,
 	StepLastFailed DATETIME2(2) NULL,
 	AckDate DATETIME2(2) NULL,
+	/* LastFailed and StepLastFailed count canceled executions as failures.  These don't - for thresholds that ignore them */
+	LastFailedExCancelled DATETIME2(2) NULL,
+	StepLastFailedExCancelled DATETIME2(2) NULL,
 	CONSTRAINT PK_ElasticJobs PRIMARY KEY CLUSTERED (InstanceID, job_id),
 	CONSTRAINT FK_ElasticJobs_Instances FOREIGN KEY (InstanceID) REFERENCES dbo.Instances (InstanceID)
 );

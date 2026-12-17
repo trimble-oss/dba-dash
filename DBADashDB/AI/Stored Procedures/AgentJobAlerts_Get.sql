@@ -26,7 +26,8 @@ WHERE (aa.AlertType LIKE '%AgentJob%' OR aa.AlertKey LIKE '%AgentJob%' OR aa.Ale
   AND (@InstanceFilter IS NULL OR i.InstanceDisplayName LIKE @InstanceFilter + '%')
 ORDER BY aa.IsResolved ASC, aa.Priority ASC, aa.UpdatedDate DESC
 
-/* Result set 2: Job status summary for jobs with warning/critical status or recent failures */
+/* Result set 2: Job status summary for jobs with warning/critical status or recent failures.
+   The failures (counts, dates and IsLastFail) include cancelled executions unless IgnoreCancelled = 1.  Result set 3 always has them. */
 SELECT TOP (@MaxRows)
 	js.InstanceDisplayName,
 	js.name AS JobName,
@@ -46,7 +47,10 @@ SELECT TOP (@MaxRows)
 	js.AvgDuration,
 	js.MaxDurationSec,
 	js.AvgDurationSec,
-	js.StepLastFailed
+	js.StepLastFailed,
+	js.IgnoreCancelled,
+	js.CancelledCount24Hrs,
+	js.CancelledCount7Days
 FROM dbo.AgentJobStatus js
 WHERE js.JobStatus IN (1, 2, 5)
   AND js.enabled = 1

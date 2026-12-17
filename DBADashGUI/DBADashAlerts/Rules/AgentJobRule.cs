@@ -29,6 +29,10 @@ namespace DBADashGUI.DBADashAlerts.Rules
         [DisplayName("Exclude Job Name"), Category("Filters")]
         public string ExcludeJobName { get; set; }
 
+        [Description("Set to true to only alert for executions that failed, not ones that were cancelled.  By default, a cancelled job is treated as failed.  Cancelling a job doesn't resolve an alert for an earlier failure.")]
+        [DisplayName("Ignore Cancelled"), Category("Filters")]
+        public bool IgnoreCancelled { get; set; }
+
         [Browsable(false)]
         public override int? EvaluationPeriodMins => null;
 

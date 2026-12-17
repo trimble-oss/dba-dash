@@ -16,7 +16,8 @@
        @LastFailIsCritical INT=NULL,
        @LastFailIsWarning INT=NULL,
 	   @Inherit BIT,
-	   @AgentIsRunningCheck BIT=1
+	   @AgentIsRunningCheck BIT=1,
+	   @IgnoreCancelled BIT=0
 )
 AS
 SET XACT_ABORT ON
@@ -48,7 +49,8 @@ BEGIN
 		JobStepFails7DaysCritical,
 		LastFailIsCritical,
 		LastFailIsWarning,
-		AgentIsRunningCheck
+		AgentIsRunningCheck,
+		IgnoreCancelled
 	)
 	VALUES( @InstanceId,
 		   @job_id,
@@ -66,7 +68,8 @@ BEGIN
 		   @JobStepFails7DaysCritical,
 		   @LastFailIsCritical,
 		   @LastFailIsWarning,
-		   @AgentIsRunningCheck)
+		   @AgentIsRunningCheck,
+		   @IgnoreCancelled)
 END
 
 COMMIT

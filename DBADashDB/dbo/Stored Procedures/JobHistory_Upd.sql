@@ -98,14 +98,18 @@ WITH L AS (
 	SELECT job_id,
 			MAX(CASE WHEN run_status IN(0,3) AND step_id=0 THEN RunDateTime ELSE NULL END) as LastFailed,
 			MAX(CASE WHEN run_status=1 AND step_id=0 THEN RunDateTime ELSE NULL END) as LastSucceeded,
-			MAX(CASE WHEN run_status IN(0,3) AND step_id<>0 THEN RunDateTime ELSE NULL END) as StepLastFailed
+			MAX(CASE WHEN run_status IN(0,3) AND step_id<>0 THEN RunDateTime ELSE NULL END) as StepLastFailed,
+			MAX(CASE WHEN run_status=0 AND step_id=0 THEN RunDateTime ELSE NULL END) as LastFailedExCancelled,
+			MAX(CASE WHEN run_status=0 AND step_id<>0 THEN RunDateTime ELSE NULL END) as StepLastFailedExCancelled
 	FROM @InsertedJobHistory
 	GROUP BY job_id
 )
 UPDATE J 
 SET J.LastFailed = ISNULL(L.LastFailed,J.LastFailed),
 	J.LastSucceeded = ISNULL(L.LastSucceeded,J.LastSucceeded),
-	J.StepLastFailed = ISNULL(L.StepLastFailed,J.StepLastFailed)
+	J.StepLastFailed = ISNULL(L.StepLastFailed,J.StepLastFailed),
+	J.LastFailedExCancelled = ISNULL(L.LastFailedExCancelled,J.LastFailedExCancelled),
+	J.StepLastFailedExCancelled = ISNULL(L.StepLastFailedExCancelled,J.StepLastFailedExCancelled)
 FROM dbo.Jobs J
 JOIN L ON J.job_id = L.job_id
 WHERE J.InstanceID = @InstanceID
@@ -120,7 +124,8 @@ SELECT InstanceID,
 	ISNULL(SUM(retries_attempted),0) as RetryCount,
 	ISNULL(SUM(RunDurationSec),0) as RunDurationSec,
 	ISNULL(MAX(RunDurationSec),0) as MaxRunDurationSec,
-	ISNULL(MIN(RunDurationSec),0) as MinRunDurationSec
+	ISNULL(MIN(RunDurationSec),0) as MinRunDurationSec,
+	SUM(CASE WHEN run_status=3 THEN 1 ELSE 0 END) as CancelledCount /* Included in FailedCount */
 INTO #60
 FROM @InsertedJobHistory jh
 CROSS APPLY dbo.DateGroupingMins(jh.RunDateTime,60) DG
@@ -137,7 +142,8 @@ SET J.FailedCount += T.FailedCount,
 	J.RetryCount += T.RetryCount,
 	J.RunDurationSec += T.RunDurationSec,
 	J.MaxRunDurationSec = (SELECT MAX(c) FROM (VALUES (T.MaxRunDurationSec),(J.MaxRunDurationSec)) T(c)),
-	J.MinRunDurationSec = (SELECT MIN(c) FROM (VALUES (T.MinRunDurationSec),(J.MinRunDurationSec)) T(c))
+	J.MinRunDurationSec = (SELECT MIN(c) FROM (VALUES (T.MinRunDurationSec),(J.MinRunDurationSec)) T(c)),
+	J.CancelledCount = ISNULL(J.CancelledCount,0) + T.CancelledCount
 FROM dbo.JobStats_60MIN J
 JOIN #60 T ON J.job_id = T.job_id AND J.step_id = T.step_id AND J.RunDateTime = T.RunDateTime AND J.InstanceID = T.InstanceID
 WHERE J.InstanceID = @InstanceID
@@ -153,7 +159,8 @@ INSERT INTO dbo.JobStats_60MIN(
 		RetryCount,
 		RunDurationSec,
 		MaxRunDurationSec,
-		MinRunDurationSec
+		MinRunDurationSec,
+		CancelledCount
 )
 SELECT 	InstanceID,
 		job_id,
@@ -164,7 +171,8 @@ SELECT 	InstanceID,
 		RetryCount,
 		RunDurationSec,
 		MaxRunDurationSec,
-		MinRunDurationSec
+		MinRunDurationSec,
+		CancelledCount
 FROM #60 T 
 WHERE NOT EXISTS(SELECT 1 FROM dbo.JobStats_60MIN J WHERE J.job_id = T.job_id AND J.step_id = T.step_id AND J.InstanceID = @InstanceID AND J.RunDateTime = T.RunDateTime)
 

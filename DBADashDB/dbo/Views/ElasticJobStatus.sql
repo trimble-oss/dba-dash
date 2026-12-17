@@ -17,21 +17,21 @@ SELECT	J.Instance,
 		J.schedule_start_time,
 		J.schedule_end_time,
 		J.description,
-		J.LastFailed, 
-		J.TimeSinceLastFailed,
+		F.LastFailed, 
+		FS.TimeSinceLastFailedMin AS TimeSinceLastFailed,
 		st.TimeSinceLastFailureStatus,
 		J.LastSucceeded,
 		J.TimeSinceLastSucceeded,
 		st.TimeSinceLastSucceededStatus,
-		J.FailCount24Hrs,
+		F.FailCount24Hrs,
 		st.FailCount24HrsStatus,
 		J.SucceededCount24Hrs,
-		J.FailCount7Days,
+		F.FailCount7Days,
 		st.FailCount7DaysStatus,
 		J.SucceededCount7Days,
-		J.JobStepFails7Days,
+		F.JobStepFails7Days,
 		st.JobStepFail7DaysStatus,
-		J.JobStepFails24Hrs,
+		F.JobStepFails24Hrs,
 		st.JobStepFail24HrsStatus,
 		J.enabled,
 		J.MaxDurationSec,
@@ -39,7 +39,7 @@ SELECT	J.Instance,
 		J.AvgDurationSec,
 		AvgD.HumanDuration AS AvgDuration,
 		st.LastFailStatus,
-		J.IsLastFail,
+		FS.IsLastFail,
 		cfg.TimeSinceLastFailureWarning,
 		cfg.TimeSinceLastFailureCritical,
 		cfg.TimeSinceLastSucceededWarning,
@@ -106,11 +106,14 @@ SELECT	J.Instance,
 				END AS JobStatus, /* Overall status. */
 	J.ShowInSummary,
 	J.AckDate,
-	CASE WHEN J.AckDate > J.LastFailed AND J.AckDate > J.LastSucceeded THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS AckStatus,
-	J.StepLastFailed,
+	CASE WHEN J.AckDate > F.LastFailed AND J.AckDate > J.LastSucceeded THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS AckStatus,
+	F.StepLastFailed,
 	J.SkippedCount7Days,
 	J.RetryCount7Days,
-	J.RetryCount24Hrs
+	J.RetryCount24Hrs,
+	ISNULL(cfg.IgnoreCancelled,CAST(0 AS BIT)) AS IgnoreCancelled,
+	J.CancelledCount24Hrs,
+	J.CancelledCount7Days
 FROM dbo.ElasticJob7Day J
 CROSS APPLY dbo.SecondsToHumanDuration(J.MaxDurationSec) AS MaxD
 CROSS APPLY dbo.SecondsToHumanDuration(J.AvgDurationSec) AS AvgD
@@ -119,6 +122,17 @@ OUTER APPLY(SELECT TOP(1) *
 			WHERE (T.InstanceID = J.InstanceID OR T.InstanceID =-1) 
 			AND (T.job_id = J.job_id OR T.job_id ='00000000-0000-0000-0000-000000000000')
 			ORDER BY T.InstanceID DESC,T.job_id DESC) cfg
+/* Cancelled executions count as failures, unless the thresholds ignore them.  The failures returned are the ones the status is based on. */
+CROSS APPLY(SELECT	CASE WHEN cfg.IgnoreCancelled=1 THEN J.LastFailedExCancelled ELSE J.LastFailed END AS LastFailed,
+					CASE WHEN cfg.IgnoreCancelled=1 THEN J.StepLastFailedExCancelled ELSE J.StepLastFailed END AS StepLastFailed,
+					J.FailCount24Hrs - CASE WHEN cfg.IgnoreCancelled=1 THEN J.CancelledCount24Hrs ELSE 0 END AS FailCount24Hrs,
+					J.FailCount7Days - CASE WHEN cfg.IgnoreCancelled=1 THEN J.CancelledCount7Days ELSE 0 END AS FailCount7Days,
+					J.JobStepFails24Hrs - CASE WHEN cfg.IgnoreCancelled=1 THEN J.JobStepCancelled24Hrs ELSE 0 END AS JobStepFails24Hrs,
+					J.JobStepFails7Days - CASE WHEN cfg.IgnoreCancelled=1 THEN J.JobStepCancelled7Days ELSE 0 END AS JobStepFails7Days
+			) F
+CROSS APPLY(SELECT	CASE WHEN F.LastFailed > ISNULL(J.LastSucceeded,'19000101') THEN 1 ELSE 0 END AS IsLastFail,
+					DATEDIFF(mi,F.LastFailed,GETUTCDATE()) AS TimeSinceLastFailedMin
+			) FS
 /* Job is excluded from monitoring if it matches a name/category/description exclusion defined at root (InstanceID=-1) or instance level.
    Filters use LIKE-or-equals matching (mirrors Alert.AgentJobAlert_Upd).  A NULL filter matches any value. */
 OUTER APPLY(SELECT CAST(CASE WHEN COUNT(*)>0 THEN 1 ELSE 0 END AS BIT) AS IsExcluded,
@@ -132,10 +146,10 @@ OUTER APPLY(SELECT CAST(CASE WHEN COUNT(*)>0 THEN 1 ELSE 0 END AS BIT) AS IsExcl
 				) exc
 OUTER APPLY(SELECT	CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN (J.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureCritical OR J.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureWarning) 
-							AND J.AckDate > ISNULL(J.LastFailed,'19000101') THEN 5 /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureCritical THEN 1 /* Critical. */
-						WHEN J.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureWarning THEN 2 /* Warning. */
+						WHEN (FS.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureCritical OR FS.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureWarning) 
+							AND J.AckDate > ISNULL(F.LastFailed,'19000101') THEN 5 /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
+						WHEN FS.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureCritical THEN 1 /* Critical. */
+						WHEN FS.TimeSinceLastFailedMin <= cfg.TimeSinceLastFailureWarning THEN 2 /* Warning. */
 						WHEN cfg.TimeSinceLastFailureWarning IS NULL AND cfg.TimeSinceLastFailureCritical IS NULL THEN 3 /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS TimeSinceLastFailureStatus, 
@@ -143,7 +157,7 @@ OUTER APPLY(SELECT	CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a n
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
 						WHEN (J.TimeSinceLastSucceededMin  >= cfg.TimeSinceLastSucceededCritical OR  J.TimeSinceLastSucceededMin >= cfg.TimeSinceLastSucceededWarning)
-							AND J.AckDate > ISNULL(J.LastFailed,'19000101') 
+							AND J.AckDate > ISNULL(F.LastFailed,'19000101') 
 							AND J.AckDate > ISNULL(J.LastSucceeded,'19000101') 
 							AND J.AckDate > DATEADD(d,-1,GETUTCDATE()) 
 							THEN 5 /* Acknowledged.  Warning or Critical threshold met.  Acknowledged within the last 24hrs and no success/failure since Acknowledged  */
@@ -155,55 +169,55 @@ OUTER APPLY(SELECT	CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a n
 
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN (J.FailCount24Hrs >= cfg.FailCount24HrsCritical OR  J.FailCount24Hrs >= cfg.FailCount24HrsWarning) 
-							AND J.AckDate > ISNULL(J.LastFailed,'19000101') 
+						WHEN (F.FailCount24Hrs >= cfg.FailCount24HrsCritical OR  F.FailCount24Hrs >= cfg.FailCount24HrsWarning) 
+							AND J.AckDate > ISNULL(F.LastFailed,'19000101') 
 							THEN 5  /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.FailCount24Hrs >= cfg.FailCount24HrsCritical THEN 1 /* Critical. */
-						WHEN J.FailCount24Hrs >= cfg.FailCount24HrsWarning THEN 2 /* Warning. */
+						WHEN F.FailCount24Hrs >= cfg.FailCount24HrsCritical THEN 1 /* Critical. */
+						WHEN F.FailCount24Hrs >= cfg.FailCount24HrsWarning THEN 2 /* Warning. */
 						WHEN cfg.FailCount24HrsWarning IS NULL AND cfg.FailCount24HrsCritical IS NULL THEN 3  /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS FailCount24HrsStatus, 
 
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN (J.FailCount7Days >= cfg.FailCount7DaysCritical OR J.FailCount7Days >= cfg.FailCount7DaysWarning) 
-							AND J.AckDate > ISNULL(J.LastFailed,'19000101') THEN 5  /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.FailCount7Days >= cfg.FailCount7DaysCritical THEN 1 /* Critical. */
-						WHEN J.FailCount7Days >= cfg.FailCount7DaysWarning THEN 2 /* Warning. */
+						WHEN (F.FailCount7Days >= cfg.FailCount7DaysCritical OR F.FailCount7Days >= cfg.FailCount7DaysWarning) 
+							AND J.AckDate > ISNULL(F.LastFailed,'19000101') THEN 5  /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
+						WHEN F.FailCount7Days >= cfg.FailCount7DaysCritical THEN 1 /* Critical. */
+						WHEN F.FailCount7Days >= cfg.FailCount7DaysWarning THEN 2 /* Warning. */
 						WHEN cfg.FailCount7DaysWarning IS NULL AND cfg.FailCount7DaysCritical IS NULL THEN 3  /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS FailCount7DaysStatus, 
 						
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN (J.JobStepFails7Days >= cfg.JobStepFails7DaysCritical OR J.JobStepFails7Days >= cfg.JobStepFails7DaysWarning) 
-							AND  J.AckDate > ISNULL(J.StepLastFailed,'19000101') 
+						WHEN (F.JobStepFails7Days >= cfg.JobStepFails7DaysCritical OR F.JobStepFails7Days >= cfg.JobStepFails7DaysWarning) 
+							AND  J.AckDate > ISNULL(F.StepLastFailed,'19000101') 
 							THEN 5  /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.JobStepFails7Days >= cfg.JobStepFails7DaysCritical THEN 1 /* Critical. */
-						WHEN J.JobStepFails7Days >= cfg.JobStepFails7DaysWarning THEN 2 /* Warning. */
+						WHEN F.JobStepFails7Days >= cfg.JobStepFails7DaysCritical THEN 1 /* Critical. */
+						WHEN F.JobStepFails7Days >= cfg.JobStepFails7DaysWarning THEN 2 /* Warning. */
 						WHEN cfg.JobStepFails7DaysWarning IS NULL AND cfg.JobStepFails7DaysCritical IS NULL THEN 3  /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS JobStepFail7DaysStatus,
 
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN (J.JobStepFails24Hrs >= cfg.JobStepFails24HrsCritical OR J.JobStepFails24Hrs >= cfg.JobStepFails24HrsWarning) 
-							AND J.AckDate > ISNULL(J.StepLastFailed,'19000101') 
+						WHEN (F.JobStepFails24Hrs >= cfg.JobStepFails24HrsCritical OR F.JobStepFails24Hrs >= cfg.JobStepFails24HrsWarning) 
+							AND J.AckDate > ISNULL(F.StepLastFailed,'19000101') 
 							THEN 5  /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.JobStepFails24Hrs >= cfg.JobStepFails24HrsCritical THEN 1 /* Critical. */
-						WHEN J.JobStepFails24Hrs >= cfg.JobStepFails24HrsWarning THEN 2 /* Warning. */
+						WHEN F.JobStepFails24Hrs >= cfg.JobStepFails24HrsCritical THEN 1 /* Critical. */
+						WHEN F.JobStepFails24Hrs >= cfg.JobStepFails24HrsWarning THEN 2 /* Warning. */
 						WHEN cfg.JobStepFails24HrsWarning IS NULL AND cfg.JobStepFails24HrsCritical IS NULL THEN 3 /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS JobStepFail24HrsStatus,
 
 					CASE WHEN exc.IsExcluded=1 THEN 3 /* N/A. Job excluded by a name/category/description exclusion rule */
 						WHEN J.enabled=0 THEN 3 /* N/A. Job not enabled */
-						WHEN J.AckDate > ISNULL(J.LastFailed,'19000101') 
-							AND J.IsLastFail=1 
+						WHEN J.AckDate > ISNULL(F.LastFailed,'19000101') 
+							AND FS.IsLastFail=1 
 							AND (cfg.LastFailIsCritical=1 OR cfg.LastFailIsWarning=1) 
 							THEN 5 /* Acknowledged.  Warning or Critical threshold met but acknowledged date greater than last failed */
-						WHEN J.IsLastFail=1 AND cfg.LastFailIsCritical=1 THEN 1 /* Critical. */
-						WHEN J.IsLastFail=1 AND cfg.LastFailIsWarning=1 THEN 2 /* Warning. */
+						WHEN FS.IsLastFail=1 AND cfg.LastFailIsCritical=1 THEN 1 /* Critical. */
+						WHEN FS.IsLastFail=1 AND cfg.LastFailIsWarning=1 THEN 2 /* Warning. */
 						WHEN cfg.LastFailIsCritical =0 AND cfg.LastFailIsWarning =0 THEN 3 /* N/A.  Threshold not set */
 						ELSE 4 END /* Good. */
 						AS LastFailStatus 

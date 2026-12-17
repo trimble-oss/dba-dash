@@ -62,8 +62,13 @@ SELECT 'Agent jobs',
 	J.JobStatus,
 	J.InstanceDisplayName,
 	J.name,
-	CASE WHEN J.LastFailed IS NULL THEN 'failing'
-		ELSE 'last failed ' + CONVERT(VARCHAR(16), J.LastFailed, 120) + ' UTC' END
+	/* No failure: e.g. it hasn't succeeded recently, a step failed, or it was cancelled and the thresholds ignore that */
+	CASE WHEN J.LastFailed IS NOT NULL THEN 'last failed ' + CONVERT(VARCHAR(16), J.LastFailed, 120) + ' UTC'
+		ELSE CASE WHEN J.LastSucceeded IS NULL THEN 'no successful execution'
+				ELSE 'last succeeded ' + CONVERT(VARCHAR(16), J.LastSucceeded, 120) + ' UTC' END
+			+ CASE WHEN J.StepLastFailed IS NULL THEN ''
+				ELSE ', step last failed ' + CONVERT(VARCHAR(16), J.StepLastFailed, 120) + ' UTC' END
+		END
 FROM dbo.AgentJobStatus J
 JOIN Scope S ON S.InstanceID = J.InstanceID
 JOIN dbo.Instances I ON I.InstanceID = J.InstanceID

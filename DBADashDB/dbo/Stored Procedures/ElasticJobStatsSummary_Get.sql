@@ -28,7 +28,7 @@ FROM dbo.RollupRanges(@FromDate, @ToDate, @Use60MIN)
 
 ;WITH S AS (
 	/* The part hour at the start of the window, from the executions */
-	SELECT R.job_id, R.step_id, R.FailedCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
+	SELECT R.job_id, R.step_id, R.FailedCount, R.CancelledCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
 	FROM dbo.ElasticJobStats_RAW R
 	WHERE R.InstanceID = @InstanceID
 	AND R.RunDateTime >= @FromDate
@@ -37,14 +37,14 @@ FROM dbo.RollupRanges(@FromDate, @ToDate, @Use60MIN)
 	AND R.create_time < @HourFrom
 	UNION ALL
 	/* The whole hours, from the rollup */
-	SELECT H.job_id, H.step_id, H.FailedCount, H.SucceededCount, H.SkippedCount, H.RetryCount, H.TimedCount, H.RunDurationSec, H.MaxRunDurationSec, H.MinRunDurationSec
+	SELECT H.job_id, H.step_id, H.FailedCount, H.CancelledCount, H.SucceededCount, H.SkippedCount, H.RetryCount, H.TimedCount, H.RunDurationSec, H.MaxRunDurationSec, H.MinRunDurationSec
 	FROM dbo.ElasticJobStats_60MIN H
 	WHERE H.InstanceID = @InstanceID
 	AND H.RunDateTime >= @HourFrom
 	AND H.RunDateTime < @HourTo
 	UNION ALL
 	/* The part hour at the end */
-	SELECT R.job_id, R.step_id, R.FailedCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
+	SELECT R.job_id, R.step_id, R.FailedCount, R.CancelledCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
 	FROM dbo.ElasticJobStats_RAW R
 	WHERE R.InstanceID = @InstanceID
 	AND R.RunDateTime >= @HourTo
@@ -56,6 +56,7 @@ T AS (
 	SELECT	S.job_id,
 			S.step_id,
 			SUM(S.FailedCount) AS FailedCount,
+			SUM(ISNULL(S.CancelledCount,0)) AS CancelledCount, /* Included in FailedCount */
 			SUM(S.SucceededCount) AS SucceededCount,
 			SUM(S.SkippedCount) AS SkippedCount,
 			SUM(S.RetryCount) AS RetryCount,
@@ -74,6 +75,7 @@ SELECT	T.job_id,
 		/* A step that has since been removed: the name it last ran with */
 		CASE WHEN T.step_id = 0 THEN '{outcome}' ELSE COALESCE(step.step_name,LastRun.step_name,'Step ' + CAST(T.step_id AS NVARCHAR(10))) END AS JobStep,
 		T.FailedCount,
+		T.CancelledCount,
 		T.SucceededCount,
 		T.SkippedCount,
 		T.RetryCount,

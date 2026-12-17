@@ -2887,6 +2887,86 @@ WHEN NOT MATCHED BY SOURCE THEN
 	UPDATE SET T.IsActive = 0;
 
 /*
+	Failures were stored with cancelled executions included before LastFailedExCancelled, StepLastFailedExCancelled and CancelledCount were
+	added.  Populate them once from the history, so ignoring cancelled executions works for the failures that are already there.
+	A last failure that's older than the history might have been cancelled - it's kept as a failure.  If the last one was cancelled and there
+	isn't a failure in the history, the date is left NULL: there might have been an earlier failure, but its date is no longer stored.
+	Only the last 8 days of stats are updated: the fail counts go back 7 days.
+*/
+IF NOT EXISTS(SELECT 1 FROM dbo.Settings WHERE SettingName = 'JobsExCancelledPopulated')
+BEGIN
+	UPDATE J
+		SET J.LastFailedExCancelled = CASE WHEN J.LastFailed > ISNULL(H.LastFailed,'19000101') AND J.LastFailed = H.LastCancelled THEN H.LastFailed ELSE J.LastFailed END,
+		J.StepLastFailedExCancelled = CASE WHEN J.StepLastFailed > ISNULL(H.StepLastFailed,'19000101') AND J.StepLastFailed = H.StepLastCancelled THEN H.StepLastFailed ELSE J.StepLastFailed END
+	FROM dbo.Jobs J
+	OUTER APPLY(SELECT	MAX(CASE WHEN JH.step_id = 0 AND JH.run_status = 0 THEN JH.RunDateTime END) AS LastFailed,
+						MAX(CASE WHEN JH.step_id = 0 AND JH.run_status = 3 THEN JH.RunDateTime END) AS LastCancelled,
+						MAX(CASE WHEN JH.step_id > 0 AND JH.run_status = 0 THEN JH.RunDateTime END) AS StepLastFailed,
+						MAX(CASE WHEN JH.step_id > 0 AND JH.run_status = 3 THEN JH.RunDateTime END) AS StepLastCancelled
+				FROM dbo.JobHistory JH
+				WHERE JH.InstanceID = J.InstanceID
+				AND JH.job_id = J.job_id
+				AND JH.run_status IN(0,3)
+				) H
+	WHERE J.LastFailed IS NOT NULL
+	OR J.StepLastFailed IS NOT NULL
+
+	UPDATE JS
+		SET JS.CancelledCount = H.CancelledCount
+	FROM dbo.JobStats_60MIN JS
+	CROSS APPLY(SELECT COUNT(*) AS CancelledCount
+				FROM dbo.JobHistory JH
+				WHERE JH.InstanceID = JS.InstanceID
+				AND JH.job_id = JS.job_id
+				AND JH.step_id = JS.step_id
+				AND JH.RunDateTime >= JS.RunDateTime
+				AND JH.RunDateTime < DATEADD(hh,1,JS.RunDateTime)
+				AND JH.run_status = 3
+				) H
+	WHERE JS.RunDateTime >= CAST(DATEADD(d,-8,GETUTCDATE()) AS DATETIME2(2))
+	AND JS.FailedCount > 0
+	AND H.CancelledCount > 0
+
+	/* Elastic jobs - the failure dates are when the execution completed, the stats are by when it started.  See dbo.ElasticJobs_Upd. */
+	UPDATE J
+		SET J.LastFailedExCancelled = CASE WHEN J.LastFailed > ISNULL(H.LastFailed,'19000101') AND J.LastFailed = H.LastCancelled THEN H.LastFailed ELSE J.LastFailed END,
+		J.StepLastFailedExCancelled = CASE WHEN J.StepLastFailed > ISNULL(H.StepLastFailed,'19000101') AND J.StepLastFailed = H.StepLastCancelled THEN H.StepLastFailed ELSE J.StepLastFailed END
+	FROM dbo.ElasticJobs J
+	OUTER APPLY(SELECT	MAX(CASE WHEN E.step_id = 0 AND O.IsCancelled = 0 THEN ISNULL(E.end_time,E.create_time) END) AS LastFailed,
+						MAX(CASE WHEN E.step_id = 0 AND O.IsCancelled = 1 THEN ISNULL(E.end_time,E.create_time) END) AS LastCancelled,
+						MAX(CASE WHEN E.step_id > 0 AND O.IsCancelled = 0 THEN ISNULL(E.end_time,E.create_time) END) AS StepLastFailed,
+						MAX(CASE WHEN E.step_id > 0 AND O.IsCancelled = 1 THEN ISNULL(E.end_time,E.create_time) END) AS StepLastCancelled
+				FROM dbo.ElasticJobExecutions E
+				CROSS APPLY dbo.ElasticJobOutcome(E.lifecycle,E.is_active) O
+				WHERE E.InstanceID = J.InstanceID
+				AND E.job_id = J.job_id
+				AND O.IsFailed = 1
+				) H
+	WHERE J.LastFailed IS NOT NULL
+	OR J.StepLastFailed IS NOT NULL
+
+	UPDATE JS
+		SET JS.CancelledCount = H.CancelledCount
+	FROM dbo.ElasticJobStats_60MIN JS
+	JOIN (	SELECT	R.InstanceID,
+					R.job_id,
+					R.step_id,
+					DG.DateGroup,
+					SUM(R.CancelledCount) AS CancelledCount
+			FROM dbo.ElasticJobStats_RAW R
+			CROSS APPLY dbo.DateGroupingMins(R.RunDateTime,60) DG
+			WHERE R.CancelledCount > 0
+			GROUP BY R.InstanceID,
+					R.job_id,
+					R.step_id,
+					DG.DateGroup
+			) H ON H.InstanceID = JS.InstanceID AND H.job_id = JS.job_id AND H.step_id = JS.step_id AND H.DateGroup = JS.RunDateTime
+	WHERE JS.RunDateTime >= CAST(DATEADD(d,-8,GETUTCDATE()) AS DATETIME2(2))
+
+	INSERT INTO dbo.Settings(SettingName,SettingValue) VALUES('JobsExCancelledPopulated',1)
+END
+
+/*
 	Update extended property to indicate that a DB deployment is no longer in progress, allowing the GUI to continue loading.
 */
 EXECUTE sp_updateextendedproperty

@@ -20,5 +20,7 @@ CREATE TABLE dbo.ElasticJobStats_60MIN(
 	RunDurationSec BIGINT NOT NULL,
 	MaxRunDurationSec INT NULL,
 	MinRunDurationSec INT NULL,
+	/* Canceled executions - included in FailedCount.  NULL (none known) for stats from before it was added, so adding it doesn't rewrite the table */
+	CancelledCount INT NULL,
 	CONSTRAINT PK_ElasticJobStats_60MIN PRIMARY KEY CLUSTERED (InstanceID, job_id, step_id, RunDateTime) WITH (DATA_COMPRESSION = PAGE) ON PS_ElasticJobStats_60MIN(RunDateTime)
 ) ON PS_ElasticJobStats_60MIN(RunDateTime);

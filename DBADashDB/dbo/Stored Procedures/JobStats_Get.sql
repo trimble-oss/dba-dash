@@ -24,6 +24,7 @@ DECLARE @SQL NVARCHAR(MAX)
 SET @SQL =N'
 SELECT ' + @DateCol + ' AS DateGroup,
 		SUM(FailedCount) AS FailedCount,
+		SUM(ISNULL(CancelledCount,0)) AS CancelledCount, /* Included in FailedCount */
 		SUM(SucceededCount) AS SucceededCount,
 		SUM(RetryCount) AS RetryCount,
 		SUM(RunDurationSec)/NULLIF(SUM(SucceededCount+FailedCount),0) AS AvgDurationSec,
