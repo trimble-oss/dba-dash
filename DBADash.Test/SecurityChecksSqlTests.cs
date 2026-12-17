@@ -186,7 +186,7 @@ GRANT IMPERSONATE ON LOGIN::[{AdminLogin}] TO [{PrivilegedLogin}];
 GRANT ALTER ANY LINKED SERVER TO [{PrivilegedLogin}];
 ALTER SERVER ROLE [setupadmin] ADD MEMBER [{PrivilegedLogin}];
 GRANT ALTER ANY LOGIN TO [{AdminLogin}];");
-                Execute(master, $"USE msdb; CREATE USER [{PrivilegedLogin}] FOR LOGIN [{PrivilegedLogin}]; ALTER ROLE [SQLAgentOperatorRole] ADD MEMBER [{PrivilegedLogin}];");
+                Execute(master, $"USE msdb; CREATE USER [{PrivilegedLogin}] FOR LOGIN [{PrivilegedLogin}]; ALTER ROLE [db_ddladmin] ADD MEMBER [{PrivilegedLogin}]; ALTER ROLE [SQLAgentOperatorRole] ADD MEMBER [{PrivilegedLogin}]; ALTER ROLE [db_ssisadmin] ADD MEMBER [{PrivilegedLogin}]; ALTER ROLE [dc_admin] ADD MEMBER [{PrivilegedLogin}];");
                 Execute(master, $"EXEC master.sys.sp_addextendedproc N'{ExtendedProc}', N'dbadashtest.dll'");
                 // SQL 2017+
                 Execute(master, $"IF OBJECT_ID('sys.sp_add_trusted_assembly') IS NOT NULL EXEC sys.sp_add_trusted_assembly {TrustedAssemblyHash}, N'{TrustedAssemblyDescription}'");
@@ -373,7 +373,8 @@ EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
         [DataRow(68, "{custom}", DisplayName = "Password is a variant of a custom word")]
         [DataRow(70, "{sha1}", DisplayName = "SHA-1 password hash")]
         [DataRow(69, "{privileged}", DisplayName = "Privileged server permissions")]
-        [DataRow(44, "msdb.{privileged}", DisplayName = "SQLAgentOperatorRole member")]
+        [DataRow(44, "msdb.{privileged}", DisplayName = "msdb db_ddladmin member")]
+        [DataRow(74, "msdb.{privileged}", DisplayName = "msdb db_ssisadmin & dc_admin member")]
         [DataRow(73, "dbo.{xp}", DisplayName = "Extended stored procedure added")]
         [DataRow(56, "master.{backupcert}", DisplayName = "Backup encryption certificate not backed up")]
         [DataRow(58, "{db}.WeakSymmetricKey", DisplayName = "Weak symmetric key")]
@@ -413,8 +414,75 @@ EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
             StringAssert.Contains(details, "Member of setupadmin");
             Assert.AreEqual(true, findings[PrivilegedLogin]["IsCritical"]);
             Assert.IsFalse(findings.ContainsKey(AdminLogin), "sysadmin");
-            Assert.AreEqual("Member of SQLAgentOperatorRole - it can start, enable and disable every job.",
-                Findings(44).Single(r => (string)r["Item"] == $"msdb.{PrivilegedLogin}")["Details"]);
+        }
+
+        /// <summary>
+        /// The services get sysadmin from their NT SERVICE logins, so those are expected.  The accounts they run as don't need it, and nor do
+        /// other services.  LocalDB has no services, so the logins and services are added to the collected data.
+        /// </summary>
+        [TestMethod]
+        [DataRow(40, 3, "sysadmin")]
+        [DataRow(41, 4, "securityadmin")]
+        public void ServiceAccountsInAdminRoles(int checkID, int roleID, string role)
+        {
+            var allowed = new[] { @"NT SERVICE\SQLWriter", @"NT SERVICE\Winmgmt", @"NT SERVICE\MSSQLSERVER", @"NT SERVICE\SQLSERVERAGENT", @"NT SERVICE\MSSQL$INST1", @"NT SERVICE\SQLAgent$INST1" };
+            const string engineAccount = @"CONTOSO\svc_sql";
+            const string agentAccount = @"CONTOSO\svc_agent";
+            const string otherService = @"NT SERVICE\MonitoringAgent";
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var tran = cn.BeginTransaction();
+            Execute(cn, tran, $"DELETE dbo.ServerServices WHERE InstanceID = {instanceID}; DELETE dbo.ServerRoleMembers WHERE InstanceID = {instanceID} AND role_principal_id IN(3, 4);");
+            var principalID = 100000;
+            foreach (var login in allowed.Concat(new[] { engineAccount, agentAccount, otherService }))
+            {
+                principalID++;
+                Execute(cn, tran, $@"
+DELETE dbo.ServerPrincipals WHERE InstanceID = {instanceID} AND name = N'{login}';
+INSERT INTO dbo.ServerPrincipals(InstanceID, name, principal_id, sid, type, type_desc, is_disabled, create_date, modify_date, is_fixed_role)
+VALUES({instanceID}, N'{login}', {principalID}, CAST({principalID} AS VARBINARY(85)), 'U', N'WINDOWS_LOGIN', 0, GETUTCDATE(), GETUTCDATE(), 0);
+INSERT INTO dbo.ServerRoleMembers(InstanceID, role_principal_id, member_principal_id) VALUES({instanceID}, {roleID}, {principalID});");
+            }
+            Execute(cn, tran, $@"
+INSERT INTO dbo.ServerServices(InstanceID, SnapshotDate, servicename, startup_type, startup_type_desc, status_desc, service_account, filename, is_clustered)
+VALUES({instanceID}, SYSUTCDATETIME(), N'SQL Server (MSSQLSERVER)', 2, N'Automatic', N'Running', N'{engineAccount}', N'', N'N'),
+	({instanceID}, SYSUTCDATETIME(), N'SQL Server Agent (MSSQLSERVER)', 2, N'Automatic', N'Running', N'{agentAccount}', N'', N'N');
+DECLARE @IDs dbo.IDs;
+INSERT INTO @IDs(ID) VALUES({instanceID});
+EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
+            var findings = new DataTable();
+            using (var cmd = new SqlCommand($"SELECT Item, Details FROM SecurityCheck.Findings WHERE InstanceID = {instanceID} AND CheckID = {checkID}", cn, tran))
+            {
+                new SqlDataAdapter(cmd).Fill(findings);
+            }
+            tran.Rollback();
+            var details = findings.Rows.Cast<DataRow>().ToDictionary(r => (string)r["Item"], r => (string)r["Details"]);
+
+            CollectionAssert.AreEquivalent(new[] { engineAccount, agentAccount, otherService }, details.Keys.ToList());
+            var member = $"Member of {role} (WINDOWS_LOGIN).";
+            var serviceAccount = member + "  The Database Engine or SQL Agent runs as this account, but gets its access from its NT SERVICE login.";
+            Assert.AreEqual(serviceAccount, details[engineAccount]);
+            Assert.AreEqual(serviceAccount, details[agentAccount]);
+            Assert.AreEqual(member, details[otherService]);
+        }
+
+        /// <summary>The SQL Agent roles aren't admin roles.  PolicyAdministratorRole is in SQLAgentOperatorRole by default, so the check would never pass.</summary>
+        [TestMethod]
+        public void MsdbAdminRolesExcludeSQLAgentRoles()
+        {
+            var findings = Findings(44);
+            Assert.AreEqual("Member of db_ddladmin.", findings.Single(r => (string)r["Item"] == $"msdb.{PrivilegedLogin}")["Details"], "Not for SQLAgentOperatorRole, which it's also in");
+            Assert.IsFalse(findings.Any(r => (string)r["Item"] == "msdb.PolicyAdministratorRole"), "A member of SQLAgentOperatorRole by default");
+        }
+
+        /// <summary>The Integration Services and data collector admin roles have a check of their own, as they're not in the same benchmark check as the others.</summary>
+        [TestMethod]
+        public void MsdbSSISAndDataCollectorAdminRoles()
+        {
+            var findings = Findings(74);
+            CollectionAssert.AreEquivalent(new[] { "Member of db_ssisadmin.", "Member of dc_admin." },
+                findings.Where(r => (string)r["Item"] == $"msdb.{PrivilegedLogin}").Select(r => (string)r["Details"]).ToList());
+            Assert.IsFalse(findings.Any(r => (string)r["Item"] == "msdb.MS_DataCollectorInternalUser"), "A member of dc_admin by default");
         }
 
         [TestMethod]
@@ -633,6 +701,41 @@ EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
                 Execute(cn, $"UPDATE SecurityCheck.InstanceConfig SET CanViewDefinitions = 1 WHERE InstanceID = {instanceID}");
                 Execute(cn, "EXEC SecurityCheck.Results_Upd @Force = 1");
             }
+        }
+
+        /// <summary>
+        /// The msdb role checks don't pass where the members can't be seen: without VIEW ANY DEFINITION, or without access to msdb.  A member
+        /// that's seen still fails.  They don't apply to RDS.
+        /// </summary>
+        [TestMethod]
+        [DataRow(44)]
+        [DataRow(74)]
+        public void MsdbRoleMembersThatCantAllBeSeen(int checkID)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var tran = cn.BeginTransaction();
+            var msdb = $"SELECT DatabaseID FROM dbo.Databases WHERE InstanceID = {instanceID} AND name = N'msdb' AND IsActive = 1";
+
+            (string Result, string? Details) Evaluate(string sql)
+            {
+                Execute(cn, tran, $@"{sql}
+DECLARE @IDs dbo.IDs;
+INSERT INTO @IDs(ID) VALUES({instanceID});
+EXEC SecurityCheck.Results_Upd @InstanceIDs = @IDs, @Force = 1;");
+                using var cmd = new SqlCommand($"SELECT Result, ResultDetails FROM SecurityCheck.Results WHERE InstanceID = {instanceID} AND CheckID = {checkID}", cn, tran);
+                using var rdr = cmd.ExecuteReader();
+                Assert.IsTrue(rdr.Read());
+                return (rdr.GetString(0), rdr.IsDBNull(1) ? null : rdr.GetString(1));
+            }
+
+            Assert.AreEqual("Fail", Evaluate($"UPDATE SecurityCheck.InstanceConfig SET CanViewDefinitions = 0 WHERE InstanceID = {instanceID};").Result, "A member that's seen");
+            Assert.AreEqual(("Unknown", "The collection needs VIEW ANY DEFINITION to see every role member in msdb."),
+                Evaluate($"DELETE dbo.DatabaseRoleMembers WHERE DatabaseID IN({msdb});"));
+            Assert.AreEqual("Pass", Evaluate($"UPDATE SecurityCheck.InstanceConfig SET CanViewDefinitions = 1 WHERE InstanceID = {instanceID};").Result, "No members, and they could be seen");
+            Assert.AreEqual(("Unknown", "The collection couldn't read the users in msdb."), Evaluate($"DELETE dbo.DatabasePrincipals WHERE DatabaseID IN({msdb});"));
+            Assert.AreEqual("N/A", Evaluate($"UPDATE dbo.Instances SET IsRDS = 1 WHERE InstanceID = {instanceID};").Result, "RDS");
+            tran.Rollback();
         }
 
         /// <summary>
