@@ -66,9 +66,16 @@ JOIN @AD A ON AA.InstanceID = A.InstanceID AND AA.AlertKey = A.AlertKey AND AA.G
 WHERE AA.AlertType = @AlertType
 AND AA.IsBlackout=0
 
-/* Add new alerts */
+/*
+	Add new alerts.
+	TriggerDate identifies the alert in channels that group notifications (Alert.DefaultThreadKey in C#, e.g. the PagerDuty dedup key).  A channel can be in
+	several groups, so the same alert raised in more than 1 group is given a different TriggerDate for each (100ns apart).  Otherwise, resolving one would
+	close the other's incident.
+*/
 INSERT INTO Alert.ActiveAlerts(InstanceID,Priority,AlertType,AlertKey,FirstMessage,LastMessage,RuleID,GroupID,TriggerDate,ActiveSince)
-SELECT AD.InstanceID,AD.Priority,@AlertType,AD.AlertKey,AD.Message,AD.Message,AD.RuleID,AD.GroupID,@Now,@Now
+SELECT AD.InstanceID,AD.Priority,@AlertType,AD.AlertKey,AD.Message,AD.Message,AD.RuleID,AD.GroupID,
+	DATEADD(NANOSECOND,100*(ROW_NUMBER() OVER(PARTITION BY AD.InstanceID,AD.AlertKey ORDER BY AD.GroupID)-1),@Now),
+	@Now
 FROM @AD AD
 OUTER APPLY Alert.IsBlackoutPeriod(AD.InstanceID,AD.AlertKey) BP
 WHERE NOT EXISTS(SELECT 1 

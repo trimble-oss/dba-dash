@@ -37,6 +37,8 @@ SELECT AA.AlertID,
 		ISNULL(JSON_VALUE(IMJ.Metadata,'$.compute.location'),JSON_VALUE(IMJ.Metadata,'$.region')) AS CloudRegion,
 		ISNULL(JSON_VALUE(IMJ.Metadata,'$.compute.subscriptionId'),JSON_VALUE(IMJ.Metadata,'$.accountId')) AS CloudAccountID,
 		AA.InstanceID,
+		AA.GroupID,
+		ISNULL(AA.ActiveSince,AA.TriggerDate) AS ActiveSince,
 		/* Has the channel been told about the current episode? */
 		CASE WHEN EXISTS(SELECT 1
 						FROM Alert.NotificationLog NL
@@ -164,7 +166,8 @@ WHERE NOT EXISTS(
 			AND (
 					/*
 						Active: a higher priority one is active and the channel has been told, or is about to be.
-						If that one can't be sent (e.g. it has reached the notification limit on another channel) this one still is.
+						If that one can't be sent and the channel hasn't been told (e.g. other channels have used up its notification limit), this one still is.
+						Once the channel has been told, reaching the limit doesn't start notifications for this one - it's the same issue.
 						When that one resolves, this one is sent if it's still active.
 					*/
 					(D.IsResolved = 0 AND D.IsAcknowledged = 0
@@ -182,3 +185,24 @@ WHERE NOT EXISTS(
 					)
 				)
 			)
+AND NOT (
+	/*
+		Resolved or acknowledged, as above, but the alert the channel was sent instead has since been closed.  Closing removes its notification log, so this
+		goes by whether the closed alert was notified during this one's current episode - not by channel.
+	*/
+	(D.IsResolved = 1 OR D.IsAcknowledged = 1)
+	AND D.IsTold = 0
+	AND EXISTS(SELECT 1
+			FROM Alert.ClosedAlerts CA
+			JOIN Alert.NotificationChannelGroupMember GM ON CA.GroupID = GM.GroupID AND GM.NotificationChannelID = D.NotificationChannelID
+			WHERE CA.InstanceID = D.InstanceID
+			AND CA.AlertType = D.AlertType
+			AND CA.AlertKey = D.AlertKey
+			AND CA.GroupID <> D.GroupID
+			AND CA.ClosedDate >= D.ActiveSince
+			AND CA.LastNotification >= D.ActiveSince
+			AND ((D.IsResolved = 1 AND CA.IsResolved = 1)
+				OR (D.IsResolved = 0 AND CA.IsAcknowledged = 1)
+				)
+			)
+	)

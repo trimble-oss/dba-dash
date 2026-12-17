@@ -179,6 +179,68 @@ namespace DBADash.Test
             });
         }
 
+        /// <summary>The limit stops repeat notifications of an issue.  The other alert would start them again for an issue the channel knows about</summary>
+        [TestMethod]
+        public void ReachingNotificationLimitDoesNotStartAnother()
+        {
+            RunGroupScenario(s =>
+            {
+                int teamA = s.AddGroup("Team A"), both = s.AddGroup("Both teams");
+                s.AddChannel("A", teamA, both);
+                int ruleA = s.AddRule(teamA), ruleBoth = s.AddRule(both);
+
+                var sent = 0;
+                for (var i = 0; i < 10; i++)
+                {
+                    s.Run("CPU", (ruleA, 20), (ruleBoth, 5));
+                    sent += s.Due().Count;
+                    s.SendDue();
+                    s.Wait(60);
+                }
+                Assert.AreEqual(6, sent, "AlertMaxNotificationCount defaults to 6");
+            });
+        }
+
+        /// <summary>Closing the alert the channel was sent removes the record of it being sent</summary>
+        [TestMethod]
+        [DataRow("SET IsResolved = 1, ResolvedDate = SYSUTCDATETIME(), ResolvedCount = 1", DisplayName = "Resolved")]
+        [DataRow("SET IsAcknowledged = 1, AcknowledgedDate = SYSUTCDATETIME(), LastNotification = DATEADD(mi,-1,SYSUTCDATETIME())", DisplayName = "Acknowledged")]
+        public void ClosingSentAlertDoesNotSendAnother(string change)
+        {
+            RunGroupScenario(s =>
+            {
+                int teamA = s.AddGroup("Team A"), both = s.AddGroup("Both teams");
+                s.AddChannel("A", teamA, both);
+                int ruleA = s.AddRule(teamA), ruleBoth = s.AddRule(both);
+                s.Exec("UPDATE Alert.NotificationChannel SET AcknowledgedNotification = 1");
+
+                s.Run("CPU", (ruleA, 20), (ruleBoth, 5));
+                s.SendDue();
+                s.Wait(5);
+                s.Exec($"UPDATE Alert.ActiveAlerts {change}, UpdatedDate = SYSUTCDATETIME() WHERE InstanceID = @InstanceID");
+                s.SendDue();
+                s.Exec("DECLARE @AlertID BIGINT = (SELECT AlertID FROM Alert.ActiveAlerts WHERE InstanceID = @InstanceID AND Priority = 5) EXEC Alert.ClosedAlerts_Add @AlertID = @AlertID");
+                Assert.AreEqual(0, s.Due().Count, "The channel was never told about the remaining alert");
+
+                /* A new episode isn't affected */
+                s.Exec("UPDATE Alert.ActiveAlerts SET IsResolved = 1, IsAcknowledged = 0, LastNotification = NULL WHERE InstanceID = @InstanceID");
+                s.Run("CPU", (ruleA, 20));
+                Assert.AreEqual(1, s.Due().Count, "Sent when it's raised again");
+            });
+        }
+
+        /// <summary>PagerDuty and webhook thread keys are made from the instance, alert key and trigger date.  If they matched, resolving one alert would close the other's incident</summary>
+        [TestMethod]
+        public void SameAlertInSeveralGroupsHasDifferentTriggerDates()
+        {
+            RunGroupScenario(s =>
+            {
+                int ruleDefault = s.AddRule(0), ruleA = s.AddRule(s.AddGroup("Team A")), ruleB = s.AddRule(s.AddGroup("Team B"));
+                s.Run("CPU", (ruleDefault, 10), (ruleA, 10), (ruleB, 10));
+                Assert.AreEqual(3, s.TriggerTicks().Distinct().Count());
+            });
+        }
+
         [TestMethod]
         public void FailedNotificationDoesNotHideAnother()
         {
@@ -309,17 +371,26 @@ namespace DBADash.Test
         /// the dacpac deployed over it, as the service does, so the pre & post deployment scripts run either side of the column being dropped.
         /// </summary>
         [TestMethod]
-        public void UpgradeKeepsChannelGroups()
+        [DataRow(true, DisplayName = "From a version with groups")]
+        [DataRow(false, DisplayName = "From a version before groups")]
+        public void UpgradeKeepsChannelGroups(bool hadGroups)
         {
-            const string Channels = "INSERT INTO Alert.NotificationChannel(NotificationChannelTypeID,ChannelName,ChannelDetails,GroupID) VALUES";
             using var cn = new SqlConnection(ConnectionString);
             cn.Open();
-            Execute(@"
+            Execute("DROP TABLE Alert.NotificationChannelGroupMember");
+            if (hadGroups)
+            {
+                Execute(@"
 ALTER TABLE Alert.NotificationChannel ADD GroupID INT NOT NULL CONSTRAINT DF_NotificationChannel_GroupID DEFAULT(0)
-DROP TABLE Alert.NotificationChannelGroupMember
 INSERT INTO Alert.NotificationChannelGroup(GroupName) VALUES(N'Upgrade group')");
-            Execute($@"DECLARE @GroupID INT = (SELECT GroupID FROM Alert.NotificationChannelGroup WHERE GroupName = N'Upgrade group')
-{Channels}(1,N'Upgrade default',N'{{}}',0),(1,N'Upgrade named',N'{{}}',@GroupID),(1,N'Upgrade missing',N'{{}}',-99)");
+                Execute(@"DECLARE @GroupID INT = (SELECT GroupID FROM Alert.NotificationChannelGroup WHERE GroupName = N'Upgrade group')
+INSERT INTO Alert.NotificationChannel(NotificationChannelTypeID,ChannelName,ChannelDetails,GroupID)
+VALUES(1,N'Upgrade default',N'{}',0),(1,N'Upgrade named',N'{}',@GroupID),(1,N'Upgrade missing',N'{}',-99)");
+            }
+            else
+            {
+                Execute("INSERT INTO Alert.NotificationChannel(NotificationChannelTypeID,ChannelName,ChannelDetails) VALUES(1,N'Upgrade default',N'{}')");
+            }
             try
             {
                 var dacpac = MessageAuthorizationSqlTests.FindDacpac();
@@ -336,7 +407,10 @@ WHERE NC.ChannelName LIKE N'Upgrade%'", cn);
                 {
                     while (rdr.Read()) migrated.Add((rdr.GetString(0), rdr.GetString(1)));
                 }
-                CollectionAssert.AreEquivalent(new[] { ("Upgrade default", "(Default)"), ("Upgrade named", "Upgrade group"), ("Upgrade missing", "(Default)") }, migrated);
+                var expected = hadGroups
+                    ? new[] { ("Upgrade default", "(Default)"), ("Upgrade named", "Upgrade group"), ("Upgrade missing", "(Default)") }
+                    : new[] { ("Upgrade default", "(Default)") };
+                CollectionAssert.AreEquivalent(expected, migrated);
 
                 cmd.CommandText = "SELECT CASE WHEN COL_LENGTH('Alert.NotificationChannel','GroupID') IS NULL AND OBJECT_ID('Alert.NotificationChannelGroupMigration') IS NULL THEN 1 ELSE 0 END";
                 Assert.AreEqual(1, cmd.ExecuteScalar(), "The old column and the table used to migrate it are removed");
@@ -451,6 +525,15 @@ UPDATE Alert.ActiveAlerts
 	Escalated = DATEADD(mi,-{mins},Escalated)
 WHERE InstanceID = @InstanceID
 UPDATE Alert.NotificationLog SET NotificationDate = DATEADD(mi,-{mins},NotificationDate)");
+
+            /// <summary>As used in Alert.DefaultThreadKey</summary>
+            public List<long> TriggerTicks()
+            {
+                using var rdr = Command("SELECT TriggerDate FROM Alert.ActiveAlerts WHERE InstanceID=@InstanceID", ("@InstanceID", instanceID)).ExecuteReader();
+                var ticks = new List<long>();
+                while (rdr.Read()) ticks.Add(rdr.GetDateTime(0).Ticks);
+                return ticks;
+            }
 
             public void Exec(string sql) => Command(sql, ("@InstanceID", instanceID)).ExecuteNonQuery();
 

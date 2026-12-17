@@ -2292,6 +2292,15 @@ BEGIN
 	COMMIT'
 END
 
+/* A channel without a group isn't sent anything.  Channels from before there were groups weren't in the migration above, so they go in the default group */
+INSERT INTO Alert.NotificationChannelGroupMember(NotificationChannelID,GroupID)
+SELECT NC.NotificationChannelID,0
+FROM Alert.NotificationChannel NC
+WHERE NOT EXISTS(SELECT 1
+			FROM Alert.NotificationChannelGroupMember GM
+			WHERE GM.NotificationChannelID = NC.NotificationChannelID
+			)
+
 /*
 	ResourceGovernorConfiguration collection no longer run non-enterprise edition engines.
 	Remove the row from CollectionDates to prevent warnings about snapshot age for this collection
