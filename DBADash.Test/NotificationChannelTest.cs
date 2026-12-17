@@ -4,6 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 
 namespace DBADashConfig.Test
@@ -553,6 +554,81 @@ namespace DBADashConfig.Test
 
             // Assert
             Assert.AreEqual("to@example.com", result, "Resolved alerts should fall back to ToEmail when ResolutionToEmail is whitespace");
+        }
+
+        [TestMethod]
+        public void GetRecipients_SingleAddress_IsNamedFromChannel()
+        {
+            var emailChannel = CreateEmailChannel();
+
+            var recipient = emailChannel.GetRecipients(CreateTestAlert(isResolved: false)).Single();
+            Assert.AreEqual("to@example.com", recipient.Address);
+            Assert.AreEqual(DefaultChannelName, recipient.Name, "Defaults to the channel name");
+
+            emailChannel.To = "Ops";
+            Assert.AreEqual("Ops", emailChannel.GetRecipients(CreateTestAlert(isResolved: false)).Single().Name);
+
+            recipient = emailChannel.GetRecipients(CreateTestAlert(isResolved: true)).Single();
+            Assert.AreEqual("resolved@example.com", recipient.Address);
+            Assert.AreEqual("resolved@example.com", recipient.Name, "Defaults to the resolution address");
+
+            emailChannel.ResolutionTo = "Resolved";
+            Assert.AreEqual("Resolved", emailChannel.GetRecipients(CreateTestAlert(isResolved: true)).Single().Name);
+        }
+
+        [TestMethod]
+        public void GetRecipients_SingleAddressWithName_KeepsItsOwnName()
+        {
+            var emailChannel = CreateEmailChannel(toEmail: "Jane <jane@example.com>");
+
+            var recipient = emailChannel.GetRecipients(CreateTestAlert(isResolved: false)).Single();
+
+            Assert.AreEqual("jane@example.com", recipient.Address);
+            Assert.AreEqual("Jane", recipient.Name);
+        }
+
+        [TestMethod]
+        public void GetRecipients_MultipleAddresses_ReturnsEach()
+        {
+            var emailChannel = CreateEmailChannel(
+                toEmail: "a@example.com;b@example.com; \"Doe, Jane\" <jane@example.com>; A@example.com;",
+                resolutionToEmail: "c@example.com; d@example.com");
+            emailChannel.To = "Ops";
+            emailChannel.ResolutionTo = "Resolved";
+
+            var recipients = emailChannel.GetRecipients(CreateTestAlert(isResolved: false));
+            CollectionAssert.AreEqual(new[] { "a@example.com", "b@example.com", "jane@example.com" }, recipients.Select(r => r.Address).ToArray());
+            Assert.IsTrue(string.IsNullOrEmpty(recipients[0].Name), "One name can't describe several people");
+            Assert.AreEqual("Doe, Jane", recipients[2].Name);
+
+            recipients = emailChannel.GetRecipients(CreateTestAlert(isResolved: true));
+            CollectionAssert.AreEqual(new[] { "c@example.com", "d@example.com" }, recipients.Select(r => r.Address).ToArray());
+            Assert.IsTrue(recipients.All(r => string.IsNullOrEmpty(r.Name)));
+        }
+
+        [TestMethod]
+        public void GetRecipients_ResolutionToEmailWithOnlySeparators_FallsBackToToEmail()
+        {
+            var emailChannel = CreateEmailChannel(resolutionToEmail: " ; ");
+
+            Assert.AreEqual("to@example.com", emailChannel.GetRecipients(CreateTestAlert(isResolved: true)).Single().Address);
+        }
+
+        [TestMethod]
+        [DataRow("a@example.com", null, null)]
+        [DataRow("a@example.com; Ops <b@example.com>", "c@example.com;d@example.com", null)]
+        [DataRow(null, null, "Email to is required")]
+        [DataRow(" ; ", null, "Email to is required")]
+        [DataRow("a@example.com; not valid; b@", null, "To Email has addresses that aren't valid: not valid; b@")]
+        [DataRow("a@example.com", "c@example.com; oops", "Resolution To Email has addresses that aren't valid: oops")]
+        public void Validate_EmailAddresses(string toEmail, string resolutionToEmail, string expectedError)
+        {
+            var emailChannel = CreateEmailChannel(toEmail, resolutionToEmail);
+            emailChannel.EmailServerID = 1;
+
+            var errors = emailChannel.Validate(new ValidationContext(emailChannel)).Select(r => r.ErrorMessage).ToArray();
+
+            CollectionAssert.AreEqual(expectedError == null ? Array.Empty<string>() : new[] { expectedError }, errors);
         }
     }
 }
