@@ -29,6 +29,7 @@
         private void InitializeComponent()
         {
             pnlThresholds = new System.Windows.Forms.Panel();
+            chkIgnoreCancelled = new System.Windows.Forms.CheckBox();
             chkAgentIsRunningCheck = new System.Windows.Forms.CheckBox();
             chkLastFailIsCritical = new System.Windows.Forms.CheckBox();
             chkLastFailIsWarning = new System.Windows.Forms.CheckBox();
@@ -75,6 +76,7 @@
             // 
             // pnlThresholds
             // 
+            pnlThresholds.Controls.Add(chkIgnoreCancelled);
             pnlThresholds.Controls.Add(chkAgentIsRunningCheck);
             pnlThresholds.Controls.Add(chkLastFailIsCritical);
             pnlThresholds.Controls.Add(chkLastFailIsWarning);
@@ -107,6 +109,17 @@
             pnlThresholds.Name = "pnlThresholds";
             pnlThresholds.Size = new System.Drawing.Size(607, 340);
             pnlThresholds.TabIndex = 2;
+            // 
+            // chkIgnoreCancelled
+            // 
+            chkIgnoreCancelled.AutoSize = true;
+            chkIgnoreCancelled.Location = new System.Drawing.Point(13, 248);
+            chkIgnoreCancelled.Margin = new System.Windows.Forms.Padding(3, 4, 3, 4);
+            chkIgnoreCancelled.Name = "chkIgnoreCancelled";
+            chkIgnoreCancelled.Size = new System.Drawing.Size(393, 24);
+            chkIgnoreCancelled.TabIndex = 21;
+            chkIgnoreCancelled.Text = "Ignore Cancelled (don't count cancelled jobs as failed)";
+            chkIgnoreCancelled.UseVisualStyleBackColor = true;
             // 
             // chkAgentIsRunningCheck
             // 
@@ -493,5 +506,6 @@
         private System.Windows.Forms.CheckBox chkInherit;
         private System.Windows.Forms.Button bttnUpdate;
         private System.Windows.Forms.CheckBox chkAgentIsRunningCheck;
+        private System.Windows.Forms.CheckBox chkIgnoreCancelled;
     }
 }

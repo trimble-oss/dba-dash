@@ -68,7 +68,10 @@ SELECT J.Instance,
 	   J.JobStatus,
        J.AckDate,
        J.AckStatus,
-       J.StepLastFailed
+       J.StepLastFailed,
+       J.IgnoreCancelled,
+       J.CancelledCount24Hrs,
+       J.CancelledCount7Days
 FROM dbo.AgentJobStatus J
 WHERE J.JobStatus IN(' + @StatusesString + ')
 ' + CASE WHEN @enabled IS NULL THEN '' ELSE 'AND J.enabled=@enabled' END + '

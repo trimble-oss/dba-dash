@@ -19,7 +19,8 @@ SELECT InstanceID,
        JobStepFails7DaysCritical,
        LastFailIsCritical,
        LastFailIsWarning,
-       AgentIsRunningCheck
+       AgentIsRunningCheck,
+       IgnoreCancelled
 FROM dbo.AgentJobThresholds
 WHERE InstanceID=@InstanceID
 AND job_id= @JobID

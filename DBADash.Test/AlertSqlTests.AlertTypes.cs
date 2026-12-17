@@ -273,6 +273,143 @@ IF EXISTS(SELECT 1 FROM Alert.ActiveAlerts WHERE AlertType = @Type AND UpdateCou
             CollectionAssert.AreEquivalent(new[] { "Job:26 hours", "Job:102 hours" }, alerts.Select(a => a.AlertKey).ToList());
         }
 
+        /// <summary>
+        /// A row of SQL Agent job history on @Alert or @OK, with its run_status (0 failed, 1 succeeded, 3 cancelled).  Step 0 is the outcome
+        /// of the job.  MinsAgo is when it started.
+        /// </summary>
+        private sealed record JobRun(string Instance, string Job, int MinsAgo, int Status, int Step = 0, int DurationMins = 0);
+
+        /// <summary>Loads job history with dbo.JobHistory_Upd, so LastFailed, LastSucceeded and the stats are set the way a collection sets them</summary>
+        private static string JobRuns(params JobRun[] runs) =>
+            string.Concat(runs.GroupBy(r => r.Instance).Select(g => $@"
+DELETE @Runs
+INSERT INTO @Runs(instance_id,job_id,step_id,step_name,run_status,run_date,run_time,run_duration,retries_attempted)
+SELECT @RunID + ROW_NUMBER() OVER(ORDER BY R.MinsAgo DESC, R.Step DESC), J.job_id, R.Step, CONCAT(N'Step ', R.Step), R.run_status, CONVERT(INT,CONVERT(CHAR(8),T.RunDate,112)), CONVERT(INT,REPLACE(CONVERT(CHAR(8),T.RunDate,108),':','')), R.DurationMins/60*10000 + R.DurationMins%60*100, 0
+FROM (VALUES{string.Join(",", g.Select(r => $"(N'{r.Job}',{r.MinsAgo},{r.Status},{r.Step},{r.DurationMins})"))}) R(Job,MinsAgo,run_status,Step,DurationMins)
+CROSS APPLY(SELECT DATEADD(mi,-R.MinsAgo,@RunsNow) AS RunDate) T
+JOIN dbo.Jobs J ON J.InstanceID = {g.Key} AND J.name = R.Job
+SET @RunID += 100
+SET @RunsDate = DATEADD(s,1,@RunsDate)
+EXEC dbo.JobHistory_Upd @InstanceID = {g.Key}, @JobHistory = @Runs, @SnapshotDate = @RunsDate
+"));
+
+        private const string JobsWithHistory = @"
+DECLARE @Type VARCHAR(50)='AgentJob'
+DECLARE @Runs dbo.JobHistory, @RunID INT = 0, @RunsNow DATETIME = GETUTCDATE(), @RunsDate DATETIME2(2) = SYSUTCDATETIME()
+INSERT INTO dbo.Jobs(InstanceID,job_id,name,enabled,category,IsActive)
+VALUES(@Alert,NEWID(),N'Backup job',1,N'Database Maintenance',1),
+	(@OK,NEWID(),N'Backup job',1,N'Database Maintenance',1)
+";
+
+        private const string IgnoreCancelled = @"{""IgnoreCancelled"":true}";
+
+        /// <summary>A cancelled job is treated as failed, unless the rule ignores cancelled executions</summary>
+        [TestMethod]
+        [DataRow(null, true)]
+        [DataRow(@"{""IgnoreCancelled"":false}", true)]
+        [DataRow(IgnoreCancelled, false)]
+        public void AgentJobAlertForCancelledJobs(string? details, bool expectCancelledAlert)
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 10, 0), new("@OK", "Backup job", 10, 3))
+                + Rule("AgentJob", "AgentJob", details: details) + @"
+EXEC Alert.AgentJobAlert_Upd", expectCancelledAlert ? ["Alert", "OK"] : ["Alert"]);
+        }
+
+        /// <summary>A failure followed by a cancelled execution before the alerts are next processed still alerts.  One that has succeeded since doesn't.</summary>
+        [TestMethod]
+        public void AgentJobAlertIgnoringCancelledFindsTheFailureBeforeIt()
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 20, 0), new("@Alert", "Backup job", 10, 3),
+                    new("@OK", "Backup job", 20, 0), new("@OK", "Backup job", 15, 1), new("@OK", "Backup job", 10, 3))
+                + Rule("AgentJob", "AgentJob", details: IgnoreCancelled) + @"
+EXEC Alert.AgentJobAlert_Upd", "Alert");
+        }
+
+        /// <summary>
+        /// The jobs ran for 2 hours before they failed and have been cancelled since.  The failure is recent on @Alert, which finished 10 minutes
+        /// ago.  It's not on @OK, which finished over an hour ago, even though the cancelled execution is.
+        /// </summary>
+        [TestMethod]
+        public void AgentJobAlertIgnoringCancelledForLongRunningJob()
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 130, 0, DurationMins: 120), new("@Alert", "Backup job", 5, 3),
+                    new("@OK", "Backup job", 200, 0, DurationMins: 120), new("@OK", "Backup job", 5, 3))
+                + Rule("AgentJob", "AgentJob", details: IgnoreCancelled) + @"
+EXEC Alert.AgentJobAlert_Upd
+EXEC Alert.AgentJobAlert_Upd
+IF EXISTS(SELECT 1 FROM Alert.ActiveAlerts WHERE AlertType = @Type AND UpdateCount > 0) THROW 50000,'The same failure was reported twice',1;", "Alert");
+        }
+
+        /// <summary>A failure after a cancelled execution that was already seen (and ignored) is new</summary>
+        [TestMethod]
+        public void AgentJobAlertIgnoringCancelledAlertsForAFailureAfterIt()
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 20, 3), new("@OK", "Backup job", 20, 3))
+                + Rule("AgentJob", "AgentJob", details: IgnoreCancelled) + @"
+EXEC Alert.AgentJobAlert_Upd" + JobRuns(new("@Alert", "Backup job", 10, 0), new("@OK", "Backup job", 10, 3)) + @"
+EXEC Alert.AgentJobAlert_Upd", "Alert");
+        }
+
+        /// <summary>
+        /// Cancelling a job doesn't resolve the alert for its failure.  Succeeding does, even if it's cancelled again before the alerts are
+        /// next processed.
+        /// </summary>
+        [TestMethod]
+        public void AgentJobAlertIgnoringCancelledResolvesOnlyOnSuccess()
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 30, 0), new("@OK", "Backup job", 30, 0))
+                + Rule("AgentJob", "AgentJob", details: IgnoreCancelled) + @"
+EXEC Alert.AgentJobAlert_Upd
+IF (SELECT COUNT(*) FROM Alert.ActiveAlerts WHERE AlertType = @Type AND IsResolved = 0) <> 2 THROW 50000,'Expected both failures to alert',1;"
+                + JobRuns(new("@Alert", "Backup job", 10, 3), new("@OK", "Backup job", 20, 1), new("@OK", "Backup job", 10, 3)) + @"
+EXEC Alert.AgentJobAlert_Upd", "Alert");
+        }
+
+        /// <summary>Turning the option on resolves an alert that was raised for a cancelled execution, but not one for a failure</summary>
+        [TestMethod]
+        public void AgentJobAlertForCancelledJobResolvesWhenRuleChangedToIgnoreThem()
+        {
+            AssertAlerted(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 10, 0), new("@OK", "Backup job", 10, 3))
+                + Rule("AgentJob", "AgentJob") + @"
+EXEC Alert.AgentJobAlert_Upd
+IF (SELECT COUNT(*) FROM Alert.ActiveAlerts WHERE AlertType = @Type AND IsResolved = 0) <> 2 THROW 50000,'Expected both jobs to alert',1;
+UPDATE Alert.Rules SET Details = N'" + IgnoreCancelled + @"' WHERE Type = @Type
+EXEC Alert.AgentJobAlert_Upd", "Alert");
+        }
+
+        /// <summary>
+        /// A high priority rule that ignores cancelled executions and a low priority one that doesn't, in the same group, share an alert for
+        /// the job.  Cancelling the job while its failure is unresolved only matches the low priority rule, which doesn't take the alert over.
+        /// It does once the job has succeeded since the failure.
+        /// </summary>
+        [TestMethod]
+        public void AgentJobAlertForFailureKeepsItsRuleWhenCancelled()
+        {
+            var rules = new Dictionary<string, (int Priority, bool IgnoreCancelled)>();
+            RunAndRollback(TwoInstances + JobsWithHistory + JobRuns(new("@Alert", "Backup job", 30, 0), new("@OK", "Backup job", 30, 0))
+                + $@"
+INSERT INTO Alert.Rules(Type,AlertKey,Priority,ApplyToTagID,IsActive,Details)
+VALUES(@Type,N'AgentJob',30,-1,1,N'{{""IgnoreCancelled"":false}}'),
+	(@Type,N'AgentJob',10,-1,1,N'{IgnoreCancelled}')
+EXEC Alert.AgentJobAlert_Upd
+IF (SELECT COUNT(*) FROM Alert.ActiveAlerts WHERE AlertType = @Type AND IsResolved = 0 AND Priority = 10) <> 2 THROW 50000,'Expected both failures to alert with the high priority rule',1;"
+                + JobRuns(new("@Alert", "Backup job", 10, 3), new("@OK", "Backup job", 20, 1), new("@OK", "Backup job", 10, 3)) + @"
+EXEC Alert.AgentJobAlert_Upd
+SELECT I.ConnectionID, AA.Priority, R.Details
+FROM Alert.ActiveAlerts AA
+JOIN dbo.Instances I ON I.InstanceID = AA.InstanceID
+JOIN Alert.Rules R ON R.RuleID = AA.RuleID
+WHERE AA.AlertType = @Type
+AND AA.IsResolved = 0", cmd =>
+            {
+                using var rdr = cmd.ExecuteReader();
+                while (rdr.Read()) rules.Add(rdr.GetString(0), (rdr.GetByte(1), rdr.GetString(2) == IgnoreCancelled));
+            });
+            Assert.AreEqual(2, rules.Count);
+            Assert.AreEqual((10, true), rules["Alert"], "The failure isn't resolved");
+            Assert.AreEqual((30, false), rules["OK"], "The failure is resolved, so the alert is for the cancelled execution");
+        }
+
         [TestMethod]
         public void FailedLoginsAlertAtThreshold()
         {

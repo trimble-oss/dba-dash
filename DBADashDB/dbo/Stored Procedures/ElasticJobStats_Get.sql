@@ -38,6 +38,7 @@ FROM dbo.RollupRanges(@FromDate, @ToDate, CASE WHEN @DateGroupingMin >= 60 AND @
 
 SELECT	G.DateGroup,
 		SUM(JS.FailedCount) AS FailedCount,
+		SUM(ISNULL(JS.CancelledCount,0)) AS CancelledCount, /* Included in FailedCount */
 		SUM(JS.SucceededCount) AS SucceededCount,
 		SUM(JS.SkippedCount) AS SkippedCount,
 		SUM(JS.RetryCount) AS RetryCount,
@@ -46,7 +47,7 @@ SELECT	G.DateGroup,
 		MIN(JS.MinRunDurationSec) AS MinDurationSec,
 		SUM(JS.RunDurationSec) AS TotalDurationSec
 FROM (	/* The part hour at the start of the window, from the executions */
-		SELECT R.RunDateTime, R.FailedCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
+		SELECT R.RunDateTime, R.FailedCount, R.CancelledCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
 		FROM dbo.ElasticJobStats_RAW R
 		WHERE R.InstanceID = @InstanceID
 		AND R.job_id = @JobID
@@ -57,7 +58,7 @@ FROM (	/* The part hour at the start of the window, from the executions */
 		AND R.create_time < @HourFrom
 		UNION ALL
 		/* The whole hours, from the rollup */
-		SELECT H.RunDateTime, H.FailedCount, H.SucceededCount, H.SkippedCount, H.RetryCount, H.TimedCount, H.RunDurationSec, H.MaxRunDurationSec, H.MinRunDurationSec
+		SELECT H.RunDateTime, H.FailedCount, H.CancelledCount, H.SucceededCount, H.SkippedCount, H.RetryCount, H.TimedCount, H.RunDurationSec, H.MaxRunDurationSec, H.MinRunDurationSec
 		FROM dbo.ElasticJobStats_60MIN H
 		WHERE H.InstanceID = @InstanceID
 		AND H.job_id = @JobID
@@ -66,7 +67,7 @@ FROM (	/* The part hour at the start of the window, from the executions */
 		AND H.RunDateTime < @HourTo
 		UNION ALL
 		/* The part hour at the end */
-		SELECT R.RunDateTime, R.FailedCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
+		SELECT R.RunDateTime, R.FailedCount, R.CancelledCount, R.SucceededCount, R.SkippedCount, R.RetryCount, R.TimedCount, R.RunDurationSec, R.MaxRunDurationSec, R.MinRunDurationSec
 		FROM dbo.ElasticJobStats_RAW R
 		WHERE R.InstanceID = @InstanceID
 		AND R.job_id = @JobID

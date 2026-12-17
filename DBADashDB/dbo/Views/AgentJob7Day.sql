@@ -8,11 +8,16 @@ WITH agg AS (
 		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id = 0 THEN JS.FailedCount ELSE 0 END) AS FailCount24Hrs,
 		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id = 0 THEN JS.SucceededCount ELSE 0 END) AS SucceededCount24Hrs,
 		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-7,GETUTCDATE()) AND JS.step_id > 0 THEN JS.FailedCount ELSE 0 END) AS JobStepFails7Days,
-		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-7,GETUTCDATE()) AND JS.step_id > 0 THEN JS.FailedCount ELSE 0 END) AS JobStepFails24Hrs,
+		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id > 0 THEN JS.FailedCount ELSE 0 END) AS JobStepFails24Hrs,
 		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-7,GETUTCDATE()) THEN JS.RetryCount ELSE 0 END) AS RetryCount7Days,
-		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-7,GETUTCDATE()) THEN JS.RetryCount ELSE 0 END) AS RetryCount24Hrs,
+		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) THEN JS.RetryCount ELSE 0 END) AS RetryCount24Hrs,
 		MAX(CASE WHEN JS.step_id=0 THEN JS.MaxRunDurationSec ELSE NULL END) AS MaxDurationSec,
-		AVG(CASE WHEN JS.step_id=0 THEN JS.RunDurationSec / NULLIF((JS.FailedCount+JS.SucceededCount),0) ELSE NULL END) AS AvgDurationSec
+		AVG(CASE WHEN JS.step_id=0 THEN JS.RunDurationSec / NULLIF((JS.FailedCount+JS.SucceededCount),0) ELSE NULL END) AS AvgDurationSec,
+		/* Included in the fail counts */
+		SUM(CASE WHEN JS.step_id = 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS CancelledCount7Days,
+		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id = 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS CancelledCount24Hrs,
+		SUM(CASE WHEN JS.step_id > 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS JobStepCancelled7Days,
+		SUM(CASE WHEN JS.RunDateTime >= DATEADD(d,-1,GETUTCDATE()) AND JS.step_id > 0 THEN ISNULL(JS.CancelledCount,0) ELSE 0 END) AS JobStepCancelled24Hrs
 	FROM dbo.JobStats_60MIN JS 
 	WHERE JS.RunDateTime >= CAST(DATEADD(d,-7,GETUTCDATE()) AS DATETIME2(2))
 	GROUP BY JS.InstanceID,job_id
@@ -44,7 +49,13 @@ SELECT I.InstanceID,
 	J.AckDate,
 	J.StepLastFailed,
 	DATEDIFF(mi,J.LastFailed,GETUTCDATE()) AS TimeSinceLastFailedMin,
-	DATEDIFF(mi,J.LastSucceeded,GETUTCDATE()) AS TimeSinceLastSucceededMin
+	DATEDIFF(mi,J.LastSucceeded,GETUTCDATE()) AS TimeSinceLastSucceededMin,
+	ISNULL(agg.CancelledCount7Days,0) AS CancelledCount7Days,
+	ISNULL(agg.CancelledCount24Hrs,0) AS CancelledCount24Hrs,
+	ISNULL(agg.JobStepCancelled7Days,0) AS JobStepCancelled7Days,
+	ISNULL(agg.JobStepCancelled24Hrs,0) AS JobStepCancelled24Hrs,
+	J.LastFailedExCancelled,
+	J.StepLastFailedExCancelled
 FROM dbo.Instances I 
 JOIN  dbo.Jobs J ON I.InstanceID = J.InstanceID
 LEFT JOIN agg ON J.job_id = agg.job_id AND J.InstanceID = agg.InstanceID

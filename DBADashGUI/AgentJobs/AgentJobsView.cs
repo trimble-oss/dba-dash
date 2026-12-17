@@ -420,6 +420,12 @@ namespace DBADashGUI.AgentJobs
 
         private static ColumnMetadata Hidden() => new() { Visible = false };
 
+        // Descriptions for the failures on the job pages, which are the ones the status is based on (dbo.AgentJobStatus, dbo.ElasticJobStatus).
+        // The Job Stats tab doesn't use the thresholds - it always counts cancelled executions as failed.
+        internal const string FailuresDescription = "Includes cancelled executions, unless Ignore Cancelled is set in the job's thresholds";
+        internal const string CancelledDescription = "Executions that were cancelled.  Included in the fail count, unless Ignore Cancelled is set in the job's thresholds";
+        internal const string IgnoreCancelledDescription = "Ignore Cancelled is set in the job's thresholds: cancelled executions aren't included in the failures on this page";
+
         public static SystemReport Instance => new()
         {
             ViewType = typeof(AgentJobsView),
@@ -461,24 +467,27 @@ namespace DBADashGUI.AgentJobs
                         ["enabled"] = new() { Alias = "Enabled" },
                         ["category"] = new() { Alias = "Category" },
                         ["description"] = new() { Alias = "Description" },
-                        ["LastFailed"] = new() { Alias = "Last Failed", Highlighting = StatusHighlight("LastFailStatus") },
-                        ["IsLastFail"] = new() { Alias = "Is Last Fail?", Highlighting = StatusHighlight("LastFailStatus") },
-                        ["TimeSinceLastFailed"] = new() { Alias = "Time Since Last Fail", Highlighting = StatusHighlight("TimeSinceLastFailureStatus") },
-                        ["StepLastFailed"] = new() { Alias = "Step Last Failed" },
+                        ["LastFailed"] = new() { Alias = "Last Failed", Description = FailuresDescription, Highlighting = StatusHighlight("LastFailStatus") },
+                        ["IsLastFail"] = new() { Alias = "Is Last Fail?", Description = FailuresDescription, Highlighting = StatusHighlight("LastFailStatus") },
+                        ["TimeSinceLastFailed"] = new() { Alias = "Time Since Last Fail", Description = FailuresDescription, Highlighting = StatusHighlight("TimeSinceLastFailureStatus") },
+                        ["StepLastFailed"] = new() { Alias = "Step Last Failed", Description = FailuresDescription },
                         ["LastSucceeded"] = new() { Alias = "Last Succeeded" },
                         ["TimeSinceLastSucceeded"] = new() { Alias = "Time Since Last Succeeded", Highlighting = StatusHighlight("TimeSinceLastSucceededStatus") },
                         ["AckDate"] = new() { Alias = "Acknowledged Date" },
-                        ["FailCount24Hrs"] = new() { Alias = "Fail Count (24Hrs)", Highlighting = StatusHighlight("FailCount24HrsStatus") },
+                        ["FailCount24Hrs"] = new() { Alias = "Fail Count (24Hrs)", Description = FailuresDescription, Highlighting = StatusHighlight("FailCount24HrsStatus") },
                         ["SucceededCount24Hrs"] = new() { Alias = "Succeed Count (24Hrs)" },
-                        ["FailCount7Days"] = new() { Alias = "Fail Count (7 Days)", Highlighting = StatusHighlight("FailCount7DaysStatus") },
+                        ["CancelledCount24Hrs"] = new() { Alias = "Cancelled Count (24Hrs)", Visible = false, Description = CancelledDescription },
+                        ["FailCount7Days"] = new() { Alias = "Fail Count (7 Days)", Description = FailuresDescription, Highlighting = StatusHighlight("FailCount7DaysStatus") },
                         ["SucceededCount7Days"] = new() { Alias = "Succeed Count (7 Days)" },
-                        ["JobStepFails24Hrs"] = new() { Alias = "Job Step Fails (24Hrs)", Highlighting = StatusHighlight("JobStepFail24HrsStatus") },
-                        ["JobStepFails7Days"] = new() { Alias = "Job Step Fails (7 Days)", Highlighting = StatusHighlight("JobStepFail7DaysStatus") },
+                        ["CancelledCount7Days"] = new() { Alias = "Cancelled Count (7 Days)", Visible = false, Description = CancelledDescription },
+                        ["JobStepFails24Hrs"] = new() { Alias = "Job Step Fails (24Hrs)", Description = FailuresDescription, Highlighting = StatusHighlight("JobStepFail24HrsStatus") },
+                        ["JobStepFails7Days"] = new() { Alias = "Job Step Fails (7 Days)", Description = FailuresDescription, Highlighting = StatusHighlight("JobStepFail7DaysStatus") },
                         ["MaxDurationSec"] = new() { Alias = "Max Duration (sec)" },
                         ["MaxDuration"] = new() { Alias = "Max Duration" },
                         ["AvgDurationSec"] = new() { Alias = "Avg Duration (sec)" },
                         ["AvgDuration"] = new() { Alias = "Avg Duration" },
                         ["ConfiguredLevel"] = new() { Alias = "Configured Level" },
+                        ["IgnoreCancelled"] = new() { Alias = "Ignore Cancelled", Visible = false, Description = IgnoreCancelledDescription },
                         ["IsExcluded"] = Hidden(),
                         ["Configure"] = new() { Alias = "Configure", Link = new JobConfigureLink(), Description = "Configure job thresholds",
                             Highlighting = new CellHighlightingRuleSet("ConfiguredLevel", true)

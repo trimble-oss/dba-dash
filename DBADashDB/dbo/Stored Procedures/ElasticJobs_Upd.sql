@@ -540,7 +540,8 @@ SELECT	C.job_id,
 		CASE WHEN C.step_id > 0 AND C.current_attempts > 1 THEN C.current_attempts - 1 ELSE 0 END AS Retries,
 		O.IsFailed,
 		O.IsSucceeded,
-		O.IsSkipped
+		O.IsSkipped,
+		O.IsCancelled
 INTO #Completed
 FROM #Changed C
 CROSS APPLY dbo.ElasticJobOutcome(C.lifecycle,C.is_active) O
@@ -552,14 +553,18 @@ AND (C.step_id = 0 OR C.target_type = N'SqlDatabase' OR O.IsFailed = 1)
 	SELECT	job_id,
 			MAX(CASE WHEN step_id = 0 AND IsFailed = 1 THEN ISNULL(end_time,create_time) END) AS LastFailed,
 			MAX(CASE WHEN step_id = 0 AND IsSucceeded = 1 THEN ISNULL(end_time,create_time) END) AS LastSucceeded,
-			MAX(CASE WHEN step_id > 0 AND IsFailed = 1 THEN ISNULL(end_time,create_time) END) AS StepLastFailed
+			MAX(CASE WHEN step_id > 0 AND IsFailed = 1 THEN ISNULL(end_time,create_time) END) AS StepLastFailed,
+			MAX(CASE WHEN step_id = 0 AND IsFailed = 1 AND IsCancelled = 0 THEN ISNULL(end_time,create_time) END) AS LastFailedExCancelled,
+			MAX(CASE WHEN step_id > 0 AND IsFailed = 1 AND IsCancelled = 0 THEN ISNULL(end_time,create_time) END) AS StepLastFailedExCancelled
 	FROM #Completed
 	GROUP BY job_id
 )
 UPDATE J
 	SET J.LastFailed = (SELECT MAX(d) FROM (VALUES(L.LastFailed),(J.LastFailed)) V(d)),
 		J.LastSucceeded = (SELECT MAX(d) FROM (VALUES(L.LastSucceeded),(J.LastSucceeded)) V(d)),
-		J.StepLastFailed = (SELECT MAX(d) FROM (VALUES(L.StepLastFailed),(J.StepLastFailed)) V(d))
+		J.StepLastFailed = (SELECT MAX(d) FROM (VALUES(L.StepLastFailed),(J.StepLastFailed)) V(d)),
+		J.LastFailedExCancelled = (SELECT MAX(d) FROM (VALUES(L.LastFailedExCancelled),(J.LastFailedExCancelled)) V(d)),
+		J.StepLastFailedExCancelled = (SELECT MAX(d) FROM (VALUES(L.StepLastFailedExCancelled),(J.StepLastFailedExCancelled)) V(d))
 FROM dbo.ElasticJobs J
 JOIN L ON J.job_id = L.job_id
 WHERE J.InstanceID = @InstanceID
@@ -574,7 +579,8 @@ SELECT	C.job_id,
 		COUNT(C.DurationSec) AS TimedCount,
 		ISNULL(SUM(CAST(C.DurationSec AS BIGINT)),0) AS RunDurationSec,
 		MAX(C.DurationSec) AS MaxRunDurationSec,
-		MIN(C.DurationSec) AS MinRunDurationSec
+		MIN(C.DurationSec) AS MinRunDurationSec,
+		SUM(CAST(C.IsCancelled AS INT)) AS CancelledCount /* Included in FailedCount */
 INTO #60
 FROM #Completed C
 CROSS APPLY dbo.DateGroupingMins(ISNULL(C.start_time,C.create_time),60) DG
@@ -592,7 +598,8 @@ UPDATE S
 		S.TimedCount += T.TimedCount,
 		S.RunDurationSec += T.RunDurationSec,
 		S.MaxRunDurationSec = (SELECT MAX(c) FROM (VALUES (T.MaxRunDurationSec),(S.MaxRunDurationSec)) V(c)),
-		S.MinRunDurationSec = (SELECT MIN(c) FROM (VALUES (T.MinRunDurationSec),(S.MinRunDurationSec)) V(c))
+		S.MinRunDurationSec = (SELECT MIN(c) FROM (VALUES (T.MinRunDurationSec),(S.MinRunDurationSec)) V(c)),
+		S.CancelledCount = ISNULL(S.CancelledCount,0) + T.CancelledCount
 FROM dbo.ElasticJobStats_60MIN S
 JOIN #60 T ON S.job_id = T.job_id AND S.step_id = T.step_id AND S.RunDateTime = T.RunDateTime
 WHERE S.InstanceID = @InstanceID
@@ -610,7 +617,8 @@ INSERT INTO dbo.ElasticJobStats_60MIN(
 	TimedCount,
 	RunDurationSec,
 	MaxRunDurationSec,
-	MinRunDurationSec
+	MinRunDurationSec,
+	CancelledCount
 )
 SELECT	@InstanceID,
 		T.job_id,
@@ -623,7 +631,8 @@ SELECT	@InstanceID,
 		T.TimedCount,
 		T.RunDurationSec,
 		T.MaxRunDurationSec,
-		T.MinRunDurationSec
+		T.MinRunDurationSec,
+		T.CancelledCount
 FROM #60 T
 WHERE NOT EXISTS(
 			SELECT 1

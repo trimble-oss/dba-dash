@@ -9,7 +9,8 @@ SELECT jh.InstanceID,
 	ISNULL(SUM(retries_attempted),0) as RetryCount,
 	ISNULL(SUM(RunDurationSec),0) as RunDurationSec,
 	ISNULL(MAX(RunDurationSec),0) as MaxRunDurationSec,
-	ISNULL(MIN(RunDurationSec),0) as MinRunDurationSec
+	ISNULL(MIN(RunDurationSec),0) as MinRunDurationSec,
+	SUM(CASE WHEN run_status=3 THEN 1 ELSE 0 END) as CancelledCount
 FROM dbo.JobHistory jh
 GROUP BY InstanceID,
 		job_id,

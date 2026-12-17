@@ -31,6 +31,9 @@
     LastFailed DATETIME2(2) NULL,
     AckDate DATETIME2(2) NULL,
     StepLastFailed DATETIME2(2) NULL,
+    /* LastFailed and StepLastFailed count cancelled executions as failures.  These don't - for alert rules and thresholds that ignore them */
+    LastFailedExCancelled DATETIME2(2) NULL,
+    StepLastFailedExCancelled DATETIME2(2) NULL,
     CONSTRAINT PK_Jobs PRIMARY KEY CLUSTERED (InstanceID ASC, job_id ASC),
     CONSTRAINT FK_Jobs_DDL FOREIGN KEY (DDLID) REFERENCES dbo.DDL (DDLID),
     CONSTRAINT FK_Jobs_Instances FOREIGN KEY (InstanceID) REFERENCES dbo.Instances (InstanceID)

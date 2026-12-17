@@ -41,7 +41,7 @@ namespace DBADashAI.Services.Tools
                     new AiEvidenceItem
                     {
                         Source = "Alert.ActiveAlerts + dbo.AgentJobStatus + dbo.JobHistory",
-                        Detail = "Agent job alerts, job status details with fail counts, durations, and step failure info, plus the actual failure error messages from job history for jobs in warning/critical status."
+                        Detail = "Agent job alerts, job status details with fail counts, durations, and step failure info, plus the actual failure error messages from job history for jobs in warning/critical status.  Cancelled executions are included in the fail counts unless IgnoreCancelled is set for the job, and are always included in the messages."
                     }
                 ]
             };
