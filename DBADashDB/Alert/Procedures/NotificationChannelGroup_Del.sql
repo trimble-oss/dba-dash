@@ -9,8 +9,19 @@ BEGIN
 	RETURN
 END
 BEGIN TRAN
-/* Channels and rules revert to the default group (0) when their group is deleted */
-UPDATE Alert.NotificationChannel SET GroupID = 0 WHERE GroupID = @GroupID
+/* Rules revert to the default group (0) when their group is deleted.  So do channels, unless they're in another group */
+INSERT INTO Alert.NotificationChannelGroupMember(NotificationChannelID,GroupID)
+SELECT GM.NotificationChannelID,0
+FROM Alert.NotificationChannelGroupMember GM
+WHERE GM.GroupID = @GroupID
+AND NOT EXISTS(SELECT 1
+			FROM Alert.NotificationChannelGroupMember O
+			WHERE O.NotificationChannelID = GM.NotificationChannelID
+			AND O.GroupID <> GM.GroupID
+			)
+
+DELETE Alert.NotificationChannelGroupMember
+WHERE GroupID = @GroupID
 
 /* 
 	Close existing alerts associated with group.  Avoids duplicates in Alert.ActiveAlerts that might be possible if we updated them to default group.

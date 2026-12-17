@@ -41,12 +41,25 @@ SELECT	NC.NotificationChannelID,
 			WHEN NC.LastFailedNotification > ISNULL(NC.LastSucceededNotification,''19000101'') OR LastSucceededNotification IS NULL THEN 1 
 			WHEN NC.LastFailedNotification > DATEADD(d,-3,SYSUTCDATETIME()) THEN 2  ELSE 4 END AS LastFailureStatus,
 		NC.AcknowledgedNotification,
-		NC.GroupID,
-		G.GroupName,
-		NC.EmailServerID
+		/* Services from before channels could be in several groups need this column to load a channel.  They can run against a newer repository */
+		(SELECT MIN(GM.GroupID)
+			FROM Alert.NotificationChannelGroupMember GM
+			WHERE GM.NotificationChannelID = NC.NotificationChannelID
+			) AS GroupID,
+		STUFF((SELECT '', '' + G.GroupName
+			FROM Alert.NotificationChannelGroupMember GM
+			JOIN Alert.NotificationChannelGroup G ON G.GroupID = GM.GroupID
+			WHERE GM.NotificationChannelID = NC.NotificationChannelID
+			ORDER BY G.GroupName
+			FOR XML PATH(''''),TYPE).value(''.'',''NVARCHAR(MAX)''),1,2,'''') AS GroupName,
+		NC.EmailServerID,
+		STUFF((SELECT '','' + CAST(GM.GroupID AS VARCHAR(11))
+			FROM Alert.NotificationChannelGroupMember GM
+			WHERE GM.NotificationChannelID = NC.NotificationChannelID
+			ORDER BY GM.GroupID
+			FOR XML PATH(''''),TYPE).value(''.'',''VARCHAR(MAX)''),1,1,'''') AS GroupIDs
 FROM Alert.NotificationChannel NC 
 JOIN Alert.NotificationChannelType NCT ON NC.NotificationChannelTypeID = NCT.NotificationChannelTypeID
-LEFT JOIN Alert.NotificationChannelGroup G ON NC.GroupID = G.GroupID
 OUTER APPLY(SELECT COUNT(*) AS ScheduleCount
 			FROM Alert.NotificationChannelSchedule NCS
 			WHERE NCS.NotificationChannelID = NC.NotificationChannelID

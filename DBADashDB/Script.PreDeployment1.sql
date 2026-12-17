@@ -117,3 +117,13 @@ BEGIN
 	EXEC sp_executesql N'DELETE FROM AI.QueryPlanAnalysis WHERE TurnNumber > 1'
 END
 END
+/*
+	Channels could only be in 1 group (Alert.NotificationChannel.GroupID).  They can now be in several (Alert.NotificationChannelGroupMember), so the column is dropped.
+	Keep each channel's group in a table that Script.PostDeployment1.sql reads.  Runs again if an earlier deployment stopped before the column was dropped.
+	Dynamic SQL as the column no longer exists after the upgrade.
+*/
+IF COLUMNPROPERTY(OBJECT_ID('Alert.NotificationChannel'),'GroupID','ColumnId') IS NOT NULL
+BEGIN
+	DROP TABLE IF EXISTS Alert.NotificationChannelGroupMigration
+	EXEC sp_executesql N'SELECT NotificationChannelID, GroupID INTO Alert.NotificationChannelGroupMigration FROM Alert.NotificationChannel'
+END
