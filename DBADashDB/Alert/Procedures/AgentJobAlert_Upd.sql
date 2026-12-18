@@ -1,7 +1,16 @@
 CREATE PROC Alert.AgentJobAlert_Upd
 AS
+/*
+	Alerts for enabled SQL Agent jobs that failed within the last hour and haven't succeeded since.
+
+	dbo.Jobs.LastFailed is the time the failed execution started.  The finish time is used to check if the failure is recent, otherwise jobs
+	that run for over an hour before they fail wouldn't alert.
+
+	Job history is collected for executions that started in the last 7 days, so a job that runs for longer than that before it fails doesn't alert.
+*/
 DECLARE @Type VARCHAR(50)= 'AgentJob'
 DECLARE @AlertKeyPrefix NVARCHAR(256) = 'Job:'
+DECLARE @FailedSince DATETIME2(2) = DATEADD(mi,-60,SYSUTCDATETIME())
 /* Check if we have any rules to process */
 IF NOT EXISTS(
 	SELECT 1 
@@ -24,7 +33,7 @@ CREATE TABLE #RecentJobs(
 	category NVARCHAR(128) COLLATE DATABASE_DEFAULT NULL,
 	PRIMARY KEY(InstanceID,job_id)
 )
-/* Get a list of recently failed jobs */
+/* Get a list of recently failed jobs that haven't succeeded since */
 INSERT INTO #RecentJobs(
 	InstanceID,
 	job_id,
@@ -40,7 +49,17 @@ SELECT InstanceID,
 	J.name,
 	J.category
 FROM dbo.Jobs J
-WHERE J.LastFailed>=DATEADD(mi,-60,SYSUTCDATETIME())
+WHERE (J.LastFailed>=@FailedSince /* Started, so also finished, within the last hour */
+	OR EXISTS(	SELECT 1 /* Started earlier, but finished within the last hour */
+				FROM dbo.JobHistory JH
+				WHERE JH.InstanceID = J.InstanceID
+				AND JH.job_id = J.job_id
+				AND JH.step_id = 0 /* Job outcome */
+				AND JH.RunDateTime = J.LastFailed
+				AND JH.FinishDateTime>=@FailedSince
+				)
+	)
+AND (J.LastSucceeded<J.LastFailed OR J.LastSucceeded IS NULL) /* Last execution status is failed */
 AND J.IsActive=1
 AND J.enabled=1
 
@@ -102,14 +121,10 @@ SELECT J.InstanceID,
 		CONCAT(@AlertKeyPrefix, J.name) AS AlertKey,
 		AJA.RuleID,
 		AJA.GroupID
-FROM dbo.Jobs J
+FROM #RecentJobs J
 JOIN #AgentJobApplicable AJA ON J.InstanceID = AJA.InstanceID 
 LEFT JOIN Alert.AgentJobSnapshot AJS ON AJS.InstanceID = J.InstanceID AND AJS.job_id = J.job_id /* previous snapshot of recently failed jobs */
 WHERE (J.LastFailed > AJS.LastFailed OR AJS.LastFailed IS NULL) /* Job has failed since the last time this proc was run */
-AND J.LastFailed>=DATEADD(mi,-60,SYSUTCDATETIME()) /* Job has failed within the last hour */
-AND (J.LastSucceeded< J.LastFailed OR J.LastSucceeded IS NULL) /* Last execution status is failed */
-AND J.IsActive=1 /* As #RecentJobs - a job missing from the snapshot would look like a new failure every run */
-AND J.enabled=1
 /* Job name matches one of the supplied values or no values supplied */
 AND	(
 	AJA.JobName IS NULL 

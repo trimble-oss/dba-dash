@@ -87,10 +87,10 @@ FROM @JobHistory jh
 OUTER APPLY
     (
         SELECT	DATEADD(s,run_time%100,DATEADD(mi,run_time/100%100,DATEADD(hh,run_time/10000,DATEADD(d,run_date%100-1,DATEADD(mm,run_date/100%100-1,DATEADD(yy,NULLIF(run_date,0)/10000-1900,0)))))) as RunDateTime,
-               ((jh.run_duration / 1000000) * 86400)
-               + (((jh.run_duration - ((jh.run_duration / 1000000) * 1000000)) / 10000) * 3600)
-               + (((jh.run_duration - ((jh.run_duration / 10000) * 10000)) / 100) * 60)
-               + (jh.run_duration - (jh.run_duration / 100) * 100) AS RunDurationSec
+               /* HHMMSS.  The hours aren't limited to 24 or to two digits: 1020000 is 102 hours */
+               ((jh.run_duration / 10000) * 3600)
+               + ((jh.run_duration / 100 % 100) * 60)
+               + (jh.run_duration % 100) AS RunDurationSec
     ) dt
 WHERE jh.instance_id > @max_instance_id;
 

@@ -238,6 +238,41 @@ UPDATE dbo.Jobs SET LastSucceeded = SYSUTCDATETIME() WHERE InstanceID = @Alert A
 EXEC Alert.AgentJobAlert_Upd");
         }
 
+        /// <summary>
+        /// LastFailed is when the failed execution started.  The jobs on @Alert ran for 26 and 102 hours and failed 10 minutes ago.  The ones on
+        /// @OK started at the same time but failed over an hour ago.  Running the proc again doesn't report the same failures twice.
+        /// run_duration is HHMMSS, where the hours aren't limited to 24 or to two digits.
+        /// </summary>
+        [TestMethod]
+        public void AgentJobAlertForLongRunningJob()
+        {
+            var alerts = AssertAlerted(TwoInstances + @"
+DECLARE @Type VARCHAR(50)='AgentJob', @History dbo.JobHistory, @SnapshotDate DATETIME2(2) = SYSUTCDATETIME()
+DECLARE @Runs TABLE(InstanceID INT, instance_id INT, job_id UNIQUEIDENTIFIER DEFAULT NEWID(), name NVARCHAR(128), Started DATETIME, run_duration INT)
+INSERT INTO @Runs(InstanceID,instance_id,name,Started,run_duration)
+VALUES(@Alert,1,N'26 hours',DATEADD(mi,-(26*60+10),GETUTCDATE()),260000),
+	(@Alert,2,N'102 hours',DATEADD(mi,-(102*60+10),GETUTCDATE()),1020000),
+	(@OK,1,N'24 hours',DATEADD(mi,-(26*60+10),GETUTCDATE()),240000),
+	(@OK,2,N'100 hours',DATEADD(mi,-(102*60+10),GETUTCDATE()),1000000)
+INSERT INTO dbo.Jobs(InstanceID,job_id,name,enabled,category,IsActive)
+SELECT InstanceID,job_id,name,1,N'Database Maintenance',1 FROM @Runs
+
+INSERT INTO @History(instance_id,job_id,step_id,step_name,run_status,run_date,run_time,run_duration,retries_attempted)
+SELECT instance_id,job_id,0,N'(Job outcome)',0,CONVERT(INT,CONVERT(CHAR(8),Started,112)),CONVERT(INT,REPLACE(CONVERT(CHAR(8),Started,108),':','')),run_duration,0
+FROM @Runs WHERE InstanceID = @Alert
+EXEC dbo.JobHistory_Upd @InstanceID = @Alert, @JobHistory = @History, @SnapshotDate = @SnapshotDate
+DELETE @History
+INSERT INTO @History(instance_id,job_id,step_id,step_name,run_status,run_date,run_time,run_duration,retries_attempted)
+SELECT instance_id,job_id,0,N'(Job outcome)',0,CONVERT(INT,CONVERT(CHAR(8),Started,112)),CONVERT(INT,REPLACE(CONVERT(CHAR(8),Started,108),':','')),run_duration,0
+FROM @Runs WHERE InstanceID = @OK
+EXEC dbo.JobHistory_Upd @InstanceID = @OK, @JobHistory = @History, @SnapshotDate = @SnapshotDate
+" + Rule("AgentJob", "AgentJob") + @"
+EXEC Alert.AgentJobAlert_Upd
+EXEC Alert.AgentJobAlert_Upd
+IF EXISTS(SELECT 1 FROM Alert.ActiveAlerts WHERE AlertType = @Type AND UpdateCount > 0) THROW 50000,'The same failure was reported twice',1;", "Alert", "Alert");
+            CollectionAssert.AreEquivalent(new[] { "Job:26 hours", "Job:102 hours" }, alerts.Select(a => a.AlertKey).ToList());
+        }
+
         [TestMethod]
         public void FailedLoginsAlertAtThreshold()
         {
