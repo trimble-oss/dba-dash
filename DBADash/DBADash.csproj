@@ -44,6 +44,7 @@
     <EmbeddedResource Include="SQL\SQLSpinlockStats.sql" />
     <EmbeddedResource Include="SQL\SQLLiveProfiles.sql" />
     <EmbeddedResource Include="SQL\SQLServiceBroker.sql" />
+    <EmbeddedResource Include="SQL\SQLFailoverCluster.sql" />
     <EmbeddedResource Include="SQL\SQLSecurityConfig.sql" />
     <EmbeddedResource Include="WeakPasswordsDefault.txt" />
     <EmbeddedResource Include="SQL\SQLMissingIndexes.sql" />

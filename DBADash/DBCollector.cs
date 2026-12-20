@@ -103,7 +103,8 @@ namespace DBADash
         SecurityConfig,
         MissingIndexes,
         IndexDefinitions,
-        IndexUsage
+        IndexUsage,
+        FailoverCluster
     }
 
     public enum HostPlatform
@@ -170,6 +171,8 @@ namespace DBADash
         /// </summary>
         public bool JobsSkippedNoChange;
         private bool IsHadrEnabled;
+        private bool IsClustered;
+        private bool IsContainedAG;
         private static readonly ResiliencePipeline EnabledPipeline = CreatePipeline();
         private static readonly ResiliencePipeline DisabledRetryPipeline = new ResiliencePipelineBuilder().Build();
         private ResiliencePipeline pipeline => DisableRetry ? DisabledRetryPipeline : EnabledPipeline;
@@ -1019,6 +1022,7 @@ namespace DBADash
             string hostPlatform = (string)dt.Rows[0]["host_platform"];
             engineEdition = (DatabaseEngineEdition)Convert.ToInt32(dt.Rows[0]["EngineEdition"]);
             string containedAGName = Convert.ToString(dt.Rows[0]["contained_availability_group_name"]);
+            IsContainedAG = !string.IsNullOrEmpty(containedAGName);
 
             if (!Enum.TryParse(hostPlatform, out platform))
             {
@@ -1080,6 +1084,7 @@ namespace DBADash
                 dt.Rows[0]["ConnectionID"] = Source.ConnectionID;
             }
             IsHadrEnabled = dt.Rows[0]["IsHadrEnabled"] != DBNull.Value && Convert.ToBoolean(dt.Rows[0]["IsHadrEnabled"]);
+            IsClustered = dt.Rows[0]["IsClustered"] != DBNull.Value && Convert.ToBoolean(dt.Rows[0]["IsClustered"]);
 
             Data.Tables.Add(dt);
             StopCollection();
@@ -1176,6 +1181,14 @@ namespace DBADash
             {
                 // Availability group collection and Hadr isn't enabled.
                 return false;
+            }
+            else if (collectionType == CollectionType.FailoverCluster)
+            {
+                // Failover cluster instances.  Azure DB is excluded above.  Microsoft manages the cluster of a managed instance.
+                // is_current_owner and sys.dm_os_cluster_properties were added in SQL 2012.
+                // A contained availability group is monitored as an instance of its own.  It moves between instances when the AG fails over,
+                // which isn't a failover of a cluster instance.
+                return IsClustered && !IsContainedAG && engineEdition != DatabaseEngineEdition.SqlManagedInstance && SQLVersion.Major >= 11;
             }
             else if (collectionType == CollectionType.SchemaSnapshot)
             {
@@ -2087,6 +2100,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             {
                 await CollectServiceBrokerAsync();
             }
+            else if (collectionType == CollectionType.FailoverCluster)
+            {
+                await CollectFailoverClusterAsync();
+            }
             else if (collectionType == CollectionType.SecurityConfig)
             {
                 await CollectSecurityConfigAsync();
@@ -2528,6 +2545,33 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 var dt = ds.Tables[0];
                 ds.Tables.Remove(dt);
                 dt.TableName = ServiceBrokerTables.TableNames[i];
+                AddDT(dt);
+            }
+        }
+
+        /// <summary>
+        /// The node a failover cluster instance is running on, its cluster properties, the cluster nodes and shared disks.  One query returning a
+        /// result set for each - see <see cref="FailoverClusterTables"/> for the table names, which DBImporter keys off.
+        /// </summary>
+        private async Task CollectFailoverClusterAsync()
+        {
+            await using var cn = new SqlConnection(ConnectionString);
+            await using var cmd = new SqlCommand(SetArithAbortOn + SqlStrings.FailoverCluster, cn) { CommandTimeout = CollectionType.FailoverCluster.GetCommandTimeout() };
+            using var da = new SqlDataAdapter(cmd);
+            await cn.OpenAsync();
+            await using var usage = await MeasureAsync(cn);
+            var ds = new DataSet();
+            da.Fill(ds);
+            if (ds.Tables.Count != FailoverClusterTables.TableNames.Length)
+            {
+                throw new Exception($"Failover cluster collection returned {ds.Tables.Count} result sets.  Expected {FailoverClusterTables.TableNames.Length}.");
+            }
+
+            foreach (var tableName in FailoverClusterTables.TableNames)
+            {
+                var dt = ds.Tables[0];
+                ds.Tables.Remove(dt);
+                dt.TableName = tableName;
                 AddDT(dt);
             }
         }

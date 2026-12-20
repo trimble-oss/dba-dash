@@ -63,6 +63,8 @@ namespace DBADashService
                             {CollectionType.DatabasesHADR, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.AvailabilityGroups, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.AvailabilityReplicas, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
+                            // Only runs on failover cluster instances.  On service start so that the Failover Cluster tab is available as soon as an instance is added
+                            {CollectionType.FailoverCluster, new CollectionSchedule(){ Schedule = every1min } },
                             {CollectionType.MemoryUsage, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.RunningJobs, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.OSInfo, new CollectionSchedule(){ Schedule = every1min } },

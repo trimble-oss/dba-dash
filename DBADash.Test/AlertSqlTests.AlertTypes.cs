@@ -126,6 +126,72 @@ INSERT INTO dbo.Instances(Instance,ConnectionID,IsActive,ShowInSummary,EngineEdi
 EXEC Alert.AgentNotRunningAlert_Upd", "Alert");
         }
 
+        private const string FailoverClusters = @"
+DECLARE @Three INT, @Single INT
+INSERT INTO dbo.Instances(Instance,ConnectionID,IsActive,ShowInSummary,EngineEdition) VALUES(N'Three',N'Three',1,1,3)
+SET @Three = SCOPE_IDENTITY()
+INSERT INTO dbo.Instances(Instance,ConnectionID,IsActive,ShowInSummary,EngineEdition) VALUES(N'Single',N'Single',1,1,3)
+SET @Single = SCOPE_IDENTITY()
+INSERT INTO dbo.FailoverCluster(InstanceID,SnapshotDate,OwnerNode) VALUES(@Alert,SYSUTCDATETIME(),N'N1'),(@OK,SYSUTCDATETIME(),N'N1'),(@Three,SYSUTCDATETIME(),N'N1'),(@Single,SYSUTCDATETIME(),N'N1')
+INSERT INTO dbo.FailoverClusterNodes(InstanceID,NodeName,status,status_description,is_current_owner)
+VALUES(@Alert,N'N1',0,'up',1),(@Alert,N'N2',1,'down',0), /* Nothing to fail over to */
+	(@OK,N'N1',0,'up',1),(@OK,N'N2',0,'up',0),
+	(@Three,N'N1',0,'up',1),(@Three,N'N2',1,'down',0),(@Three,N'N3',0,'up',0), /* Can still fail over */
+	(@Single,N'N1',0,'up',1) /* Nothing wrong with the node */
+";
+
+        [TestMethod]
+        public void FCINodeStatusAlertForNodesNotUp()
+        {
+            var alerts = AssertAlerted(TwoInstances + FailoverClusters + @"
+DECLARE @Type VARCHAR(50)='FCINodeStatus'
+" + Rule("FCINodeStatus", "FCINodeStatus") + @"
+EXEC Alert.FCINodeStatusAlert_Upd", "Alert", "Three");
+            StringAssert.Contains(alerts[0].Message, "No node is available to fail over to: N2 is down");
+        }
+
+        [TestMethod]
+        public void FCIFailoverAlertForRecentFailover()
+        {
+            var alerts = AssertAlerted(TwoInstances + FailoverClusters + @"
+DECLARE @Type VARCHAR(50)='FCIFailover'
+INSERT INTO dbo.FailoverClusterHistory(InstanceID,PreviousNode,NewNode,ChangedAfter,ChangedBefore,sqlserver_start_time_utc)
+VALUES(@Alert,N'N2',N'N1',DATEADD(mi,-21,SYSUTCDATETIME()),DATEADD(mi,-20,SYSUTCDATETIME()),'20261220 10:00'),
+	(@Alert,N'N1',N'N2',DATEADD(mi,-41,SYSUTCDATETIME()),DATEADD(mi,-40,SYSUTCDATETIME()),NULL),
+	(@OK,N'N1',N'N1',DATEADD(mi,-21,SYSUTCDATETIME()),DATEADD(mi,-20,SYSUTCDATETIME()),NULL), /* Restart on the same node */
+	(@Three,N'N2',N'N1',DATEADD(mi,-121,SYSUTCDATETIME()),DATEADD(mi,-120,SYSUTCDATETIME()),NULL) /* Before the evaluation period */
+" + Rule("FCIFailover", "FCIFailover", evaluationPeriodMins: 60) + @"
+EXEC Alert.FCIFailoverAlert_Upd", "Alert");
+            Assert.AreEqual("Failed over from N2 to N1.  SQL Server started at 2026-12-20 10:00:00 UTC.  2 failovers in the last 60 mins.", alerts[0].Message);
+        }
+
+        /// <summary>The higher priority rule doesn't apply any more, but the one with the longer evaluation period still does</summary>
+        [TestMethod]
+        public void FCIFailoverAlertUsesRuleWithLongerEvaluationPeriod()
+        {
+            var alerts = AssertAlerted(TwoInstances + FailoverClusters + @"
+DECLARE @Type VARCHAR(50)='FCIFailover'
+INSERT INTO dbo.FailoverClusterHistory(InstanceID,PreviousNode,NewNode,ChangedAfter,ChangedBefore)
+VALUES(@Alert,N'N2',N'N1',DATEADD(mi,-91,SYSUTCDATETIME()),DATEADD(mi,-90,SYSUTCDATETIME())),
+	(@Alert,N'N1',N'N2',DATEADD(mi,-101,SYSUTCDATETIME()),DATEADD(mi,-100,SYSUTCDATETIME())),
+	(@OK,N'N2',N'N1',DATEADD(mi,-131,SYSUTCDATETIME()),DATEADD(mi,-130,SYSUTCDATETIME())) /* Before both */
+" + Rule("FCIFailover", "FCIFailover", evaluationPeriodMins: 60) + Rule("FCIFailover", "FCIFailover", evaluationPeriodMins: 120) + @"
+UPDATE Alert.Rules SET Priority = 30 WHERE Type = @Type AND EvaluationPeriodMins = 120
+EXEC Alert.FCIFailoverAlert_Upd", "Alert");
+            StringAssert.Contains(alerts[0].Message, "in the last 120 mins");
+        }
+
+        /// <summary>A warning is a priority lower than the rule, which can't go below the lowest priority there is</summary>
+        [TestMethod]
+        public void FCINodeStatusAlertAtLowestPriority()
+        {
+            AssertAlerted(TwoInstances + FailoverClusters + @"
+DECLARE @Type VARCHAR(50)='FCINodeStatus'
+" + Rule("FCINodeStatus", "FCINodeStatus") + @"
+UPDATE Alert.Rules SET Priority = 41 WHERE Type = @Type
+EXEC Alert.FCINodeStatusAlert_Upd", "Alert", "Three");
+        }
+
         private const string FailedJobs = @"
 DECLARE @Type VARCHAR(50)='AgentJob'
 INSERT INTO dbo.Jobs(InstanceID,job_id,name,enabled,category,IsActive,LastSucceeded,LastFailed)

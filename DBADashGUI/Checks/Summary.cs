@@ -80,7 +80,7 @@ namespace DBADashGUI
                                                             { "JobStatus", Tabs.Jobs }, { "CollectionErrorStatus", Tabs.CollectionHealth}, { "AGStatus", Tabs.AG }, {"LastGoodCheckDBStatus", Tabs.LastGood}, {"SnapshotAgeStatus",Tabs.CollectionDates  },
                                                             {"MemoryDumpStatus", null}, {"UptimeStatus",null}, {"CorruptionStatus",null }, {"AlertStatus",Tabs.SQLAgentAlerts }, {"FileFreeSpaceStatus", Tabs.Files },
                                                             {"CustomCheckStatus",Tabs.CustomChecks  }, {"MirroringStatus",Tabs.Mirroring },{"ElasticPoolStorageStatus",Tabs.AzureSummary},{"PctMaxSizeStatus",Tabs.Files}, {"QueryStoreStatus",Tabs.QS },
-                                                            {"LogFreeSpaceStatus",Tabs.Files},{"DBMailStatus",null },{"IdentityStatus",Tabs.IdentityColumns }, {"IsAgentRunningStatus",null },{"DatabaseStateStatus",Tabs.DBOptions }, {"ServiceBrokerStatus",Tabs.ServiceBroker }, {"TLSCertificateStatus",null }, {"SecurityStatus",Tabs.Security }};
+                                                            {"LogFreeSpaceStatus",Tabs.Files},{"DBMailStatus",null },{"IdentityStatus",Tabs.IdentityColumns }, {"IsAgentRunningStatus",null },{"DatabaseStateStatus",Tabs.DBOptions }, {"ServiceBrokerStatus",Tabs.ServiceBroker }, {"TLSCertificateStatus",null }, {"FailoverClusterStatus",Tabs.FailoverCluster }, {"SecurityStatus",Tabs.Security }};
 
         /// <summary>Ctrl+click opens a report link in a new window</summary>
         private static bool IsCtrlClick => ModifierKeys.HasFlag(Keys.Control);
@@ -100,7 +100,7 @@ namespace DBADashGUI
                                                             { "JobStatus", false }, { "CollectionErrorStatus", false }, { "AGStatus", false }, {"LastGoodCheckDBStatus",false}, {"SnapshotAgeStatus",false },
                                                             {"MemoryDumpStatus",false }, {"UptimeStatus",false }, {"CorruptionStatus",false }, {"AlertStatus",false }, {"FileFreeSpaceStatus",false },
                                                             {"CustomCheckStatus",false }, {"MirroringStatus",false },{"ElasticPoolStorageStatus",false},{"PctMaxSizeStatus",false}, {"QueryStoreStatus",false },
-                                                            {"LogFreeSpaceStatus",false },{"DBMailStatus",false },{"IdentityStatus",false },{"IsAgentRunningStatus",false },{"DatabaseStateStatus",false}, {"ServiceBrokerStatus",false}, {"TLSCertificateStatus",false}, {"SecurityStatus",false}};
+                                                            {"LogFreeSpaceStatus",false },{"DBMailStatus",false },{"IdentityStatus",false },{"IsAgentRunningStatus",false },{"DatabaseStateStatus",false}, {"ServiceBrokerStatus",false}, {"TLSCertificateStatus",false}, {"FailoverClusterStatus",false}, {"SecurityStatus",false}};
             // The security health check is opt-in (Options menu, remembered): until exclusions are configured and servers are compliant it's mostly noise
             var canViewSecurity = SecurityView.ReportInstance.HasAccess();
             showSecurityStatusToolStripMenuItem.Visible = canViewSecurity;
@@ -472,6 +472,7 @@ namespace DBADashGUI
                 dgvSummary.Rows[idx].Cells["DBMailStatus"].ToolTipText = DBMailStatus;
                 dgvSummary.Rows[idx].Cells["ServiceBrokerStatus"].ToolTipText = Convert.ToString(row["ServiceBrokerStatusDescription"]);
                 dgvSummary.Rows[idx].Cells["TLSCertificateStatus"].ToolTipText = Convert.ToString(row["TLSCertificateStatusDescription"]);
+                dgvSummary.Rows[idx].Cells["FailoverClusterStatus"].ToolTipText = Convert.ToString(row["FailoverClusterStatusDescription"]);
                 dgvSummary.Rows[idx].Cells["SecurityStatus"].ToolTipText = Convert.ToString(row["SecurityStatusDescription"]);
 
                 dgvSummary.Rows[idx].Cells["FullBackupStatus"].Value = isAzure ? "" : "View";

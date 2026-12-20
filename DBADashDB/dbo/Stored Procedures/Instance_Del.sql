@@ -579,6 +579,21 @@ BEGIN
 	DELETE dbo.TLSCertificate
 	WHERE InstanceID = @InstanceID
 
+	DELETE dbo.FailoverClusterHistory
+	WHERE InstanceID = @InstanceID
+
+	DELETE dbo.FailoverClusterNodeHistory
+	WHERE InstanceID = @InstanceID
+
+	DELETE dbo.FailoverClusterNodes
+	WHERE InstanceID = @InstanceID
+
+	DELETE dbo.FailoverClusterDisks
+	WHERE InstanceID = @InstanceID
+
+	DELETE dbo.FailoverCluster
+	WHERE InstanceID = @InstanceID
+
 	DELETE CTK 
 	FROM Alert.CustomThreadKey CTK
 	WHERE EXISTS(

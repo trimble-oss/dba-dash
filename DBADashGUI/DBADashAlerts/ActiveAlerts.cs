@@ -285,6 +285,8 @@ namespace DBADashGUI.DBADashAlerts
                             AlertRuleBase.RuleTypes.Offline => Tabs.OfflineInstances,
                             AlertRuleBase.RuleTypes.ServiceBroker => Tabs.ServiceBroker,
                             AlertRuleBase.RuleTypes.ElasticJob => Tabs.ElasticJobs,
+                            AlertRuleBase.RuleTypes.FCIFailover => Tabs.FailoverCluster,
+                            AlertRuleBase.RuleTypes.FCINodeStatus => Tabs.FailoverCluster,
                             _ => Tabs.Performance
                         };
                         Instance_Selected?.Invoke(this,

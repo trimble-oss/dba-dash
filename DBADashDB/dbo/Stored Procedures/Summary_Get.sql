@@ -147,6 +147,8 @@ SELECT 	InstanceID,
 		LogShippingNoRestoreCount,
 		TLSCertificateStatus,
 		TLSCertificateStatusDescription,
+		FailoverClusterStatus,
+		FailoverClusterStatusDescription,
 		ISNULL(SEC.SecurityStatus, 3) AS SecurityStatus,
 		SEC.SecurityStatusDescription
 FROM dbo.Summary S
@@ -243,6 +245,8 @@ SELECT 	NULL AS InstanceID,
 		NULL AS LogShippingNoRestoreCount,
 		3 AS TLSCertificateStatus,
 		NULL AS TLSCertificateStatusDescription,
+		3 AS FailoverClusterStatus,
+		NULL AS FailoverClusterStatusDescription,
 		3 AS SecurityStatus,
 		NULL AS SecurityStatusDescription
 FROM dbo.Summary S

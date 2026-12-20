@@ -155,6 +155,24 @@ namespace DBADashGUI
             }
         }
 
+        private bool? _hasFailoverCluster;
+
+        /// <summary>
+        /// True if the instance is a failover cluster instance (FCI) - the FailoverCluster collection has run for it.
+        /// Above instance level, true if this applies to any instance.
+        /// </summary>
+        public bool HasFailoverCluster
+        {
+            get
+            {
+                if (_hasFailoverCluster != null) return _hasFailoverCluster.Value;
+                GetAdditionalInfo();
+                _hasFailoverCluster ??= false;
+
+                return _hasFailoverCluster.Value;
+            }
+        }
+
         private bool? _hasElasticJobs;
 
         /// <summary>
@@ -229,6 +247,8 @@ namespace DBADashGUI
                 _hasServiceBroker = CommonData.Instances.Columns.Contains("HasServiceBroker") && CommonData.Instances.Select("HasServiceBroker=1").Any();
                 // Only the instances in scope - an Azure server node shows elastic jobs where one of its databases has them
                 var inScope = InstanceIDs;
+                _hasFailoverCluster = CommonData.Instances.Columns.Contains("HasFailoverCluster") && CommonData.Instances.Select("HasFailoverCluster=1")
+                    .Any(r => inScope.Contains((int)r["InstanceID"]));
                 _hasElasticJobs = CommonData.Instances.Columns.Contains("HasElasticJobs") && CommonData.Instances.Select("HasElasticJobs=1")
                     .Any(r => inScope.Contains((int)r["InstanceID"]));
                 return;
@@ -242,6 +262,7 @@ namespace DBADashGUI
             _hasLatchStats = row.Table.Columns.Contains("HasLatchStats") && row["HasLatchStats"] is true;
             _hasSpinlockStats = row.Table.Columns.Contains("HasSpinlockStats") && row["HasSpinlockStats"] is true;
             _hasServiceBroker = row.Table.Columns.Contains("HasServiceBroker") && row["HasServiceBroker"] is true;
+            _hasFailoverCluster = row.Table.Columns.Contains("HasFailoverCluster") && row["HasFailoverCluster"] is true;
             _hasElasticJobs = row.Table.Columns.Contains("HasElasticJobs") && row["HasElasticJobs"] is true;
             try
             {
