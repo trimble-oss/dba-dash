@@ -148,11 +148,12 @@ namespace DBADash.DailyReport
                 using var bandPaint = new SKPaint { Color = Band, Style = SKPaintStyle.Fill, IsAntialias = true };
                 foreach (var run in Runs(hour => s.UsualMin[hour].HasValue && s.UsualMax[hour].HasValue))
                 {
-                    using var path = new SKPath();
-                    path.MoveTo(X(run[0]), Y(s.UsualMax[run[0]]!.Value));
-                    foreach (var hour in run.Skip(1)) path.LineTo(X(hour), Y(s.UsualMax[hour]!.Value));
-                    foreach (var hour in run.AsEnumerable().Reverse()) path.LineTo(X(hour), Y(s.UsualMin[hour]!.Value));
-                    path.Close();
+                    using var builder = new SKPathBuilder();
+                    builder.MoveTo(X(run[0]), Y(s.UsualMax[run[0]]!.Value));
+                    foreach (var hour in run.Skip(1)) builder.LineTo(X(hour), Y(s.UsualMax[hour]!.Value));
+                    foreach (var hour in run.AsEnumerable().Reverse()) builder.LineTo(X(hour), Y(s.UsualMin[hour]!.Value));
+                    builder.Close();
+                    using var path = builder.Detach();
                     canvas.DrawPath(path, bandPaint);
                 }
                 using var medianPaint = new SKPaint { Color = Median, StrokeWidth = 1, Style = SKPaintStyle.Stroke, IsAntialias = true, PathEffect = SKPathEffect.CreateDash(new[] { 4f, 3f }, 0) };
@@ -218,9 +219,10 @@ namespace DBADash.DailyReport
             foreach (var run in Runs(hour => values[hour].HasValue))
             {
                 if (run.Count < 2) continue;
-                using var path = new SKPath();
-                path.MoveTo(x(run[0]), y(values[run[0]]!.Value));
-                foreach (var hour in run.Skip(1)) path.LineTo(x(hour), y(values[hour]!.Value));
+                using var builder = new SKPathBuilder();
+                builder.MoveTo(x(run[0]), y(values[run[0]]!.Value));
+                foreach (var hour in run.Skip(1)) builder.LineTo(x(hour), y(values[hour]!.Value));
+                using var path = builder.Detach();
                 canvas.DrawPath(path, paint);
             }
         }

@@ -157,7 +157,7 @@ namespace DBADashGUI.AgentJobs
             canvas.ClipRect(new SKRect(ChartLeft, RowsTop, ChartRight, RowsBottom));
             if (interactive)
             {
-                canvas.DrawImage(RunsImage(p, width, height, visibleRows), 0, 0);
+                canvas.DrawImage(RunsImage(p, width, height, visibleRows), 0, 0, SKSamplingOptions.Default);
                 // The bar under the pointer over them - the image is drawn without it, so moving the pointer only draws it
                 if (_hoverBar != null && visibleRows.Contains(_hoverBar.Row) && _hoverBar.End >= _viewFrom && _hoverBar.Start <= _viewTo && IsVisible(_hoverBar))
                 {
@@ -352,7 +352,7 @@ namespace DBADashGUI.AgentJobs
             canvas.Save();
             canvas.ClipRect(new SKRect(0, 0, LabelWidth - 4 * Dpi, HeaderHeight));
             _text.Color = p.Fore;
-            canvas.DrawText(Title ?? string.Empty, 8 * Dpi, 17 * Dpi, _boldFont, _text);
+            canvas.DrawText(Title ?? string.Empty, 8 * Dpi, 17 * Dpi, SKTextAlign.Left, _boldFont, _text);
             DrawLegend(canvas, p);
             canvas.Restore();
 
@@ -386,12 +386,12 @@ namespace DBADashGUI.AgentJobs
                     var labelWidth = _boldFont.MeasureText(label, (SKPaint)null);
                     var x = Math.Max(ChartLeft + 6 * Dpi, TimeToX(days[i]) + 6 * Dpi);
                     if (i + 1 < days.Count) x = Math.Min(x, TimeToX(days[i + 1]) - labelWidth - 12 * Dpi);
-                    canvas.DrawText(label, x, upperY, _boldFont, _text);
+                    canvas.DrawText(label, x, upperY, SKTextAlign.Left, _boldFont, _text);
                 }
             }
             else
             {
-                canvas.DrawText(_viewFrom.ToString("MMMM yyyy"), ChartLeft + 6 * Dpi, upperY, _boldFont, _text);
+                canvas.DrawText(_viewFrom.ToString("MMMM yyyy"), ChartLeft + 6 * Dpi, upperY, SKTextAlign.Left, _boldFont, _text);
             }
 
             // The span in view, on the right
@@ -447,7 +447,7 @@ namespace DBADashGUI.AgentJobs
             _fill.Color = BusyShade.WithAlpha(110);
             canvas.DrawRoundRect(new SKRect(x, y - 8 * Dpi, x + 10 * Dpi, y + 2 * Dpi), 2 * Dpi, 2 * Dpi, _fill);
             _text.Color = p.Fore;
-            canvas.DrawText(text, x + 14 * Dpi, y, _smallFont, _text);
+            canvas.DrawText(text, x + 14 * Dpi, y, SKTextAlign.Left, _smallFont, _text);
         }
 
         private void DrawLegend(SKCanvas canvas, Palette p)
@@ -483,7 +483,7 @@ namespace DBADashGUI.AgentJobs
                         }
                     }
                     _text.Color = p.Fore;
-                    canvas.DrawText(entry.Text, x + 12 * Dpi, y, _smallFont, _text);
+                    canvas.DrawText(entry.Text, x + 12 * Dpi, y, SKTextAlign.Left, _smallFont, _text);
                     // Closer than the status legend: a plan has more to fit beside the row labels
                     x += width + 5 * Dpi;
                 }
@@ -501,7 +501,7 @@ namespace DBADashGUI.AgentJobs
                 _fill.Color = hidden ? color.WithAlpha(60) : color;
                 canvas.DrawRoundRect(new SKRect(x, y - 8 * Dpi, x + 10 * Dpi, y + 2 * Dpi), 2 * Dpi, 2 * Dpi, _fill);
                 _text.Color = hidden ? p.Dim.WithAlpha(120) : p.Fore;
-                canvas.DrawText(text, x + 14 * Dpi, y, _smallFont, _text);
+                canvas.DrawText(text, x + 14 * Dpi, y, SKTextAlign.Left, _smallFont, _text);
                 if (hidden)
                 {
                     _stroke.Color = p.Dim;
@@ -653,7 +653,7 @@ namespace DBADashGUI.AgentJobs
             if (visibleRight - visibleLeft >= textWidth + 8 * Dpi)
             {
                 _text.Color = selectionActive && !sameJob ? SKColors.White.WithAlpha(150) : SKColors.White;
-                canvas.DrawText(label, visibleLeft + 4 * Dpi, CenterBaseline(rect, _smallFont), _smallFont, _text);
+                canvas.DrawText(label, visibleLeft + 4 * Dpi, CenterBaseline(rect, _smallFont), SKTextAlign.Left, _smallFont, _text);
             }
         }
 
@@ -805,20 +805,20 @@ namespace DBADashGUI.AgentJobs
                 {
                     var w = _smallFont.MeasureText(status, (SKPaint)null);
                     _text.Color = row.LoadError != null ? TimelineBar.StatusColor(RunStatus.Failed).ToSKColor() : p.Dim;
-                    canvas.DrawText(status, right - w, CenterBaseline(lane, _smallFont), _smallFont, _text);
+                    canvas.DrawText(status, right - w, CenterBaseline(lane, _smallFont), SKTextAlign.Left, _smallFont, _text);
                     right -= w + 6 * Dpi;
                 }
 
                 var font = row.IsGroup || (row.Parent == null && hasGroups) ? _boldFont : _font;
                 _text.Color = row.Parent != null ? Blend(p.Fore, p.Back, 0.15f) : p.Fore;
-                canvas.DrawText(Ellipsize(row.Label, font, right - x), x, CenterBaseline(lane, font), font, _text);
+                canvas.DrawText(Ellipsize(row.Label, font, right - x), x, CenterBaseline(lane, font), SKTextAlign.Left, font, _text);
 
                 if (row.Collapsed)
                 {
                     _text.Color = p.Dim;
                     var stepCount = row.Children.Count;
                     if (row.Height >= LaneHeight * 2)
-                        canvas.DrawText($"{stepCount} steps hidden", x, CenterBaseline(lane, _smallFont) + LaneHeight, _smallFont, _text);
+                        canvas.DrawText($"{stepCount} steps hidden", x, CenterBaseline(lane, _smallFont) + LaneHeight, SKTextAlign.Left, _smallFont, _text);
                 }
             }
 
@@ -831,19 +831,20 @@ namespace DBADashGUI.AgentJobs
         private void DrawChevron(SKCanvas canvas, Palette p, float cx, float cy, bool collapsed)
         {
             var s = 4 * Dpi;
-            using var path = new SKPath();
+            using var builder = new SKPathBuilder();
             if (collapsed)
             {
-                path.MoveTo(cx - s / 2, cy - s);
-                path.LineTo(cx + s / 2 + 1, cy);
-                path.LineTo(cx - s / 2, cy + s);
+                builder.MoveTo(cx - s / 2, cy - s);
+                builder.LineTo(cx + s / 2 + 1, cy);
+                builder.LineTo(cx - s / 2, cy + s);
             }
             else
             {
-                path.MoveTo(cx - s, cy - s / 2);
-                path.LineTo(cx, cy + s / 2 + 1);
-                path.LineTo(cx + s, cy - s / 2);
+                builder.MoveTo(cx - s, cy - s / 2);
+                builder.LineTo(cx, cy + s / 2 + 1);
+                builder.LineTo(cx + s, cy - s / 2);
             }
+            using var path = builder.Detach();
             _stroke.Color = p.Fore;
             _stroke.StrokeWidth = 1.6f * Dpi;
             _stroke.StrokeCap = SKStrokeCap.Round;
@@ -928,9 +929,9 @@ namespace DBADashGUI.AgentJobs
             // The samples in view
             var inView = _cpu.Where(s => s.End > _viewFrom && s.Start < _viewTo).ToList();
             _text.Color = p.Dim;
-            canvas.DrawText("CPU", 8 * Dpi, top + 15 * Dpi, _smallFont, _text);
+            canvas.DrawText("CPU", 8 * Dpi, top + 15 * Dpi, SKTextAlign.Left, _smallFont, _text);
             _text.Color = p.Fore;
-            canvas.DrawText(inView.Count == 0 ? "no data" : $"avg {inView.Average(s => s.Sql + s.Other):0}%, peak {inView.Max(s => s.Max):0}%", 8 * Dpi, top + 29 * Dpi, _smallFont, _text);
+            canvas.DrawText(inView.Count == 0 ? "no data" : $"avg {inView.Average(s => s.Sql + s.Other):0}%, peak {inView.Max(s => s.Max):0}%", 8 * Dpi, top + 29 * Dpi, SKTextAlign.Left, _smallFont, _text);
 
             canvas.Save();
             canvas.ClipRect(new SKRect(ChartLeft, top, ChartRight, bottom));
@@ -989,11 +990,11 @@ namespace DBADashGUI.AgentJobs
             for (var i = first; i <= last; i++) max = Math.Max(max, _bandPeaks[i]);
 
             _text.Color = p.Dim;
-            canvas.DrawText("Running at once", 8 * Dpi, top + 15 * Dpi, _smallFont, _text);
+            canvas.DrawText("Running at once", 8 * Dpi, top + 15 * Dpi, SKTextAlign.Left, _smallFont, _text);
             if (_bandPeaks.Length > 0)
             {
                 _text.Color = p.Fore;
-                canvas.DrawText($"peak {max:N0}", 8 * Dpi, top + 29 * Dpi, _smallFont, _text);
+                canvas.DrawText($"peak {max:N0}", 8 * Dpi, top + 29 * Dpi, SKTextAlign.Left, _smallFont, _text);
             }
 
             canvas.Save();
@@ -1100,10 +1101,10 @@ namespace DBADashGUI.AgentJobs
             canvas.DrawRect(strip, _fill);
 
             _text.Color = p.Dim;
-            canvas.DrawText(_periodFrom.ToString("g"), 8 * Dpi, CenterBaseline(strip, _smallFont), _smallFont, _text);
+            canvas.DrawText(_periodFrom.ToString("g"), 8 * Dpi, CenterBaseline(strip, _smallFont), SKTextAlign.Left, _smallFont, _text);
 
             var image = OverviewImage(strip, p);
-            if (image != null) canvas.DrawImage(image, strip.Left, strip.Top);
+            if (image != null) canvas.DrawImage(image, strip.Left, strip.Top, SKSamplingOptions.Default);
 
             // Dim what's out of view, and outline what's in it
             var vx1 = PeriodTimeToX(_viewFrom, strip);
@@ -1117,11 +1118,12 @@ namespace DBADashGUI.AgentJobs
             }
             var view = new SKRect(vx1, vy1, vx2, vy2);
             _fill.Color = p.Back.WithAlpha(150);
-            using (var outside = new SKPath())
+            using (var outsideBuilder = new SKPathBuilder())
             {
-                outside.FillType = SKPathFillType.EvenOdd;
-                outside.AddRect(strip);
-                outside.AddRect(view);
+                outsideBuilder.FillType = SKPathFillType.EvenOdd;
+                outsideBuilder.AddRect(strip, SKPathDirection.Clockwise);
+                outsideBuilder.AddRect(view, SKPathDirection.Clockwise);
+                using var outside = outsideBuilder.Detach();
                 canvas.DrawPath(outside, _fill);
             }
             _stroke.Color = p.Accent;
@@ -1175,23 +1177,23 @@ namespace DBADashGUI.AgentJobs
             canvas.DrawRect(title, _fill);
             canvas.Restore();
             _text.Color = SKColors.White;
-            canvas.DrawText(Ellipsize(bar.JobName, _boldFont, w - pad * 2), rect.Left + pad, CenterBaseline(title, _boldFont), _boldFont, _text);
+            canvas.DrawText(Ellipsize(bar.JobName, _boldFont, w - pad * 2), rect.Left + pad, CenterBaseline(title, _boldFont), SKTextAlign.Left, _boldFont, _text);
 
             var lineY = title.Bottom + pad / 2;
             foreach (var (label, value) in lines)
             {
                 var lineRect = new SKRect(rect.Left, lineY, rect.Right, lineY + lineHeight);
                 _text.Color = p.TipFore.WithAlpha(170);
-                canvas.DrawText(label, rect.Left + pad, CenterBaseline(lineRect, _smallFont), _smallFont, _text);
+                canvas.DrawText(label, rect.Left + pad, CenterBaseline(lineRect, _smallFont), SKTextAlign.Left, _smallFont, _text);
                 _text.Color = p.TipFore;
-                canvas.DrawText(value, rect.Left + pad + labelWidth, CenterBaseline(lineRect, _font), _font, _text);
+                canvas.DrawText(value, rect.Left + pad + labelWidth, CenterBaseline(lineRect, _font), SKTextAlign.Left, _font, _text);
                 lineY += lineHeight;
             }
             if (hint != null)
             {
                 var hintRect = new SKRect(rect.Left, lineY, rect.Right, lineY + lineHeight);
                 _text.Color = p.TipFore.WithAlpha(150);
-                canvas.DrawText(hint, rect.Left + pad, CenterBaseline(hintRect, _smallFont), _smallFont, _text);
+                canvas.DrawText(hint, rect.Left + pad, CenterBaseline(hintRect, _smallFont), SKTextAlign.Left, _smallFont, _text);
             }
         }
 

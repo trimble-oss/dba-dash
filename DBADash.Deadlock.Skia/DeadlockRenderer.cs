@@ -151,11 +151,12 @@ namespace DBADash.Deadlock.Skia
             var baseY = to.Y - (uy * _style.ArrowLength);
             var halfWidth = _style.ArrowWidth / 2f;
 
-            using var path = new SKPath();
-            path.MoveTo(to);
-            path.LineTo(baseX - (uy * halfWidth), baseY + (ux * halfWidth));
-            path.LineTo(baseX + (uy * halfWidth), baseY - (ux * halfWidth));
-            path.Close();
+            using var builder = new SKPathBuilder();
+            builder.MoveTo(to);
+            builder.LineTo(baseX - (uy * halfWidth), baseY + (ux * halfWidth));
+            builder.LineTo(baseX + (uy * halfWidth), baseY - (ux * halfWidth));
+            builder.Close();
+            using var path = builder.Detach();
 
             canvas.DrawPath(path, _fill);
         }
