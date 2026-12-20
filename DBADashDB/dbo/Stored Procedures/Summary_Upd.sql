@@ -391,6 +391,8 @@ SELECT I.InstanceID,
 	LS.LogShippingNoRestoreCount,
 	ISNULL(TLS.Status,3) AS TLSCertificateStatus,
 	LEFT(TLS.StatusDescription,500) AS TLSCertificateStatusDescription,
+	ISNULL(FC.Status,3) AS FailoverClusterStatus, /* N/A if it's not a failover cluster instance */
+	CASE WHEN FC.InstanceID IS NOT NULL THEN LEFT(CONCAT(FC.StatusDescription,'.  Running on ',FC.OwnerNode,'.','  Last failover: ' + CONVERT(VARCHAR(16),FC.LastFailover,120) + ' UTC.'),500) END AS FailoverClusterStatusDescription,
 	CASE WHEN @SecurityCheckError IS NOT NULL AND ISNULL(I.EngineEdition, 0) <> 5 AND ISNULL(SEC.SecurityStatus,3) <> 1 THEN 2 ELSE ISNULL(SEC.SecurityStatus,3) END AS SecurityStatus,
 	CASE WHEN @SecurityCheckError IS NOT NULL AND ISNULL(I.EngineEdition, 0) <> 5 THEN @SecurityCheckError ELSE SEC.StatusDescription END AS SecurityStatusDescription
 INTO #Summary
@@ -438,6 +440,7 @@ LEFT JOIN #IdentityStatus Ident ON Ident.InstanceID = I.InstanceID
 LEFT JOIN #DatabaseStateStatus DBState ON I.InstanceID = DBState.InstanceID
 LEFT JOIN #ServiceBrokerStatus SB ON I.InstanceID = SB.InstanceID
 LEFT JOIN dbo.TLSCertificateInfo TLS ON I.InstanceID = TLS.InstanceID
+LEFT JOIN dbo.FailoverClusterInfo FC ON I.InstanceID = FC.InstanceID
 LEFT JOIN SecurityCheck.InstanceStatus SEC ON I.InstanceID = SEC.InstanceID
 OUTER APPLY(
 			SELECT TOP(1)	FirstFail,
@@ -525,6 +528,8 @@ SELECT I.InstanceID,
 	NULL AS LogShippingNoRestoreCount,
 	3 AS TLSCertificateStatus,
 	NULL AS TLSCertificateStatusDescription,
+	3 AS FailoverClusterStatus,
+	NULL AS FailoverClusterStatusDescription,
 	3 AS SecurityStatus,
 	NULL AS SecurityStatusDescription
 FROM dbo.Instances I
@@ -632,7 +637,9 @@ INSERT INTO dbo.Summary(
 	LogShippingMaxTotalTimeBehind,
 	LogShippingNoRestoreCount,
 	TLSCertificateStatus,
-	TLSCertificateStatusDescription
+	TLSCertificateStatusDescription,
+	FailoverClusterStatus,
+	FailoverClusterStatusDescription
 )
 SELECT InstanceID,
 	Instance,
@@ -708,7 +715,9 @@ SELECT InstanceID,
 	LogShippingMaxTotalTimeBehind,
 	LogShippingNoRestoreCount,
 	TLSCertificateStatus,
-	TLSCertificateStatusDescription
+	TLSCertificateStatusDescription,
+	FailoverClusterStatus,
+	FailoverClusterStatusDescription
 FROM #Summary
 
 /* Kept apart from dbo.Summary, which every app user can read */

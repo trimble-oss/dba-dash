@@ -394,7 +394,8 @@ namespace DBADashGUI
             ElasticJobs,
             ElasticJobTimeline,
             ElasticJobStats,
-            Security
+            Security,
+            FailoverCluster
         }
 
         private static readonly List<Main.Tabs> InstanceOnlyTabs = new() { Main.Tabs.PerformanceSummary, Tabs.Metrics, Tabs.Waits, Tabs.Memory, Tabs.RunningQueries };
@@ -466,6 +467,9 @@ namespace DBADashGUI
         /// so at instance level the tab is only shown where it's enabled or has data (see <see cref="DBADashContext.HasServiceBroker"/>).
         /// </summary>
         private TabPage tabServiceBroker;
+
+        /// <summary>Failover cluster instances (see <see cref="HA.FailoverClusterView"/>).  Only shown where there are any (<see cref="DBADashContext.HasFailoverCluster"/>).</summary>
+        private TabPage tabFailoverCluster;
 
         /// <summary>
         /// Security health check (see <see cref="SecurityView"/>).  Limited to the SecurityReports role, as the report it shows is.
@@ -675,6 +679,9 @@ namespace DBADashGUI
 
             tabServiceBroker = new TabPage("Service Broker") { Name = Tabs.ServiceBroker.TabName() };
             tabServiceBroker.Controls.Add(new ServiceBrokerView { Dock = DockStyle.Fill });
+
+            tabFailoverCluster = new TabPage("Failover Cluster") { Name = Tabs.FailoverCluster.TabName() };
+            tabFailoverCluster.Controls.Add(new HA.FailoverClusterView { Dock = DockStyle.Fill });
 
             tabSecurity = new TabPage("Security") { Name = Tabs.Security.TabName() };
             tabSecurity.Controls.Add(new SecurityView { Dock = DockStyle.Fill });
@@ -2177,6 +2184,10 @@ namespace DBADashGUI
             else if (n.Type == SQLTreeItem.TreeType.HADR)
             {
                 allowedTabs.AddRange(new[] { tabBackups, tabLogShipping, tabMirroring, tabAG });
+                if (n.Context.HasFailoverCluster)
+                {
+                    allowedTabs.Add(tabFailoverCluster);
+                }
             }
             else if (n.Type == SQLTreeItem.TreeType.ExtendedEvents)
             {
@@ -3012,7 +3023,7 @@ namespace DBADashGUI
                             selectedNode = nInstance.FindChildOfType(SQLTreeItem.TreeType.Configuration);
                             break;
 
-                        case Tabs.Mirroring or Tabs.LogShipping or Tabs.Backups or Tabs.AG:
+                        case Tabs.Mirroring or Tabs.LogShipping or Tabs.Backups or Tabs.AG or Tabs.FailoverCluster:
                             selectedNode.Expand();
                             selectedNode = nInstance.FindChildOfType(SQLTreeItem.TreeType.HADR);
                             break;

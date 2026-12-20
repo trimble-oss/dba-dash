@@ -638,6 +638,10 @@ namespace DBADash
             {
                 await TryUpdateAsync(async _ => await UpdateServiceBrokerAsync(), CollectionType.ServiceBroker.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(FailoverClusterTables.ClusterTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateFailoverClusterAsync(), CollectionType.FailoverCluster.ToString(), exceptions);
+            }
             if (tablesInDataSet.Contains(ElasticJobsTables.ExecutionsTableName))
             {
                 await TryUpdateAsync(async _ => await UpdateElasticJobsAsync(), CollectionType.ElasticJobs.ToString(), exceptions);
@@ -945,6 +949,32 @@ namespace DBADash
 
             // A table-valued parameter that isn't supplied defaults to an empty table, so only send what we have.
             foreach (var tableName in ServiceBrokerTables.TableNames)
+            {
+                var dt = data.Tables[tableName];
+                if (dt is { Rows.Count: > 0 })
+                {
+                    cmd.Parameters.AddWithValue(tableName, dt);
+                }
+            }
+
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
+        }
+
+        /// <summary>
+        /// Failover cluster instance, sent to dbo.FailoverCluster_Upd together as the tables describe one snapshot.  Keyed on the cluster table,
+        /// which has a row for every collection that ran.  The others are only sent where they have rows: a table-valued parameter that isn't
+        /// supplied is empty, which clears what was there before.
+        /// </summary>
+        private async Task UpdateFailoverClusterAsync()
+        {
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("dbo.FailoverCluster_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = CommandTimeout };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, activeMeter);
+
+            foreach (var tableName in FailoverClusterTables.TableNames)
             {
                 var dt = data.Tables[tableName];
                 if (dt is { Rows.Count: > 0 })

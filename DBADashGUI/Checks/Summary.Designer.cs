@@ -72,6 +72,7 @@ namespace DBADashGUI
             DatabaseStateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             ServiceBrokerStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             TLSCertificateStatus = new System.Windows.Forms.DataGridViewLinkColumn();
+            FailoverClusterStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             SecurityStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             UptimeStatus = new System.Windows.Forms.DataGridViewLinkColumn();
             toolStrip1 = new System.Windows.Forms.ToolStrip();
@@ -143,7 +144,7 @@ namespace DBADashGUI
             dataGridViewCellStyle1.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
             dgvSummary.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle1;
             dgvSummary.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, TLSCertificateStatus, SecurityStatus, UptimeStatus });
+            dgvSummary.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] { Instance, colHidden, MemoryDumpStatus, CorruptionStatus, LastGoodCheckDBStatus, AlertStatus, FullBackupStatus, DiffBackupStatus, LogBackupStatus, DriveStatus, JobStatus, IsAgentRunningStatus, LogShippingStatus, MirroringStatus, AGStatus, LogFreeSpaceStatus, FileFreeSpaceStatus, PctMaxSizeStatus, ElasticPoolStorageStatus, QueryStoreStatus, CustomCheckStatus, CollectionErrorStatus, SnapshotAgeStatus, DBMailStatus, IdentityStatus, DatabaseStateStatus, ServiceBrokerStatus, TLSCertificateStatus, FailoverClusterStatus, SecurityStatus, UptimeStatus });
             dataGridViewCellStyle7.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
             dataGridViewCellStyle7.BackColor = System.Drawing.Color.FromArgb(241, 241, 246);
             dataGridViewCellStyle7.Font = new System.Drawing.Font("Segoe UI", 9F);
@@ -505,6 +506,18 @@ namespace DBADashGUI
             TLSCertificateStatus.ReadOnly = true;
             TLSCertificateStatus.ToolTipText = "Expiry of the certificate SQL Server uses to encrypt connections.  N/A if it's the self-signed certificate SQL Server generates.  Opens Reports > TLS Certificates in the tree, or Ctrl+click for a new window.";
             TLSCertificateStatus.Width = 70;
+            // 
+            // FailoverClusterStatus
+            // 
+            FailoverClusterStatus.HeaderText = "Failover Cluster";
+            FailoverClusterStatus.LinkColor = System.Drawing.Color.FromArgb(0, 79, 131);
+            FailoverClusterStatus.MinimumWidth = 6;
+            FailoverClusterStatus.Name = "FailoverClusterStatus";
+            FailoverClusterStatus.ReadOnly = true;
+            FailoverClusterStatus.Text = "View";
+            FailoverClusterStatus.ToolTipText = "Failover cluster instances (FCI): whether the cluster nodes are up, so the instance could fail over.  N/A if the instance isn't clustered.";
+            FailoverClusterStatus.UseColumnTextForLinkValue = true;
+            FailoverClusterStatus.Width = 70;
             // 
             // SecurityStatus
             // 
@@ -1052,6 +1065,7 @@ namespace DBADashGUI
         private System.Windows.Forms.DataGridViewLinkColumn DatabaseStateStatus;
         private System.Windows.Forms.DataGridViewLinkColumn ServiceBrokerStatus;
         private System.Windows.Forms.DataGridViewLinkColumn TLSCertificateStatus;
+        private System.Windows.Forms.DataGridViewLinkColumn FailoverClusterStatus;
         private System.Windows.Forms.DataGridViewLinkColumn SecurityStatus;
         private System.Windows.Forms.DataGridViewLinkColumn UptimeStatus;
     }

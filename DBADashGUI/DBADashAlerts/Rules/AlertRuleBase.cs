@@ -43,7 +43,9 @@ namespace DBADashGUI.DBADashAlerts.Rules
             AzureDBSpace,
             ElasticPoolSpace,
             ServiceBroker,
-            ElasticJob
+            ElasticJob,
+            FCIFailover,
+            FCINodeStatus
         }
 
         public static AlertRuleBase CreateRule(RuleTypes type)
@@ -70,6 +72,8 @@ namespace DBADashGUI.DBADashAlerts.Rules
                 RuleTypes.ElasticPoolSpace => new ElasticPoolSpaceRule(),
                 RuleTypes.ServiceBroker => new ServiceBrokerRule(),
                 RuleTypes.ElasticJob => new ElasticJobRule(),
+                RuleTypes.FCIFailover => new FCIFailoverRule(),
+                RuleTypes.FCINodeStatus => new FCINodeStatusRule(),
                 _ => throw new ArgumentOutOfRangeException()
             };
         }
@@ -296,6 +300,8 @@ namespace DBADashGUI.DBADashAlerts.Rules
                 RuleTypes.ElasticPoolSpace => string.IsNullOrEmpty(details) ? new ElasticPoolSpaceRule() : JsonConvert.DeserializeObject<ElasticPoolSpaceRule>(details),
                 RuleTypes.ServiceBroker => string.IsNullOrEmpty(details) ? new ServiceBrokerRule() : JsonConvert.DeserializeObject<ServiceBrokerRule>(details),
                 RuleTypes.ElasticJob => string.IsNullOrEmpty(details) ? new ElasticJobRule() : JsonConvert.DeserializeObject<ElasticJobRule>(details),
+                RuleTypes.FCIFailover => string.IsNullOrEmpty(details) ? new FCIFailoverRule() : JsonConvert.DeserializeObject<FCIFailoverRule>(details),
+                RuleTypes.FCINodeStatus => string.IsNullOrEmpty(details) ? new FCINodeStatusRule() : JsonConvert.DeserializeObject<FCINodeStatusRule>(details),
                 _ => throw new NotImplementedException()
             };
             rule.RuleID = ruleID;
