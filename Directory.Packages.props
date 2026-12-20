@@ -123,13 +123,15 @@
     <PackageVersion Include="System.Runtime.Caching" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
     <!--
-      SkiaSharp / SkiaSharp.Views.WindowsForms / Svg.Skia: held on SkiaSharp 3.x because
-      LiveChartsCore.SkiaSharpView.WinForms 2.0.5 is built against SkiaSharp 3.119 (Svg.Skia 5.x requires
-      SkiaSharp 4.x). Move all of these to SkiaSharp 4 together once LiveChartsCore supports it.
+      SkiaSharp: LiveChartsCore only states a minimum SkiaSharp version (2.88.9 / 3.119.2) and supports 4.x
+      (Live-Charts/LiveCharts2#2366), so the version is set here. SkiaSharp.HarfBuzz comes in transitively via
+      LiveChartsCore and is pinned to the same version so the native Skia and HarfBuzz libraries match.
+      Keep every SkiaSharp.* package on one version - the process loads a single libSkiaSharp.
     -->
-    <PackageVersion Include="SkiaSharp" Version="3.119.4" />
-    <PackageVersion Include="SkiaSharp.Views.WindowsForms" Version="3.119.4" />
-    <PackageVersion Include="Svg.Skia" Version="4.9.1" />
+    <PackageVersion Include="SkiaSharp" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.Views.WindowsForms" Version="4.159.0" />
+    <PackageVersion Include="Svg.Skia" Version="6.0.0" />
     <!--
       System.Security.Cryptography.Pkcs: transitive-only (via Microsoft.PowerShell.SDK, Azure/MSAL etc.).
       Pinned here so CentralPackageTransitivePinningEnabled lifts it past vulnerable versions

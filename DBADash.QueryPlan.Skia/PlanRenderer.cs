@@ -294,6 +294,7 @@ namespace DBADash.QueryPlan.Skia
                 text,
                 pill.Left + 5,
                 pill.MidY - ((font.Metrics.Ascent + font.Metrics.Descent) / 2),
+                SKTextAlign.Left,
                 font,
                 _text);
         }
@@ -566,11 +567,12 @@ namespace DBADash.QueryPlan.Skia
             // Everything is proportioned to the triangle's width, so it keeps its shape at any size.
             var unit = bounds.Width / 14f;
 
-            using var triangle = new SKPath();
-            triangle.MoveTo(bounds.MidX, bounds.Top);
-            triangle.LineTo(bounds.Right, bounds.Bottom);
-            triangle.LineTo(bounds.Left, bounds.Bottom);
-            triangle.Close();
+            using var triangleBuilder = new SKPathBuilder();
+            triangleBuilder.MoveTo(bounds.MidX, bounds.Top);
+            triangleBuilder.LineTo(bounds.Right, bounds.Bottom);
+            triangleBuilder.LineTo(bounds.Left, bounds.Bottom);
+            triangleBuilder.Close();
+            using var triangle = triangleBuilder.Detach();
 
             // A ring in the card's colour first, so the triangle stands clear of the glyph under it.
             _marker.Color = Faded(Palette.NodeFill, fade);
@@ -785,8 +787,9 @@ namespace DBADash.QueryPlan.Skia
                 StrokeCap = SKStrokeCap.Butt
             };
 
-            using var outline = new SKPath();
-            if (!sleeve.GetFillPath(body, outline)) return;
+            // Null when the stroke would be a hairline, which leaves no outline to draw.
+            using var outline = sleeve.GetFillPath(body);
+            if (outline is null) return;
 
             var perPixel = 1 / (float)Math.Max(zoom, 0.01);
 
@@ -827,8 +830,8 @@ namespace DBADash.QueryPlan.Skia
                 }
             }
 
-            var path = new SKPath();
-            path.MoveTo(points[0]);
+            using var builder = new SKPathBuilder();
+            builder.MoveTo(points[0]);
 
             var radius = (float)Math.Min(_style.NodeCornerRadius * 1.5, 12);
 
@@ -845,16 +848,16 @@ namespace DBADash.QueryPlan.Skia
 
                 if (r <= 0.5f)
                 {
-                    path.LineTo(corner);
+                    builder.LineTo(corner);
                     continue;
                 }
 
-                path.LineTo(Towards(corner, previous, r));
-                path.QuadTo(corner, Towards(corner, next, r));
+                builder.LineTo(Towards(corner, previous, r));
+                builder.QuadTo(corner, Towards(corner, next, r));
             }
 
-            path.LineTo(points[^1]);
-            return path;
+            builder.LineTo(points[^1]);
+            return builder.Detach();
         }
 
         private void DrawArrowHead(SKCanvas canvas, IReadOnlyList<LayoutPoint> route, SKColor colour, float thickness)
@@ -877,11 +880,12 @@ namespace DBADash.QueryPlan.Skia
             // thick arrow does not end in a spike.
             var halfWidth = (thickness + _style.ArrowHeadSpread) / 2;
 
-            using var head = new SKPath();
-            head.MoveTo(tip);
-            head.LineTo(baseX - (uy * -halfWidth), baseY - (ux * halfWidth));
-            head.LineTo(baseX + (uy * -halfWidth), baseY + (ux * halfWidth));
-            head.Close();
+            using var headBuilder = new SKPathBuilder();
+            headBuilder.MoveTo(tip);
+            headBuilder.LineTo(baseX - (uy * -halfWidth), baseY - (ux * halfWidth));
+            headBuilder.LineTo(baseX + (uy * -halfWidth), baseY + (ux * halfWidth));
+            headBuilder.Close();
+            using var head = headBuilder.Detach();
 
             _fill.Color = colour;
             canvas.DrawPath(head, _fill);
@@ -905,6 +909,7 @@ namespace DBADash.QueryPlan.Skia
                 edge.Label,
                 bounds.Left,
                 bounds.Top + PlanFonts.Baseline(_fonts.EdgeLabel),
+                SKTextAlign.Left,
                 _fonts.EdgeLabel,
                 _text);
         }
@@ -1171,13 +1176,13 @@ namespace DBADash.QueryPlan.Skia
                 var x = (float)bounds.X;
                 if (centre) x += Math.Max(0, (width - font.MeasureText(line, (SKPaint?)null)) / 2);
 
-                canvas.DrawText(line, x, (float)bounds.Y + (i * step) + PlanFonts.Baseline(font), font, _text);
+                canvas.DrawText(line, x, (float)bounds.Y + (i * step) + PlanFonts.Baseline(font), SKTextAlign.Left, font, _text);
             }
         }
 
         private void DrawElided(SKCanvas canvas, string value, float x, float y, float width, SKFont font)
         {
-            canvas.DrawText(Elide(value, font, width), x, y + PlanFonts.Baseline(font), font, _text);
+            canvas.DrawText(Elide(value, font, width), x, y + PlanFonts.Baseline(font), SKTextAlign.Left, font, _text);
         }
 
         /// <summary>

@@ -83,7 +83,7 @@ namespace DBADash.QueryPlan.Skia
 
             var text = shown >= 100 ? "9999%+" : (shown * 100).ToString("N0", CultureInfo.CurrentCulture) + "%";
             _text.Color = Faded(colour, fade);
-            canvas.DrawText(text, bounds.Left + 2, bounds.Top - 4, _fonts.Metric, _text);
+            canvas.DrawText(text, bounds.Left + 2, bounds.Top - 4, SKTextAlign.Left, _fonts.Metric, _text);
         }
 
         /// <summary>
