@@ -73,7 +73,7 @@
       "DisplayName": "DarlingData",
       "Author": "Erik Darling",
       "Repository": "erikdarlingdata/DarlingData",
-      "Ref": "Updates_20261201",
+      "Ref": "Updates_20270101",
       "LatestRef": "release",
       "License": "MIT",
       "LicenseUrl": "https://github.com/erikdarlingdata/DarlingData/blob/main/LICENSE",
@@ -83,43 +83,43 @@
           "Name": "sp_HealthParser",
           "MinMajorVersion": 13,
           "AzureSqlDb": false,
-          "Files": [ { "Path": "sp_HealthParser/sp_HealthParser.sql", "Version": "3.12", "VersionDate": "20261201", "Sha256": "1e224cefac189b1a30a87d3ec2d09f1a23bc6ac85b13c5f935f7bf352acb7cc0" } ]
+          "Files": [ { "Path": "sp_HealthParser/sp_HealthParser.sql", "Version": "4.0", "VersionDate": "20270101", "Sha256": "53460eaa3ea9c3887a4c2919bebf2e50baf0e23ffeb30eba58ef2e818844379b" } ]
         },
         {
           "Name": "sp_HumanEvents",
           "MinMajorVersion": 13,
           "AzureSqlDb": true,
-          "Files": [ { "Path": "sp_HumanEvents/sp_HumanEvents.sql", "Version": "7.12", "VersionDate": "20261201", "Sha256": "c70a451611a1d255f3205525686335bc9b6b5103af9721448d776850c54ef9e3" } ]
+          "Files": [ { "Path": "sp_HumanEvents/sp_HumanEvents.sql", "Version": "8.0", "VersionDate": "20270101", "Sha256": "bfa45f83514b9deadcfff0aaa63d02952a9be9aef01350f043fd4e542be10759" } ]
         },
         {
           "Name": "sp_HumanEventsBlockViewer",
           "MinMajorVersion": 13,
           "AzureSqlDb": true,
-          "Files": [ { "Path": "sp_HumanEvents/sp_HumanEventsBlockViewer.sql", "Version": "5.12", "VersionDate": "20261201", "Sha256": "df08654c56958d6ae959b744e0b4c55da8ea109783d6bbbc50343ff82701b06d" } ]
+          "Files": [ { "Path": "sp_HumanEvents/sp_HumanEventsBlockViewer.sql", "Version": "6.0", "VersionDate": "20270101", "Sha256": "2396fa3129b675380255b437e6912237c9b9ce4f4fc3708ea3f71cabdfcaf976" } ]
         },
         {
           "Name": "sp_IndexCleanup",
           "MinMajorVersion": 13,
           "AzureSqlDb": true,
-          "Files": [ { "Path": "sp_IndexCleanup/sp_IndexCleanup.sql", "Version": "2.12", "VersionDate": "20261201", "Sha256": "a14e6c2cf5fc6245c9571e096f6c5104e5aad91a8f25a62fc924fc1cfce1f675" } ]
+          "Files": [ { "Path": "sp_IndexCleanup/sp_IndexCleanup.sql", "Version": "3.0", "VersionDate": "20270101", "Sha256": "de0e41895f7f62c5d786142df4474fa0379d3cd9742fa004bd7e13f34f6457e1" } ]
         },
         {
           "Name": "sp_LogHunter",
           "MinMajorVersion": 13,
           "AzureSqlDb": false,
-          "Files": [ { "Path": "sp_LogHunter/sp_LogHunter.sql", "Version": "3.12", "VersionDate": "20261201", "Sha256": "51707e89e2435dd6b7fdc4ab2817b67d1bf4b07bb03fa7729e97d2c1f49ca15a" } ]
+          "Files": [ { "Path": "sp_LogHunter/sp_LogHunter.sql", "Version": "4.0", "VersionDate": "20270101", "Sha256": "ff810404a1f80030da433aa2856411c3087127282d0bde548ffbb59c9067486d" } ]
         },
         {
           "Name": "sp_PressureDetector",
           "MinMajorVersion": 13,
           "AzureSqlDb": true,
-          "Files": [ { "Path": "sp_PressureDetector/sp_PressureDetector.sql", "Version": "6.12", "VersionDate": "20261201", "Sha256": "94e9e1a731d8618253dccb71ff2645f246c355ac112c6dd24a7e6aaa280771cb" } ]
+          "Files": [ { "Path": "sp_PressureDetector/sp_PressureDetector.sql", "Version": "7.0", "VersionDate": "20270101", "Sha256": "c0545e14287c24a4f55aa6741721add34449bd1b94b466a5feafe26c21bd66f2" } ]
         },
         {
           "Name": "sp_QuickieStore",
           "MinMajorVersion": 13,
           "AzureSqlDb": true,
-          "Files": [ { "Path": "sp_QuickieStore/sp_QuickieStore.sql", "Version": "6.12", "VersionDate": "20261201", "Sha256": "a404b1e6247f765aa6269faf0f8737d41284cc4de90673976022510f3863330d" } ]
+          "Files": [ { "Path": "sp_QuickieStore/sp_QuickieStore.sql", "Version": "7.0", "VersionDate": "20270101", "Sha256": "f0f647a43431c033da69b4236290d953e7c5aff6be610d7263b4fa7dffc03dd0" } ]
         }
       ]
     },
@@ -173,7 +173,7 @@
       "DisplayName": "Ola Hallengren's SQL Server Maintenance Solution",
       "Author": "Ola Hallengren",
       "Repository": "olahallengren/sql-server-maintenance-solution",
-      "Ref": "268238c2add8e405256e8f93e600e15233a76207",
+      "Ref": "c16507c0577a79b5e0b41adbfa2ea7fd3db922bb",
       "LatestRef": "branch:main",
       "License": "MIT",
       "LicenseUrl": "https://github.com/olahallengren/sql-server-maintenance-solution/blob/main/LICENSE",
@@ -191,28 +191,28 @@
           "Name": "CommandExecute",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
-          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "3a95b2646da3d9fcbe7c953be6611ebc657d54808cb541a4dadb8877111a7a10" } ]
+          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "10b91320ff627b01c4e2192168f6fcdfd16dc3c5d897de04d674045428e752bd" } ]
         },
         {
           "Name": "DatabaseBackup",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "4da165a79041e0ce0e7e02e886a39a10c2a4b2c22c30a65d0562f49286702d1a" } ]
+          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "91132c4fabd5fdc009eae597a26900cec6d930510bf7143924aec7357a52ddb2" } ]
         },
         {
           "Name": "DatabaseIntegrityCheck",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "f22f6f6d120503aff65568752f55370a47fc04c4834d9347425ca8cd0950cefd" } ]
+          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "2bf04a077793302eee8bb12421effe3ece6949c39b31d83ac3d7dfa1ce878c65" } ]
         },
         {
           "Name": "IndexOptimize",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-12-12 12:32:22", "VersionDate": "20261212123222", "Sha256": "fdfdd0a1609e7a2811354c8e4ce1d451dba98f5844c14f71711a9e4aeb8a2405" } ]
+          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "dfff66f7f8360cae068828dcb64a72d6286a4ab8f93a03df17473c50f94158a2" } ]
         }
       ]
     }
