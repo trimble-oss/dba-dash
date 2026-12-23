@@ -17,6 +17,12 @@ namespace DBADash
 
         public const string DisksTableName = "FailoverClusterDisks";
 
+        /// <summary>Events from the diagnostics log around the last start - see <see cref="FailoverClusters.FailoverClusterLogCollector"/>.  Only sent when there are some.</summary>
+        public const string EventsTableName = "FailoverClusterEvents";
+
+        /// <summary>The FailoverClusterNodeEvents collection, from the System log of each node - see <see cref="FailoverClusters.FailoverClusterNodeEventCollector"/>.  The same columns, stored in the same table.</summary>
+        public const string NodeEventsTableName = "FailoverClusterNodeEvents";
+
         /// <summary>Result sets of SQLFailoverCluster.sql, in order.</summary>
         public static readonly string[] TableNames = [ClusterTableName, NodesTableName, DisksTableName];
     }

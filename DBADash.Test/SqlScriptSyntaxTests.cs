@@ -195,6 +195,14 @@ namespace DBADash.Test
             AssertParses("AlwaysOn_health probe", DBADash.AvailabilityGroups.AGHealthEventCollector.ProbeSql);
         }
 
+        [TestMethod]
+        public void FailoverClusterLogQueriesParse()
+        {
+            AssertParses("diagnostics log configuration", DBADash.FailoverClusters.FailoverClusterLogCollector.ConfigurationSql);
+            AssertParses("diagnostics log read", DBADash.FailoverClusters.FailoverClusterLogCollector.ReadSql);
+            AssertParses("cluster nodes to read", DBADash.FailoverClusters.FailoverClusterNodeEventCollector.StateSql);
+        }
+
         /// <summary>
         /// Rebuilds every statement <paramref name="script"/> assembles by concatenation and parses each.
         /// </summary>

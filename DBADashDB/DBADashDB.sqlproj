@@ -1163,6 +1163,11 @@
     <Build Include="dbo\Stored Procedures\FailoverClusterReport_Get.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterNodeHistory_Get.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterHistory_Get.sql" />
+    <Build Include="dbo\Tables\FailoverClusterEvents.sql" />
+    <Build Include="dbo\User Defined Types\FailoverClusterEvents.sql" />
+    <Build Include="dbo\Functions\FailoverClusterReason.sql" />
+    <Build Include="dbo\Stored Procedures\FailoverClusterEvents_Upd.sql" />
+    <Build Include="dbo\Stored Procedures\FailoverClusterEvents_Get.sql" />
     <Build Include="Alert\Procedures\FCIFailoverAlert_Upd.sql" />
     <Build Include="Alert\Procedures\FCINodeStatusAlert_Upd.sql" />
     <Build Include="dbo\Stored Procedures\ObjectExecutionStatsLegacy_Upd.sql" />

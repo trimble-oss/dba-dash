@@ -5,11 +5,13 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
 	Result sets are imported by position - see FailoverClusterTables.
 
 	The owner is the node SQL Server is running on now.  sqlserver_start_time_ms_ticks is fixed for the life of the process, so a change
-	to it is a restart whatever happens to the clock.  The start time is worked out from the ticks as sys.dm_os_sys_info has it
-	in local time, and the UTC offset now can be different to the one when the instance started.
+	to it is a restart whatever happens to the clock.  sys.dm_os_sys_info has the start time in local time, and the UTC offset now can
+	be different to the one when the instance started.  The time from the ticks is the start in UTC give or take a second, which changes
+	from one collection to the next, so it's only used for the offset when it started: the difference, to the nearest 15 minutes.  The
+	same as FailoverClusterNodeEventCollector.StartTimeUtcSql.
 */
 SELECT	CAST(SERVERPROPERTY('ComputerNamePhysicalNetBIOS') AS NVARCHAR(128)) AS OwnerNode,
-		CAST(DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETUTCDATE()) AS DATETIME2(0)) AS sqlserver_start_time_utc,
+		CAST(DATEADD(mi,15 * CAST(ROUND(DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETUTCDATE())) / 900.0,0) AS INT),SI.sqlserver_start_time) AS DATETIME2(0)) AS sqlserver_start_time_utc,
 		SI.sqlserver_start_time_ms_ticks,
 		P.VerboseLogging,
 		P.SqlDumperDumpFlags,

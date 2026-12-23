@@ -37,6 +37,63 @@ namespace DBADashGUI.HA
             ColumnToParameterMap = new Dictionary<string, string> { ["@InstanceIDs"] = "InstanceID" }
         };
 
+        private const string CauseDescription = "Why the instance stopped, from the cluster's diagnostics log and the Windows event logs of each node.\nNetwork: the previous node lost its own network connection to the rest of the cluster.\nQuorum lost: the cluster service on the previous node stopped as it lost quorum, or shut down after the witness failed.  The reason says which other nodes were down.\nStorage: the previous node lost ownership of a shared disk, or a disk was removed from it.  Added to the reason when it isn't the cause.\nCluster service failed: the cluster service on the previous node shut down after an unexpected problem, or terminated unexpectedly.\nSQL Server failure: the cluster found that SQL Server had failed.  It can't tell a crash from the service being stopped outside the cluster.\nServer crash: the previous node stopped without shutting down, from a crash, loss of power or a reset.\nServer shutdown: the previous node was shut down or restarted, before any failure.  The reason says who asked for it - e.g. Windows Update - and any updates installed since Windows last started on it.\nMoved: the cluster logged that someone moved it to the new node, and there was no failure.\nNo failure: it stopped without a failure, as it does when someone moves it or takes it offline.\nNode down: the previous node was down or lost contact, and there's nothing from the node itself to say why.  The reason says when it's still waiting for the logs of the previous node, which are read a couple of minutes after SQL Server starts, or once the node is back.  The service account needs to be able to read the event logs of each node.  If they can't be read for a day, the reason says so.\nNot logged: there's nothing to say why it stopped.\nBlank if nothing was collected for this failover or restart.";
+
+        /// <summary>Opens the events collected for the failover or restart on the row</summary>
+        private static SystemDrillDownLinkColumnInfo EventsLink => new()
+        {
+            ReportFactory = () => EventsReport,
+            DrillDownMode = DrillDownMode.ExistingWindow,
+            ColumnToParameterMap = new Dictionary<string, string>
+            {
+                ["@InstanceIDs"] = "InstanceID",
+                ["@ChangedAfter"] = "ChangedAfter",
+                ["@ChangedBefore"] = "ChangedBefore",
+                ["@PreviousNode"] = "PreviousNode"
+            }
+        };
+
+        /// <summary>Events collected around a failover or restart</summary>
+        private static SystemReport EventsReport => new()
+        {
+            ReportName = "Failover Cluster Events",
+            Description = "Events from the cluster and its nodes around a failover or restart, and any health checks that returned a warning or error.",
+            SchemaName = "dbo",
+            ProcedureName = "FailoverClusterEvents_Get",
+            QualifiedProcedureName = "dbo.FailoverClusterEvents_Get",
+            CanEditReport = false,
+            CustomReportResults = new Dictionary<int, CustomReportResult>
+            {
+                [0] = new CustomReportResult
+                {
+                    ResultName = "Events",
+                    Columns = new Dictionary<string, ColumnMetadata>
+                    {
+                        ["InstanceDisplayName"] = new() { Alias = "Instance" },
+                        ["EventTime"] = new() { Alias = "Time", FormatString = "yyyy-MM-dd HH:mm:ss.fff" },
+                        ["NodeName"] = new() { Alias = "Node", Description = "The node that logged the event" },
+                        ["Source"] = new() { Description = "Cluster: a message from the cluster's SQL Server resource.  Health check: a component that returned a warning or error.  System log: the Windows System log of the node.  Operational log: the failover cluster Operational log of the node.  Logs read: when the event logs of the node were read.  Logs not read: the event logs of the node couldn't be read for a day, with the error." },
+                        ["Component"] = new() { Alias = "Component", Description = "Component of the health check (sp_server_diagnostics), or the source of a Windows event" },
+                        ["EventID"] = new() { Alias = "Event ID", Description = "Windows event ID" },
+                        ["State"] = new() { Alias = "State", Description = "State of the health check, or the level of a Windows event" },
+                        ["Message"] = new() { Alias = "Message", Highlighting = Status("EventStatus") },
+                        ["EventStatus"] = Hidden(),
+                        ["InstanceID"] = Hidden()
+                    }
+                }.SetDisplayIndexBasedOnColumnOrder()
+            },
+            Params = new Params
+            {
+                ParamList = new List<Param>
+                {
+                    new() { ParamName = "@InstanceIDs", ParamType = "IDS" },
+                    new() { ParamName = "@ChangedAfter", ParamType = "DATETIME2" },
+                    new() { ParamName = "@ChangedBefore", ParamType = "DATETIME2" },
+                    new() { ParamName = "@PreviousNode", ParamType = "NVARCHAR" }
+                }
+            }
+        };
+
         /// <summary>Every recorded failover and restart of an instance</summary>
         private static SystemReport HistoryReport => new()
         {
@@ -48,7 +105,8 @@ namespace DBADashGUI.HA
             CanEditReport = false,
             TriggerCollectionTypes = new List<string>
             {
-                CollectionType.FailoverCluster.ToString()
+                CollectionType.FailoverCluster.ToString(),
+                CollectionType.FailoverClusterNodeEvents.ToString()
             },
             CustomReportResults = new Dictionary<int, CustomReportResult>
             {
@@ -62,6 +120,10 @@ namespace DBADashGUI.HA
                         ["ChangeStatus"] = Hidden(),
                         ["PreviousNode"] = new() { Alias = "From Node" },
                         ["NewNode"] = new() { Alias = "To Node" },
+                        ["Cause"] = new() { Alias = "Cause", Description = CauseDescription, Highlighting = Status("CauseStatus") },
+                        ["CauseStatus"] = Hidden(),
+                        ["Reason"] = new() { Alias = "Reason", Description = "What the cause is based on.  Click for the events logged around the failover or restart.", Link = EventsLink },
+                        ["FailureTime"] = new() { Alias = "Failure Detected", Description = "When the failure in the Cause column was logged" },
                         ["ChangedAfter"] = new() { Alias = "Last Seen Before", Description = "The last collection before the change" },
                         ["sqlserver_start_time_utc"] = new() { Alias = "SQL Start Time", Description = "When SQL Server started after the change" },
                         ["ChangedBefore"] = new() { Alias = "First Seen After", Description = "The first collection after the change" },
@@ -111,7 +173,8 @@ namespace DBADashGUI.HA
             CanEditReport = false,
             TriggerCollectionTypes = new List<string>
             {
-                CollectionType.FailoverCluster.ToString()
+                CollectionType.FailoverCluster.ToString(),
+                CollectionType.FailoverClusterNodeEvents.ToString()
             },
             CustomReportResults = new Dictionary<int, CustomReportResult>
             {
@@ -157,7 +220,8 @@ namespace DBADashGUI.HA
             CanEditReport = false,
             TriggerCollectionTypes = new List<string>
             {
-                CollectionType.FailoverCluster.ToString()
+                CollectionType.FailoverCluster.ToString(),
+                CollectionType.FailoverClusterNodeEvents.ToString()
             },
             CustomReportResults = new Dictionary<int, CustomReportResult>
             {
@@ -246,6 +310,10 @@ namespace DBADashGUI.HA
                         ["ChangeStatus"] = Hidden(),
                         ["PreviousNode"] = new() { Alias = "From Node" },
                         ["NewNode"] = new() { Alias = "To Node" },
+                        ["Cause"] = new() { Alias = "Cause", Description = CauseDescription, Highlighting = Status("CauseStatus") },
+                        ["CauseStatus"] = Hidden(),
+                        ["Reason"] = new() { Alias = "Reason", Description = "What the cause is based on.  Click for the events logged around the failover or restart.", Link = EventsLink },
+                        ["FailureTime"] = new() { Alias = "Failure Detected", Description = "When the failure in the Cause column was logged" },
                         ["ChangedAfter"] = new() { Alias = "Last Seen Before", Description = "The last collection before the change" },
                         ["sqlserver_start_time_utc"] = new() { Alias = "SQL Start Time", Description = "When SQL Server started after the change" },
                         ["ChangedBefore"] = new() { Alias = "First Seen After", Description = "The first collection after the change" },

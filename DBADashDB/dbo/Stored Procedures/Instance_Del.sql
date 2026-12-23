@@ -579,6 +579,9 @@ BEGIN
 	DELETE dbo.TLSCertificate
 	WHERE InstanceID = @InstanceID
 
+	DELETE dbo.FailoverClusterEvents
+	WHERE InstanceID = @InstanceID
+
 	DELETE dbo.FailoverClusterHistory
 	WHERE InstanceID = @InstanceID
 
