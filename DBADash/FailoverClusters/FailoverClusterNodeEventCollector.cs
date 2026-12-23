@@ -26,7 +26,8 @@ namespace DBADash.FailoverClusters
     ///
     /// <para>Read once for each SQL Server start, once it's been running for <see cref="ReadDelay"/>.  The node the instance
     /// was on has the best evidence.  To the others, a node that lost its network is the same as one that lost power.  It can't be read until it's back, so
-    /// each node is read once it's up in the cluster - however long that takes.  What's been read is lost when the service restarts, so then only a start in
+    /// each node is read once it's up in the cluster - however long that takes.  If Windows had only just started, it's read again after
+    /// <see cref="UpdatesLoggedWithin"/> for updates logged as installed since.  What's been read is lost when the service restarts, so then only a start in
     /// the last <see cref="ReadAfterServiceStart"/> is read.</para>
     /// </summary>
     public static partial class FailoverClusterNodeEventCollector
@@ -139,8 +140,14 @@ namespace DBADash.FailoverClusters
         /// <summary>Updates installed in this time before SQL Server started (and <see cref="UpdatesAfterStart"/> after) are read, so that the reason for a restart can list them</summary>
         private static readonly TimeSpan UpdatesBeforeStart = TimeSpan.FromHours(24);
 
-        /// <summary>An update that needs a restart can be logged as installed once the server is back, which is after SQL Server started on another node</summary>
-        private static readonly TimeSpan UpdatesAfterStart = TimeSpan.FromHours(1);
+        /// <summary>
+        /// An update that needs a restart can be logged as installed once the server is back, which can be a long time after SQL Server started on another node.
+        /// The same as for a crash.
+        /// </summary>
+        private static readonly TimeSpan UpdatesAfterStart = CrashLoggedWithin;
+
+        /// <summary>How long after Windows starts an update can be logged as installed and still be one that needed the restart, as dbo.FailoverClusterReason counts them</summary>
+        internal static readonly TimeSpan UpdatesLoggedWithin = TimeSpan.FromMinutes(15);
 
         private const int MaxUpdates = 50;
 
@@ -155,9 +162,10 @@ namespace DBADash.FailoverClusters
 
         private static readonly ConcurrentDictionary<string, InstanceState> Instances = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <param name="IsComplete">Read, or given up on</param>
-        /// <param name="NextAttempt">After a failure, when to try again</param>
-        private sealed record NodeState(long StartTicks, bool IsComplete, int Failures, DateTime FirstFailure, DateTime NextAttempt);
+        /// <param name="IsRead">Read at least once.  It could still be read again, for updates</param>
+        /// <param name="IsComplete">Doesn't need to be read again, or given up on</param>
+        /// <param name="NextAttempt">When to try again after a failure, or to read it again</param>
+        private sealed record NodeState(long StartTicks, bool IsRead, bool IsComplete, int Failures, DateTime FirstFailure, DateTime NextAttempt);
 
         /// <summary>Connection and node: the SQL Server process the node has been read for, or the failed attempts so far</summary>
         private static readonly ConcurrentDictionary<(string Key, string Node), NodeState> Nodes = new();
@@ -181,8 +189,8 @@ namespace DBADash.FailoverClusters
         {
             public DataTable Events { get; } = CreateTable();
 
-            /// <summary>Nodes that don't need to be read again for this start, once the events have been stored</summary>
-            public List<(string Node, long StartTicks)> Completed { get; } = new();
+            /// <summary>Nodes that don't need to be read again for this start once the events have been stored, or not until ReadAgain</summary>
+            public List<(string Node, long StartTicks, DateTime? ReadAgain)> Completed { get; } = new();
 
             public List<(string Node, Exception Error)> Errors { get; } = new();
 
@@ -198,7 +206,20 @@ namespace DBADash.FailoverClusters
             return dt;
         }
 
-        public static void MarkComplete(string key, string node, long startTicks) => Nodes[(Key(key), node)] = new NodeState(startTicks, true, 0, default, default);
+        /// <param name="readAgain">When to read it again, or null if it doesn't need to be</param>
+        public static void MarkComplete(string key, string node, long startTicks, DateTime? readAgain = null) =>
+            Nodes[(Key(key), node)] = new NodeState(startTicks, true, readAgain == null, 0, default, readAgain ?? default);
+
+        /// <summary>
+        /// When to read a node again: if Windows had only just started, updates could still be logged as installed.  Null if it had been running long enough.
+        /// </summary>
+        internal static DateTime? GetReadAgain(DataTable events, DateTime now)
+        {
+            var windowsStarts = events.Rows.Cast<DataRow>().Where(r => r["EventID"] is WindowsStartedEventID && r["EventName"] is EventName).Select(r => (DateTime)r["EventTime"]).ToList();
+            return windowsStarts.Count > 0 && windowsStarts.Max() + UpdatesLoggedWithin is var readAgain && readAgain > now ? readAgain : null;
+        }
+
+        internal static bool IsAlreadyRead(string key, string node, long startTicks) => Nodes.TryGetValue((Key(key), node), out var state) && state.StartTicks == startTicks && state.IsRead;
 
         private static string Key(string key) => key.ToUpperInvariant();
 
@@ -212,10 +233,10 @@ namespace DBADash.FailoverClusters
         internal static bool RecordFailure(string key, string node, long startTicks, DateTime now)
         {
             var state = Nodes.AddOrUpdate((Key(key), node),
-                _ => new NodeState(startTicks, false, 1, now, now + RetryDelay(1)),
+                _ => new NodeState(startTicks, false, false, 1, now, now + RetryDelay(1)),
                 (_, state) => state.StartTicks == startTicks && !state.IsComplete
-                    ? state with { Failures = state.Failures + 1, NextAttempt = now + RetryDelay(state.Failures + 1) }
-                    : new NodeState(startTicks, false, 1, now, now + RetryDelay(1)));
+                    ? state with { Failures = state.Failures + 1, FirstFailure = state.Failures == 0 ? now : state.FirstFailure, NextAttempt = now + RetryDelay(state.Failures + 1) }
+                    : new NodeState(startTicks, false, false, 1, now, now + RetryDelay(1)));
             return now - state.FirstFailure >= GiveUpAfter;
         }
 
@@ -257,7 +278,7 @@ namespace DBADash.FailoverClusters
 
             var from = GetFrom(key, startTicks, startTime, now);
             if (from == null) return result;
-            // Wait for events logged soon after the start, so that each node is only read once
+            // Wait for events logged soon after the start
             if (now - startTime < ReadDelay) return result;
 
             // In parallel, so that a node that's slow to answer doesn't hold up the others
@@ -282,15 +303,15 @@ namespace DBADash.FailoverClusters
                     result.Events.Merge(read.Events);
                     if (read.WmiReason != null) result.ReadWithWMI.Add((read.Node, read.WmiReason));
                     AddReadEvent(result.Events, read.Node, startTime, read.WmiReason != null);
-                    result.Completed.Add((read.Node, startTicks));
+                    result.Completed.Add((read.Node, startTicks, GetReadAgain(read.Events, now)));
                     continue;
                 }
                 result.Errors.Add((read.Node, read.Error));
                 if (RecordFailure(key, read.Node, startTicks, now))
                 {
-                    // Say so, rather than the cause waiting for it for ever
-                    AddReadFailedEvent(result.Events, read.Node, startTime, read.Error);
-                    result.Completed.Add((read.Node, startTicks));
+                    // Say so, rather than the cause waiting for it for ever.  Not if it was only being read again.
+                    if (!IsAlreadyRead(key, read.Node, startTicks)) AddReadFailedEvent(result.Events, read.Node, startTime, read.Error);
+                    result.Completed.Add((read.Node, startTicks, null));
                 }
             }
             return result;

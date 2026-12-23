@@ -123,6 +123,32 @@ namespace DBADash.Test
             Assert.IsFalse(FailoverClusterNodeEventCollector.RecordFailure(key, "N1", 2, now.AddDays(2)), "A new start begins again");
         }
 
+        /// <summary>Updates can be logged as installed for a while after Windows starts, so a node read before then is read again</summary>
+        [TestMethod]
+        public void ReadAgainAfterWindowsStarts()
+        {
+            var key = Guid.NewGuid().ToString();
+            var dt = FailoverClusterNodeEventCollector.CreateTable();
+            Assert.IsNull(FailoverClusterNodeEventCollector.GetReadAgain(dt, Start), "Hasn't restarted");
+            FailoverClusterNodeEventCollector.AddEvent(dt, "N1", "EventLog", 6005, Start.AddHours(-5), 1, "Started");
+            FailoverClusterNodeEventCollector.AddEvent(dt, "N1", "EventLog", 6005, Start, 2, "Started");
+            var now = Start.AddMinutes(1);
+            var readAgain = FailoverClusterNodeEventCollector.GetReadAgain(dt, now);
+            Assert.AreEqual(Start.AddMinutes(15), readAgain);
+            Assert.IsNull(FailoverClusterNodeEventCollector.GetReadAgain(dt, Start.AddMinutes(15)));
+
+            FailoverClusterNodeEventCollector.MarkComplete(key, "N1", 1, readAgain);
+            Assert.IsTrue(FailoverClusterNodeEventCollector.IsAlreadyRead(key, "N1", 1));
+            Assert.IsFalse(FailoverClusterNodeEventCollector.IsAlreadyRead(key, "N1", 2), "Another start");
+            Assert.IsFalse(FailoverClusterNodeEventCollector.IsReadRequired(key, "N1", 1, now.AddMinutes(2)));
+            Assert.IsTrue(FailoverClusterNodeEventCollector.IsReadRequired(key, "N1", 1, Start.AddMinutes(15)));
+            Assert.IsFalse(FailoverClusterNodeEventCollector.RecordFailure(key, "N1", 1, Start.AddMinutes(15)), "The first failure, so it's tried again");
+            Assert.IsTrue(FailoverClusterNodeEventCollector.IsAlreadyRead(key, "N1", 1), "Still read once");
+            Assert.IsTrue(FailoverClusterNodeEventCollector.IsReadRequired(key, "N1", 1, Start.AddMinutes(17)));
+            FailoverClusterNodeEventCollector.MarkComplete(key, "N1", 1);
+            Assert.IsFalse(FailoverClusterNodeEventCollector.IsReadRequired(key, "N1", 1, Start.AddDays(1)));
+        }
+
         [TestMethod]
         public void ReadFailedEvent()
         {
