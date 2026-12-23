@@ -1,5 +1,6 @@
 ﻿using DBADash.AvailabilityGroups;
 using DBADash.Deadlocks;
+using DBADash.FailoverClusters;
 using DBADash.SlowQueries;
 using DBADash.InstanceMetadata;
 using DBADash.QueryStats;
@@ -104,7 +105,8 @@ namespace DBADash
         MissingIndexes,
         IndexDefinitions,
         IndexUsage,
-        FailoverCluster
+        FailoverCluster,
+        FailoverClusterNodeEvents
     }
 
     public enum HostPlatform
@@ -197,6 +199,15 @@ namespace DBADash
         /// See <see cref="CommitReadPositions"/>.
         /// </summary>
         private (string Key, AGHealthEventCollectionState State)? pendingAGHealthEventCursor;
+
+        /// <summary>
+        /// The SQL Server process (its start ticks) this run has finished reading the failover cluster diagnostics log for.  Held until written, as
+        /// <see cref="pendingDeadlockCursor"/> is.  See <see cref="CommitReadPositions"/>.
+        /// </summary>
+        private (string Key, long StartTicks)? pendingFailoverClusterLog;
+
+        /// <summary>The nodes this run has finished reading the System log of.  Held until written too.</summary>
+        private List<(string Node, long StartTicks)> pendingFailoverClusterNodes = new();
 
         /// <summary>
         /// This run's query stats result, kept for the text collection that follows it: the statements it
@@ -1182,6 +1193,11 @@ namespace DBADash
                 // Availability group collection and Hadr isn't enabled.
                 return false;
             }
+            else if (collectionType == CollectionType.FailoverClusterNodeEvents)
+            {
+                // Reads the event logs of the Windows cluster nodes - with the event log API, or WMI if that fails.  Not where the connection is set not to use WMI.
+                return !noWMI && OperatingSystem.IsWindows() && platform == HostPlatform.Windows && CollectionTypeIsApplicable(CollectionType.FailoverCluster);
+            }
             else if (collectionType == CollectionType.FailoverCluster)
             {
                 // Failover cluster instances.  Azure DB is excluded above.  Microsoft manages the cluster of a managed instance.
@@ -1771,6 +1787,7 @@ OPTION(RECOMPILE)");
         /// False when the data hasn't been durably written yet - see the S3 path in <see cref="Messaging.CollectionMessage"/>.
         /// The AlwaysOn_health position is then left where it was, so the next run reads those events again rather than
         /// losing them if the upload fails.  Cheap: the session is quiet, and the repository discards events it already holds.
+        /// The failover cluster diagnostics log is treated the same way.
         /// </param>
         public void CommitReadPositions(bool includeAGHealthEvents = true)
         {
@@ -1785,6 +1802,19 @@ OPTION(RECOMPILE)");
                 AGHealthEventCursorStore.Commit(agKey, agState);
                 pendingAGHealthEventCursor = null;
             }
+            if (includeAGHealthEvents && pendingFailoverClusterLog is { } clusterLog)
+            {
+                FailoverClusterLogCollector.MarkComplete(clusterLog.Key, clusterLog.StartTicks);
+            }
+            pendingFailoverClusterLog = null;
+            if (includeAGHealthEvents)
+            {
+                foreach (var (node, startTicks) in pendingFailoverClusterNodes)
+                {
+                    FailoverClusterNodeEventCollector.MarkComplete(ConnectionID, node, startTicks);
+                }
+            }
+            pendingFailoverClusterNodes = new();
             if (pendingSlowQueryCursor == null) return;
             var (key, state) = pendingSlowQueryCursor.Value;
             SlowQueryCursorStore.Commit(key, state);
@@ -2103,6 +2133,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             else if (collectionType == CollectionType.FailoverCluster)
             {
                 await CollectFailoverClusterAsync();
+            }
+            else if (collectionType == CollectionType.FailoverClusterNodeEvents)
+            {
+                await CollectFailoverClusterNodeEventsAsync();
             }
             else if (collectionType == CollectionType.SecurityConfig)
             {
@@ -2567,12 +2601,59 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
                 throw new Exception($"Failover cluster collection returned {ds.Tables.Count} result sets.  Expected {FailoverClusterTables.TableNames.Length}.");
             }
 
+            var cluster = ds.Tables[0].Rows[0];
+            var startTicks = Convert.ToInt64(cluster["sqlserver_start_time_ms_ticks"]);
+            var startTime = (DateTime)cluster["sqlserver_start_time_utc"];
             foreach (var tableName in FailoverClusterTables.TableNames)
             {
                 var dt = ds.Tables[0];
                 ds.Tables.Remove(dt);
                 dt.TableName = tableName;
                 AddDT(dt);
+            }
+            await CollectFailoverClusterLogAsync(startTicks, startTime);
+        }
+
+        /// <summary>
+        /// Why the instance last stopped, from the cluster's diagnostics log - see <see cref="FailoverClusterLogCollector"/>.  Only read after SQL Server
+        /// has started, and once when this service does.  A failure to read it is logged, but doesn't fail the rest of the collection.
+        /// </summary>
+        private async Task CollectFailoverClusterLogAsync(long startTicks, DateTime startTime)
+        {
+            if (!FailoverClusterLogCollector.IsReadRequired(ConnectionID, startTicks)) return;
+            var isComplete = DateTime.UtcNow - startTime > FailoverClusterLogCollector.SettleTime;
+            try
+            {
+                var events = await FailoverClusterLogCollector.CollectAsync(ConnectionString, startTime, Math.Max(CollectionType.FailoverCluster.GetCommandTimeout(), 120), CancellationToken.None);
+                if (events.Rows.Count > 0) AddDT(events);
+                if (isComplete) pendingFailoverClusterLog = (ConnectionID, startTicks);
+            }
+            catch (Exception ex)
+            {
+                // Not LogError: the rest of the collection worked, so it shouldn't be reported as failed
+                Log.Warning(ex, "Error reading the failover cluster diagnostics log on {Instance}", instanceName);
+                LogDBError(CollectionType.FailoverCluster.ToString(), "Error reading the failover cluster diagnostics log, which has the reason for a failover or restart: " + ex, "Collect[Warning]");
+                if (isComplete) FailoverClusterLogCollector.MarkComplete(ConnectionID, startTicks); // Not every minute until the next restart
+            }
+        }
+
+        /// <summary>
+        /// Network, quorum and server failures and role moves around the last start, from the event logs of each cluster node - see <see cref="FailoverClusterNodeEventCollector"/>.
+        /// The table is added either way, so that the collection isn't reported as overdue.
+        /// </summary>
+        private async Task CollectFailoverClusterNodeEventsAsync()
+        {
+            var result = await FailoverClusterNodeEventCollector.CollectAsync(ConnectionString, ConnectionID, CollectionType.FailoverClusterNodeEvents.GetCommandTimeout(), CancellationToken.None);
+            AddDT(result.Events);
+            pendingFailoverClusterNodes = result.Completed;
+            foreach (var (node, error) in result.Errors)
+            {
+                Log.Warning(error, "Error reading the System log of cluster node {Node} for {Instance}", node, instanceName);
+                LogDBError(CollectionType.FailoverClusterNodeEvents.ToString(), $"Error reading the System log of cluster node {node}.  The cause of a failover might not be available.  The service account needs to be able to read the event logs of each node of the cluster (e.g. Event Log Readers), as Event Viewer does: {error}", "Collect[Warning]");
+            }
+            foreach (var (node, reason) in result.ReadWithWMI)
+            {
+                Log.Information("The event log of cluster node {Node} for {Instance} was read over WMI, as the event log API couldn't connect: {Reason}", node, instanceName, reason.Message);
             }
         }
 

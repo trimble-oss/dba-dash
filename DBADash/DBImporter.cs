@@ -642,6 +642,14 @@ namespace DBADash
             {
                 await TryUpdateAsync(async _ => await UpdateFailoverClusterAsync(), CollectionType.FailoverCluster.ToString(), exceptions);
             }
+            if (tablesInDataSet.Contains(FailoverClusterTables.EventsTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateFailoverClusterEventsAsync(FailoverClusterTables.EventsTableName), FailoverClusterTables.EventsTableName, exceptions);
+            }
+            if (tablesInDataSet.Contains(FailoverClusterTables.NodeEventsTableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateFailoverClusterEventsAsync(FailoverClusterTables.NodeEventsTableName), FailoverClusterTables.NodeEventsTableName, exceptions);
+            }
             if (tablesInDataSet.Contains(ElasticJobsTables.ExecutionsTableName))
             {
                 await TryUpdateAsync(async _ => await UpdateElasticJobsAsync(), CollectionType.ElasticJobs.ToString(), exceptions);
@@ -985,6 +993,25 @@ namespace DBADash
 
             cmd.Parameters.AddWithValue("InstanceID", instanceID);
             cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
+        }
+
+        /// <summary>
+        /// Events from the failover cluster diagnostics log, or the System log of the nodes.  Only the second is a collection of its own with a collection date.
+        /// </summary>
+        private async Task UpdateFailoverClusterEventsAsync(string tableName)
+        {
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("dbo.FailoverClusterEvents_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = CommandTimeout };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, activeMeter);
+            if (data.Tables[tableName] is { Rows.Count: > 0 } dt) cmd.Parameters.AddWithValue("FailoverClusterEvents", dt);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            if (tableName == FailoverClusterTables.NodeEventsTableName)
+            {
+                cmd.Parameters.AddWithValue("Reference", tableName);
+                cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
+            }
             await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 

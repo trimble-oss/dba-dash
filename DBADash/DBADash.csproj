@@ -182,6 +182,7 @@
     <PackageReference Include="System.Drawing.Common" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <PackageReference Include="System.IO.Packaging" />
+    <PackageReference Include="System.Diagnostics.EventLog" />
     <PackageReference Include="System.Management" />
     <PackageReference Include="System.Management.Automation" />
     <PackageReference Include="System.Memory.Data" />

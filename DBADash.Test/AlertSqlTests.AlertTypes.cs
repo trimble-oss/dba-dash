@@ -160,9 +160,31 @@ VALUES(@Alert,N'N2',N'N1',DATEADD(mi,-21,SYSUTCDATETIME()),DATEADD(mi,-20,SYSUTC
 	(@Alert,N'N1',N'N2',DATEADD(mi,-41,SYSUTCDATETIME()),DATEADD(mi,-40,SYSUTCDATETIME()),NULL),
 	(@OK,N'N1',N'N1',DATEADD(mi,-21,SYSUTCDATETIME()),DATEADD(mi,-20,SYSUTCDATETIME()),NULL), /* Restart on the same node */
 	(@Three,N'N2',N'N1',DATEADD(mi,-121,SYSUTCDATETIME()),DATEADD(mi,-120,SYSUTCDATETIME()),NULL) /* Before the evaluation period */
+INSERT INTO dbo.FailoverClusterEvents(InstanceID,EventTime,EventHash,EventName,NodeName,Message)
+VALUES(@Alert,DATEADD(s,-1230,SYSUTCDATETIME()),0x01,N'info_message',N'N2',N'Failure detected, SQL Server is down')
 " + Rule("FCIFailover", "FCIFailover", evaluationPeriodMins: 60) + @"
 EXEC Alert.FCIFailoverAlert_Upd", "Alert");
-            Assert.AreEqual("Failed over from N2 to N1.  SQL Server started at 2026-12-20 10:00:00 UTC.  2 failovers in the last 60 mins.", alerts[0].Message);
+            Assert.AreEqual("Failed over from N2 to N1.  SQL Server started at 2026-12-20 10:00:00 UTC.  Reason: SQL Server is down.  2 failovers in the last 60 mins.", alerts[0].Message);
+        }
+
+        /// <summary>
+        /// While the previous node's event logs haven't been read, the alert is held for the rule's wait (default 10 minutes) so that the notification says why.
+        /// 0 alerts straight away, saying the cause could change.
+        /// </summary>
+        [TestMethod]
+        [DataRow(null, 3, false, DisplayName = "Held")]
+        [DataRow(0, 3, true, DisplayName = "NoWait")]
+        [DataRow(null, 15, true, DisplayName = "WaitedLongEnough")]
+        public void FCIFailoverAlertWaitsForCause(int? waitForCauseMins, int minutesAgo, bool isAlerted)
+        {
+            var alerts = AssertAlerted(TwoInstances + FailoverClusters + $@"
+DECLARE @Type VARCHAR(50)='FCIFailover'
+INSERT INTO dbo.FailoverClusterHistory(InstanceID,PreviousNode,NewNode,ChangedAfter,ChangedBefore,sqlserver_start_time_utc)
+VALUES(@Alert,N'N1',N'N2',DATEADD(mi,-{minutesAgo + 1},SYSUTCDATETIME()),DATEADD(mi,-{minutesAgo},SYSUTCDATETIME()),DATEADD(s,-30,DATEADD(mi,-{minutesAgo},SYSUTCDATETIME())))
+INSERT INTO dbo.CollectionDates(InstanceID,Reference,SnapshotDate) VALUES(@Alert,'FailoverClusterNodeEvents',SYSUTCDATETIME())
+" + Rule("FCIFailover", "FCIFailover", evaluationPeriodMins: 60, details: waitForCauseMins == null ? null : $@"{{""WaitForCauseMins"":{waitForCauseMins}}}") + @"
+EXEC Alert.FCIFailoverAlert_Upd", isAlerted ? ["Alert"] : []);
+            if (isAlerted) StringAssert.Contains(alerts[0].Message, "Waiting for N1's event logs, which could change this");
         }
 
         /// <summary>The higher priority rule doesn't apply any more, but the one with the longer evaluation period still does</summary>

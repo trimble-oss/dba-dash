@@ -71,10 +71,15 @@ SELECT	FC.InstanceID,
 		H.ChangedAfter,
 		H.sqlserver_start_time_utc,
 		H.ChangedBefore,
-		CASE WHEN H.sqlserver_start_time_utc >= H.ChangedAfter THEN DATEDIFF(s,H.ChangedAfter,H.sqlserver_start_time_utc) END AS MaxDowntimeSeconds
+		CASE WHEN H.sqlserver_start_time_utc >= H.ChangedAfter THEN DATEDIFF(s,H.ChangedAfter,H.sqlserver_start_time_utc) END AS MaxDowntimeSeconds,
+		R.Cause,
+		R.CauseStatus,
+		R.Reason,
+		R.FailureTime
 FROM dbo.FailoverClusterInfo FC
 JOIN @InstanceIDs T ON T.ID = FC.InstanceID
 JOIN dbo.FailoverClusterHistory H ON H.InstanceID = FC.InstanceID
+CROSS APPLY dbo.FailoverClusterReason(H.InstanceID,H.PreviousNode,H.NewNode,H.ChangedAfter,H.ChangedBefore,H.sqlserver_start_time_utc) R
 WHERE (@HistoryDays IS NULL OR H.ChangedBefore >= DATEADD(d,-@HistoryDays,SYSUTCDATETIME()))
 ORDER BY H.ChangedBefore DESC,FC.InstanceDisplayName
 

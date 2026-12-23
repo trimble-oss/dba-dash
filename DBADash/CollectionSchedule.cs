@@ -65,6 +65,8 @@ namespace DBADashService
                             {CollectionType.AvailabilityReplicas, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             // Only runs on failover cluster instances.  On service start so that the Failover Cluster tab is available as soon as an instance is added
                             {CollectionType.FailoverCluster, new CollectionSchedule(){ Schedule = every1min } },
+                            // Checks for a SQL Server start.  The event logs of the nodes are only read once for each start.  Separate to FailoverCluster so that a slow node can't delay it
+                            {CollectionType.FailoverClusterNodeEvents, new CollectionSchedule(){ Schedule = every2min, RunOnServiceStart=false } },
                             {CollectionType.MemoryUsage, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.RunningJobs, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.OSInfo, new CollectionSchedule(){ Schedule = every1min } },

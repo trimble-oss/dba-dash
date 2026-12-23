@@ -1,0 +1,11 @@
+CREATE TYPE dbo.FailoverClusterEvents AS TABLE(
+	EventTime DATETIME2(3) NOT NULL,
+	EventHash BINARY(32) NOT NULL,
+	EventName NVARCHAR(60) NOT NULL,
+	NodeName NVARCHAR(128) NULL,
+	Component NVARCHAR(60) NULL,
+	State NVARCHAR(60) NULL,
+	Message NVARCHAR(4000) NULL,
+	EventID INT NULL,
+	PRIMARY KEY(EventTime,EventHash)
+)
