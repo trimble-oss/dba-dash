@@ -480,6 +480,12 @@ namespace DBADash.Test
             // N1 was back before the next collection, so its status doesn't show that it was down
             ["MovedAsNodeLost", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [18, "N2", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."] }, "Node down", "N1 was down or lost contact with the cluster"],
             ["NodeDownAfterMove", new object[][] { [21, "N1", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [20, "N1", Clean, ""], [-30, "N2", 1135, "Cluster node 'N1' was removed"] }, "Moved", "Moved from N1 to N2"],
+            // Restarted after the move, e.g. to install updates, and what N1 logged as it stopped
+            ["RestartAfterMove", new object[][] { [21, "N1", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [20, "N1", Clean, ""], [-50, "N1", 1074, "Restart"], [-55, "N1", 1177, "Quorum lost"], [-60, "N2", 1135, "Cluster node 'N1' was removed"] }, "Moved", "Moved from N1 to N2"],
+            // The role moves because of the restart.  N2 logged it first by its own clock, which is behind
+            ["RestartMovedRole", new object[][] { [30, "N1", 1074, "Restart"], [29, "N1", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [32, "N2", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [20, "N1", Clean, ""] }, "Server shutdown", "N1 was shut down or restarted"],
+            // A failure before the restart is still the cause, though the role moved in between
+            ["FailedMovedRestarted", new object[][] { [30, "N1", SqlDown, ""], [28, "N1", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [-30, "N1", 1074, "Restart"] }, "SQL Server failure", "SQL Server is down"],
             // A crash logged when the node next started, days later, after starting cleanly in between, is another outage
             ["LaterCrash", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [-600, "N1", 6005, "The Event log service was started."], [-172800, "N1", 6005, "The Event log service was started."], [-172790, "N1", 41, "Rebooted without cleanly shutting down"] }, "Node down", "N1 was down or lost contact with the cluster"],
             ["CrashAtNextStart", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [-600, "N1", 6005, "The Event log service was started."], [-610, "N1", 41, "Rebooted without cleanly shutting down"] }, "Server crash", "N1 stopped without shutting down: a crash, loss of power or a reset"]
@@ -824,6 +830,28 @@ WHERE H.InstanceID = {id}").Rows[0];
             Import(id, Now.AddMinutes(-20), "N1", 100, Now.AddDays(-1), ("N1", Up), ("N2", Up));
             Import(id, Now.AddMinutes(-19), "N2", 200, Now.AddMinutes(-19.5), ("N1", Down), ("N2", Up));
             Assert.AreEqual("Node down", HistoryReport(id).Single()["Cause"]);
+        }
+
+        /// <summary>N1's status is down soon after the instance moved from it.  That isn't why it moved if N1 was still up after the move, or was removed from the cluster after it</summary>
+        [TestMethod]
+        [DataRow(4, null, "Moved", DisplayName = "Down in a later collection")]
+        [DataRow(1, -10, "Moved", DisplayName = "Removed after the move")]
+        [DataRow(1, 25, "Node down", DisplayName = "Removed before the move")]
+        [DataRow(1, null, "Node down", DisplayName = "Not known which was first")]
+        public void NodeStatusDownAfterMove(int downMinutes, int? removedSecondsBefore, string cause)
+        {
+            var id = AddInstance($"DownAfterMove{downMinutes}{removedSecondsBefore}");
+            var started = Now.AddHours(-3);
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-1), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(1), "N2", 200, started, ("N1", downMinutes == 1 ? Down : Up), ("N2", Up));
+            if (downMinutes > 1)
+            {
+                Import(id, started.AddMinutes(downMinutes - 1), "N2", 200, started, ("N1", Up), ("N2", Up));
+                Import(id, started.AddMinutes(downMinutes), "N2", 200, started, ("N1", Down), ("N2", Up));
+            }
+            AddNodeEvents(id, (started.AddSeconds(-20), "N2", ClusterSource, 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."));
+            if (removedSecondsBefore is { } seconds) AddNodeEvents(id, (started.AddSeconds(-seconds), "N2", ClusterSource, 1135, "Cluster node 'N1' was removed"));
+            Assert.AreEqual(cause, HistoryReport(id).Single()["Cause"]);
         }
 
         [TestMethod]

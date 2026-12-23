@@ -12,8 +12,8 @@ AS
 	Why a failover cluster instance failed over or restarted, from dbo.FailoverClusterEvents.  Always returns a row.
 	Cause is the first of these that there's evidence for.  What the previous node logged comes first: to the other nodes, a node that lost its network looks
 	the same as one that lost power.  It can't be read until the node is back, so the cause can change from Node down to something more specific.
-		Server shutdown			Someone, or something like Windows Update, shut down or restarted the previous node, before any failure.  The reason says who, and
-								any updates installed since Windows last started.
+		Server shutdown			Someone, or something like Windows Update, shut down or restarted the previous node, before any failure, and before the role
+								was moved from it.  The reason says who, and any updates installed since Windows last started.
 		Network					The previous node lost its own network connection to the rest of the cluster.  Events it logged about another node's network
 								don't count.
 		Quorum lost				The cluster service on the previous node stopped as it lost quorum, or shut down after the witness failed.  The reason says which
@@ -27,6 +27,7 @@ AS
 		Server crash			The previous node stopped without shutting down: a crash, loss of power or a reset.  Windows logs that when it next starts.
 		Moved					The cluster logged that the role was moved from the previous node to the new one, and there was no failure.  A role that's
 								known to be another one doesn't count.  If this instance's role was renamed, a move of another renamed role can't be told apart.
+								The previous node could be restarted or go down after the move, e.g. to install updates, which isn't why it moved.
 		No failure				The instance was stopped without a failure, which is what to expect when it's moved or taken offline by someone.
 		Node down				The previous node was down or removed from the cluster, and there's nothing from the node itself to say why.
 		Not logged				The start was logged but not the stop.
@@ -246,7 +247,9 @@ OUTER APPLY(SELECT	D.Nodes,
 			) OD
 /* The cluster's Operational log.  1641: a clustered role moving from one node to another.  It's also logged when the role fails over, so it's only used
    where there's no evidence of a failure */
-CROSS APPLY(SELECT MIN(E.EventTime) AS MovedTime
+CROSS APPLY(SELECT	MIN(E.EventTime) AS MovedTime,
+					/* By its own clock, to compare with when it was restarted.  A restart moves the role too, up to a few seconds later */
+					MIN(CASE WHEN E.NodeName = @PreviousNode THEN E.EventTime END) AS PreviousNodeMovedTime
 			FROM dbo.FailoverClusterEvents E
 			WHERE E.InstanceID = @InstanceID
 			AND E.EventTime >= DATEADD(mi,-2,@ChangedAfter)
@@ -361,7 +364,8 @@ CROSS APPLY(SELECT	COUNT(*) AS CrashCount
 			AND E.NodeName = @PreviousNode
 			AND E.EventID IN(41,6008)
 			) CR
-/* The status of the node from the FailoverCluster collection, which doesn't need access to the System log */
+/* The status of the node from the FailoverCluster collection, which doesn't need access to the System log.  It doesn't count if the node was still up
+   after the role had moved */
 CROSS APPLY(SELECT	COUNT(*) AS DownCount
 			FROM dbo.FailoverClusterNodeHistory NH
 			WHERE NH.InstanceID = @InstanceID
@@ -369,6 +373,7 @@ CROSS APPLY(SELECT	COUNT(*) AS DownCount
 			AND NH.NewStatus = 1
 			AND NH.ChangedBefore >= @ChangedAfter
 			AND NH.ChangedBefore <= DATEADD(mi,5,@ChangedBefore)
+			AND (MV.MovedTime IS NULL OR NH.ChangedAfter < MV.MovedTime)
 			) N
 /* Restarting a server stops its services and network, which can look like a failure.  Anything after the restart was asked for is because of it */
 CROSS APPLY(SELECT ISNULL(MIN(T.FailureTime),'99991231') AS FirstFailure
@@ -419,7 +424,9 @@ CROSS APPLY(SELECT CASE WHEN EXISTS(SELECT 1
 									AND FN.status NOT IN(0,2)
 									) THEN 1 ELSE 0 END AS IsDown
 			) ND
-CROSS APPLY(SELECT CASE	WHEN S.ShutdownTime <= X.FirstFailure THEN 'Server shutdown'
+CROSS APPLY(SELECT CASE	/* Restarted after the role was moved: anything it logged as it stopped isn't why either */
+						WHEN S.ShutdownTime <= X.FirstFailure AND MV.PreviousNodeMovedTime < S.ShutdownTime THEN 'Moved'
+						WHEN S.ShutdownTime <= X.FirstFailure THEN 'Server shutdown'
 						WHEN S.NetworkTime IS NOT NULL THEN 'Network'
 						WHEN Q.QuorumTime IS NOT NULL THEN 'Quorum lost'
 						WHEN Q.StorageTime IS NOT NULL THEN 'Storage'
@@ -428,7 +435,7 @@ CROSS APPLY(SELECT CASE	WHEN S.ShutdownTime <= X.FirstFailure THEN 'Server shutd
 						/* A crash after the instance had been stopped is something else */
 						WHEN CR.CrashCount > 0 AND M.StopCount = 0 THEN 'Server crash'
 						/* The role also moves when the node is lost, after the other nodes remove it.  One that goes down after the move isn't why it moved */
-						WHEN N.DownCount = 0 AND (MV.MovedTime < S.NodeDownTime OR (MV.MovedTime IS NOT NULL AND S.NodeDownTime IS NULL)) THEN 'Moved'
+						WHEN MV.MovedTime < S.NodeDownTime OR (MV.MovedTime IS NOT NULL AND S.NodeDownTime IS NULL AND N.DownCount = 0) THEN 'Moved'
 						WHEN M.StopCount > 0 THEN 'No failure'
 						WHEN S.NodeDownTime IS NOT NULL OR N.DownCount > 0 THEN 'Node down'
 						WHEN M.EventCount > 0 THEN 'Not logged'
