@@ -11,17 +11,45 @@ AS
 */
 SET NOCOUNT ON
 
-/* A crash of the previous node is logged when Windows next starts: up to then, as dbo.FailoverClusterReason counts it */
-DECLARE @CrashBy DATETIME2(3) = DATEADD(d,7,@ChangedBefore)
-SELECT @CrashBy = ISNULL(DATEADD(mi,5,MIN(E.EventTime)),@CrashBy)
+/* When Windows next started on the previous node.  NULL if it hasn't */
+DECLARE @NextStart DATETIME2(3)
+SELECT @NextStart = MIN(E.EventTime)
 FROM dbo.FailoverClusterEvents E
 JOIN @InstanceIDs T ON T.ID = E.InstanceID
 WHERE E.EventTime > @ChangedAfter
-AND E.EventTime <= @CrashBy
+AND E.EventTime <= DATEADD(d,7,@ChangedBefore)
 AND E.EventName = N'System log'
 AND E.NodeName = @PreviousNode
 AND E.EventID = 6005
 AND E.Component = N'EventLog'
+
+/* When the previous node was seen to have recovered: back up in the cluster, or running the instance */
+DECLARE @RecoveredBy DATETIME2(3)
+SELECT @RecoveredBy = MIN(R.ChangedBefore)
+FROM (	SELECT NH.ChangedBefore
+		FROM dbo.FailoverClusterNodeHistory NH
+		JOIN @InstanceIDs T ON T.ID = NH.InstanceID
+		WHERE NH.NodeName = @PreviousNode
+		AND NH.NewStatus IN(0,2)
+		AND NH.PreviousStatus NOT IN(0,2)
+		AND NH.ChangedBefore > @ChangedBefore
+		UNION ALL
+		SELECT H.ChangedBefore
+		FROM dbo.FailoverClusterHistory H
+		JOIN @InstanceIDs T ON T.ID = H.InstanceID
+		WHERE H.NewNode = @PreviousNode
+		AND H.ChangedBefore >= @ChangedBefore
+		) R
+
+/* A crash of the previous node is logged when Windows next starts: up to then, or until it recovered, as dbo.FailoverClusterReason counts it */
+DECLARE @CrashBy DATETIME2(3)
+SELECT @CrashBy = MIN(X.CrashBy)
+FROM (VALUES(DATEADD(d,7,@ChangedBefore)),(DATEADD(mi,5,@NextStart)),(DATEADD(mi,5,@RecoveredBy))) X(CrashBy)
+
+/* Updates can be logged as installed for a few minutes after Windows starts, which could be days later */
+DECLARE @UpdatesBy DATETIME2(3)
+SELECT @UpdatesBy = MAX(X.UpdatesBy)
+FROM (VALUES(DATEADD(hh,2,@ChangedBefore)),(DATEADD(mi,15,@NextStart))) X(UpdatesBy)
 
 SELECT	E.InstanceID,
 		I.InstanceDisplayName,
@@ -51,6 +79,6 @@ WHERE (	(@ChangedAfter IS NULL OR E.EventTime >= DATEADD(mi,-5,@ChangedAfter))
 		AND E.EventID IN(19,6005)
 		AND E.NodeName = @PreviousNode
 		AND E.EventTime >= DATEADD(hh,-25,@ChangedAfter)
-		AND E.EventTime <= DATEADD(hh,2,@ChangedBefore)
+		AND E.EventTime <= @UpdatesBy
 		)
 ORDER BY E.EventTime,I.InstanceDisplayName

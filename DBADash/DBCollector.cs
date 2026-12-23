@@ -207,7 +207,7 @@ namespace DBADash
         private (string Key, long StartTicks)? pendingFailoverClusterLog;
 
         /// <summary>The nodes this run has finished reading the System log of.  Held until written too.</summary>
-        private List<(string Node, long StartTicks)> pendingFailoverClusterNodes = new();
+        private List<(string Node, long StartTicks, DateTime? ReadAgain)> pendingFailoverClusterNodes = new();
 
         /// <summary>
         /// This run's query stats result, kept for the text collection that follows it: the statements it
@@ -1160,6 +1160,13 @@ namespace DBADash
             return Enum.GetName(en.GetType(), en);
         }
 
+        /// <summary>
+        /// A failover cluster instance that can be monitored as one.  Azure DB doesn't have them, and Microsoft manages the cluster of a managed instance.
+        /// is_current_owner and sys.dm_os_cluster_properties were added in SQL 2012.  A contained availability group is monitored as an instance of its own.
+        /// It moves between instances when the AG fails over, which isn't a failover of a cluster instance.
+        /// </summary>
+        private bool IsFailoverClusterInstance => IsClustered && !IsAzureDB && !IsContainedAG && engineEdition != DatabaseEngineEdition.SqlManagedInstance && SQLVersion.Major >= 11;
+
         private bool CollectionTypeIsApplicable(CollectionType collectionType)
         {
             var collectionTypeString = EnumToString(collectionType);
@@ -1196,15 +1203,11 @@ namespace DBADash
             else if (collectionType == CollectionType.FailoverClusterNodeEvents)
             {
                 // Reads the event logs of the Windows cluster nodes - with the event log API, or WMI if that fails.  Not where the connection is set not to use WMI.
-                return !noWMI && OperatingSystem.IsWindows() && platform == HostPlatform.Windows && CollectionTypeIsApplicable(CollectionType.FailoverCluster);
+                return !noWMI && OperatingSystem.IsWindows() && platform == HostPlatform.Windows && IsFailoverClusterInstance;
             }
             else if (collectionType == CollectionType.FailoverCluster)
             {
-                // Failover cluster instances.  Azure DB is excluded above.  Microsoft manages the cluster of a managed instance.
-                // is_current_owner and sys.dm_os_cluster_properties were added in SQL 2012.
-                // A contained availability group is monitored as an instance of its own.  It moves between instances when the AG fails over,
-                // which isn't a failover of a cluster instance.
-                return IsClustered && !IsContainedAG && engineEdition != DatabaseEngineEdition.SqlManagedInstance && SQLVersion.Major >= 11;
+                return IsFailoverClusterInstance;
             }
             else if (collectionType == CollectionType.SchemaSnapshot)
             {
@@ -1809,9 +1812,9 @@ OPTION(RECOMPILE)");
             pendingFailoverClusterLog = null;
             if (includeAGHealthEvents)
             {
-                foreach (var (node, startTicks) in pendingFailoverClusterNodes)
+                foreach (var (node, startTicks, readAgain) in pendingFailoverClusterNodes)
                 {
-                    FailoverClusterNodeEventCollector.MarkComplete(ConnectionID, node, startTicks);
+                    FailoverClusterNodeEventCollector.MarkComplete(ConnectionID, node, startTicks, readAgain);
                 }
             }
             pendingFailoverClusterNodes = new();

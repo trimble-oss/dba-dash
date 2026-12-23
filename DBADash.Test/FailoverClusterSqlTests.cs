@@ -470,6 +470,16 @@ namespace DBADash.Test
             ["TerminatedInReboot", new object[][] { [30, "N1", 1074, "Restart"], [20, "N1", 7031, "The Cluster Service service terminated unexpectedly."] }, "Server shutdown", "N1 was shut down or restarted"],
             ["DiskRemoved", new object[][] { [40, "N1", 20, "Connection to the target was lost."], [30, "N1", 157, "Disk 1 has been surprise removed."], [10, "N1", SqlDown, ""] }, "Storage", "N1 lost its connection to the shared storage"],
             ["IscsiReconnected", new object[][] { [40, "N1", 20, "Connection to the target was lost."], [10, "N1", SqlDown, ""] }, "SQL Server failure", "SQL Server is down"],
+            // Disks the events can't be matched to this instance: a local one, and another instance's
+            ["LocalDiskRemoved", new object[][] { [30, "N1", 157, "Disk 5 has been surprise removed."], [10, "N1", SqlDown, ""] }, "SQL Server failure", "SQL Server is down"],
+            ["SharedDiskRemoved", new object[][] { [30, "N1", 157, "Disk 1 has been surprise removed."], [29, "N1", 1069, "Cluster resource 'Cluster Disk 1' of type 'Physical Disk' in clustered role 'SQL Server (MSSQLSERVER)' failed."], [10, "N1", SqlDown, ""] }, "Storage", "N1 lost its connection to the shared storage"],
+            ["OtherInstancesDisk", new object[][] { [30, "N1", 1038, "Ownership of cluster disk 'Cluster Disk 2' has been unexpectedly lost by this node."], [29, "N1", 1069, "Cluster resource 'Cluster Disk 2' of type 'Physical Disk' in clustered role 'SQL Server (OTHER)' failed."], [10, "N1", SqlDown, ""] }, "SQL Server failure", "SQL Server is down"],
+            ["MoveOtherInstance", new object[][] { [20, "N1", Clean, ""], [21, "N1", 1641, "Clustered role 'SQL Server (OTHER)' is moving from cluster node 'N1' to cluster node 'N2'."] }, "No failure", "Stopped without a failure being detected"],
+            ["MoveClusterGroup", new object[][] { [20, "N1", Clean, ""], [21, "N1", 1641, "Clustered role 'Cluster Group' is moving from cluster node 'N1' to cluster node 'N2'."] }, "No failure", "Stopped without a failure being detected"],
+            ["MoveRenamedRole", new object[][] { [20, "N1", Clean, ""], [21, "N1", 1641, "Clustered role 'Sales SQL Cluster Group' is moving from cluster node 'N1' to cluster node 'N2'."] }, "Moved", "Moved from N1 to N2"],
+            // N1 was back before the next collection, so its status doesn't show that it was down
+            ["MovedAsNodeLost", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [18, "N2", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."] }, "Node down", "N1 was down or lost contact with the cluster"],
+            ["NodeDownAfterMove", new object[][] { [21, "N1", 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."], [20, "N1", Clean, ""], [-30, "N2", 1135, "Cluster node 'N1' was removed"] }, "Moved", "Moved from N1 to N2"],
             // A crash logged when the node next started, days later, after starting cleanly in between, is another outage
             ["LaterCrash", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [-600, "N1", 6005, "The Event log service was started."], [-172800, "N1", 6005, "The Event log service was started."], [-172790, "N1", 41, "Rebooted without cleanly shutting down"] }, "Node down", "N1 was down or lost contact with the cluster"],
             ["CrashAtNextStart", new object[][] { [20, "N2", 1135, "Cluster node 'N1' was removed"], [-600, "N1", 6005, "The Event log service was started."], [-610, "N1", 41, "Rebooted without cleanly shutting down"] }, "Server crash", "N1 stopped without shutting down: a crash, loss of power or a reset"]
@@ -640,6 +650,105 @@ WHERE H.InstanceID = {id}").Rows[0];
             Assert.AreEqual("Cluster service failed", row["Cause"]);
             Assert.AreEqual("The cluster service on SQLN1 terminated unexpectedly", row["Reason"]);
             Assert.AreEqual(new DateTime(2026, 12, 21, 21, 36, 56, 116), row["FailureTime"]);
+        }
+
+        private static void AddNodeEvents(int instanceID, params (DateTime Time, string Node, string Source, int EventID, string Message)[] events)
+        {
+            var dt = FailoverClusterNodeEventCollector.CreateTable();
+            foreach (var e in events)
+            {
+                Assert.IsTrue(FailoverClusterNodeEventCollector.AddEvent(dt, e.Node, e.Source, e.EventID, e.Time, 1, e.Message,
+                    e.EventID == 1641 ? FailoverClusterNodeEventCollector.OperationalEventName : FailoverClusterNodeEventCollector.EventName, properties: e.EventID == 19 ? [e.Message] : null));
+            }
+            using var cn = Open();
+            using var cmd = new SqlCommand("dbo.FailoverClusterEvents_Upd", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("FailoverClusterEvents", dt);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.ExecuteNonQuery();
+        }
+
+        private const string ClusterSource = "Microsoft-Windows-FailoverClustering", WindowsStarted = "The Event log service was started.";
+
+        /// <summary>The role of a named instance has its name, which is from the instance until the server properties have been collected</summary>
+        [TestMethod]
+        [DataRow("NAMED\\I1", null)]
+        [DataRow("NAMED2", "I1")]
+        public void MovedNamedInstance(string instance, string? instanceName)
+        {
+            var id = AddInstance(instance);
+            if (instanceName != null) Query($"UPDATE dbo.Instances SET InstanceName = N'{instanceName}' WHERE InstanceID = {id}");
+            var started = Now.AddHours(-3);
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-1), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(1), "N2", 200, started, ("N1", Up), ("N2", Up));
+            ImportEvents(id, (started.AddSeconds(-20), "N1", Clean));
+            AddNodeEvents(id, (started.AddSeconds(-22), "N1", ClusterSource, 1641, "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'."));
+            Assert.AreEqual("No failure", HistoryReport(id).Single()["Cause"], "The default instance's role");
+            AddNodeEvents(id, (started.AddSeconds(-21), "N1", ClusterSource, 1641, "Clustered role 'SQL Server (I1)' is moving from cluster node 'N1' to cluster node 'N2'."));
+            Assert.AreEqual("Moved", HistoryReport(id).Single()["Cause"]);
+        }
+
+        /// <summary>The nodes that were down when quorum was lost: not one that had recovered, and one however long it had been down</summary>
+        [TestMethod]
+        public void QuorumOtherNodes()
+        {
+            var id = AddInstance("QuorumNodes");
+            var started = Now.AddHours(-3);
+            void ImportNodes(double minutesBefore, int n2, int n3, int n4, long ticks = 100) =>
+                Import(id, started.AddMinutes(-minutesBefore), "N1", ticks, ticks == 100 ? Now.AddDays(-1) : started, ("N1", Up), ("N2", n2), ("N3", n3), ("N4", n4), ("N5", Down), ("N6", Up));
+            ImportNodes(300, Up, Up, Up); // N5 has always been down
+            ImportNodes(200, Up, Down, Up); // N3 goes down, and stays down
+            ImportNodes(20, Down, Down, Up);
+            ImportNodes(10, Up, Down, Up); // N2 recovered
+            ImportNodes(1, Up, Down, Up);
+            ImportNodes(-1, Up, Down, Down, 200); // N4 went down as quorum was lost
+            AddNodeEvents(id,
+                (started.AddMinutes(-15), "N6", "User32", 1074, "Restart"),
+                (started.AddMinutes(-12), "N6", "EventLog", 6005, WindowsStarted), // Back before quorum was lost
+                (started.AddSeconds(-30), "N1", ClusterSource, 1177, "Quorum lost"));
+            var row = HistoryReport(id).Single();
+            Assert.AreEqual("Quorum lost", row["Cause"]);
+            Assert.AreEqual("The cluster service on N1 stopped as it lost quorum: N3, N4, N5 were down", row["Reason"]);
+        }
+
+        /// <summary>A node that lost contact, recovered without a restart, then crashed later: that crash is another outage</summary>
+        [TestMethod]
+        [DataRow(true, true, DisplayName = "Back up in the cluster")]
+        [DataRow(false, true, DisplayName = "Running the instance again")]
+        [DataRow(false, false, DisplayName = "Still down")]
+        public void CrashAfterRecovery(bool isUp, bool isRecovered)
+        {
+            var id = AddInstance($"Recovery{isUp}{isRecovered}");
+            var started = Now.AddHours(-10);
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-1), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(1), "N2", 200, started, ("N1", isRecovered && !isUp ? Up : Down), ("N2", Up));
+            if (isUp) Import(id, started.AddMinutes(10), "N2", 200, started, ("N1", Up), ("N2", Up));
+            else if (isRecovered) Import(id, started.AddMinutes(60), "N1", 300, started.AddMinutes(59), ("N1", Up), ("N2", Up));
+            var crash = started.AddHours(5);
+            AddNodeEvents(id, (started.AddSeconds(-20), "N2", ClusterSource, 1135, "Cluster node 'N1' was removed"),
+                (crash, "N1", "EventLog", 6005, WindowsStarted),
+                (crash.AddSeconds(5), "N1", "Microsoft-Windows-Kernel-Power", 41, "Rebooted without cleanly shutting down"));
+            var row = HistoryReport(id).Last(); // Latest first
+            Assert.AreEqual(isRecovered ? "Node down" : "Server crash", row["Cause"]);
+            var detail = Query($"DECLARE @IDs IDs; INSERT INTO @IDs VALUES({id}); EXEC dbo.FailoverClusterEvents_Get @InstanceIDs=@IDs,@ChangedAfter='{row["ChangedAfter"]:yyyy-MM-ddTHH:mm:ss}',@ChangedBefore='{row["ChangedBefore"]:yyyy-MM-ddTHH:mm:ss}',@PreviousNode=N'N1'").Rows.Cast<DataRow>();
+            Assert.AreEqual(isRecovered ? 0 : 1, detail.Count(r => r["EventID"] is 41), "The drill-down has the crash only if it's the cause");
+        }
+
+        /// <summary>Updates are logged once the node is back, which could be days after it was restarted</summary>
+        [TestMethod]
+        public void UpdatesWhenNodeBackLater()
+        {
+            var id = AddInstance("BackLater");
+            var started = Now.AddDays(-4);
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-5), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(1), "N2", 200, started, ("N1", Down), ("N2", Up));
+            const string updates = "Microsoft-Windows-WindowsUpdateClient";
+            var back = started.AddDays(2);
+            AddNodeEvents(id, (started.AddSeconds(-40), "N1", "User32", 1074, "Restart"), (back, "N1", "EventLog", 6005, WindowsStarted),
+                (back.AddMinutes(10), "N1", updates, 19, "Cumulative Update (KB5070000)"), (back.AddMinutes(20), "N1", updates, 19, "Later update (KB5080000)"));
+            var row = HistoryReport(id).Single();
+            Assert.AreEqual("N1 was shut down or restarted.  Updates installed: KB5070000", row["Reason"]);
+            var detail = Query($"DECLARE @IDs IDs; INSERT INTO @IDs VALUES({id}); EXEC dbo.FailoverClusterEvents_Get @InstanceIDs=@IDs,@ChangedAfter='{row["ChangedAfter"]:yyyy-MM-ddTHH:mm:ss}',@ChangedBefore='{row["ChangedBefore"]:yyyy-MM-ddTHH:mm:ss}',@PreviousNode=N'N1'").Rows.Cast<DataRow>();
+            CollectionAssert.AreEqual(new[] { "Cumulative Update (KB5070000)" }, detail.Where(r => r["EventID"] is 19).Select(r => (string)r["Message"]).ToArray());
         }
 
         [TestMethod]
