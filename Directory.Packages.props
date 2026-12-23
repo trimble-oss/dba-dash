@@ -127,7 +127,9 @@
       (Live-Charts/LiveCharts2#2366), so the version is set here. SkiaSharp.HarfBuzz comes in transitively via
       LiveChartsCore and is pinned to the same version so the native Skia and HarfBuzz libraries match.
       Keep every SkiaSharp.* package on one version - the process loads a single libSkiaSharp.
+      HarfBuzzSharp is the version SkiaSharp.HarfBuzz needs.  It's here as DBADashGUI references it - see DBADashGUI.csproj.
     -->
+    <PackageVersion Include="HarfBuzzSharp" Version="15.0.0.100" />
     <PackageVersion Include="SkiaSharp" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.Views.WindowsForms" Version="4.159.0" />

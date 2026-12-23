@@ -222,6 +222,7 @@
     <PackageReference Include="CommandLineParser" />
     <PackageReference Include="DiffPlex" />
     <PackageReference Include="DiffPlex.Wpf" />
+    <PackageReference Include="HarfBuzzSharp" ExcludeAssets="compile;runtime" GeneratePathProperty="true" />
     <PackageReference Include="Humanizer" />
     <PackageReference Include="LiveChartsCore.SkiaSharpView.WinForms" />
     <PackageReference Include="Microsoft.Data.SqlClient.Extensions.Azure" />
@@ -232,11 +233,18 @@
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Serilog.Formatting.Compact" />
     <PackageReference Include="Serilog.Sinks.File" />
+    <PackageReference Include="SkiaSharp" ExcludeAssets="compile;runtime" GeneratePathProperty="true" />
     <PackageReference Include="SkiaSharp.Views.WindowsForms" />
     <PackageReference Include="System.Data.DataSetExtensions" />
     <PackageReference Include="System.Data.SqlClient" />
     <PackageReference Include="System.Windows.Forms.DataVisualization" />
     <PackageReference Include="Velopack" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The same SkiaSharp.dll and HarfBuzzSharp.dll as the service, which is built into the same folder.  The windows10 builds in the packages, which this
+         project would get, load WinRT.Runtime.  That isn't in DBADashService.deps.json, so with those in the folder, charts and messages fail in the service. -->
+    <Reference Include="$(PkgHarfBuzzSharp)\lib\net10.0\HarfBuzzSharp.dll" />
+    <Reference Include="$(PkgSkiaSharp)\lib\net10.0\SkiaSharp.dll" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Update="Properties\Resources.resx">
