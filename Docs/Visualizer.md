@@ -108,6 +108,8 @@ Both use the rows the grid is filtered to.  How a sheet is read:
 - A formula is read as the result Excel last saved.  An error, such as `#N/A`, is `NULL`.
 - A workbook with a password, or in the older `.xls` format, can't be read: save it as an `.xlsx` without one.
 
+*Reload* and *Watch* read the workbook again, as for any grid file - for a workbook of several sheets they are above the list.
+
 ## Settings
 
 Kept per user in `%LOCALAPPDATA%\DBADash\Visualizer\settings.json`.  Most are the choices made in the viewers' Settings

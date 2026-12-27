@@ -167,6 +167,36 @@ namespace DBADash.Viewers.GUI.Test
                 GridSerializer.LoadDataSet(path).Tables.Cast<DataTable>().Select(t => t.TableName).ToArray());
         }
 
+        /// <summary>The name a DataSet has by default, which a table in it then can't.</summary>
+        [TestMethod]
+        [DataRow("NewDataSet")]
+        [DataRow("Workbook")]
+        public void SheetName_CanBeAnything(string name)
+        {
+            var path = Save(w => Fill(w.AddWorksheet(name), ["Id"], [1]));
+            Assert.AreEqual(name, GridSerializer.LoadDataSet(path).Tables[0].TableName);
+        }
+
+        /// <summary>A value in the very last cell of a sheet: 17 billion cells from the first, but only four to read.</summary>
+        [TestMethod]
+        [Timeout(30000)]
+        public void SparseSheet_ReadsOnlyTheCellsInUse()
+        {
+            var table = Load(sheet =>
+            {
+                sheet.Cell("A1").Value = "Id";
+                sheet.Cell("A2").Value = 1;
+                sheet.Cell("XFD1").Value = "Last";
+                sheet.Cell("XFD1048576").Value = "x";
+            });
+
+            CollectionAssert.AreEqual(new[] { "Id", "Last" }, table.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToArray());
+            Assert.AreEqual(2, table.Rows.Count);
+            Assert.IsTrue(table.Rows[0].IsNull("Last"));
+            Assert.IsTrue(table.Rows[1].IsNull("Id"));
+            Assert.AreEqual("x", table.Rows[1]["Last"]);
+        }
+
         [TestMethod]
         public void UnreadableWorkbooks_SayWhy()
         {
@@ -224,13 +254,49 @@ namespace DBADash.Viewers.GUI.Test
                 var buttons = Descendants<ToolStrip>(page).SelectMany(t => t.Items.OfType<ToolStripButton>()).ToList();
                 Assert.IsFalse(buttons.Single(b => b.ToolTipText?.StartsWith("View File Text") == true).Enabled, "a zip has no text");
 
+                var grid = (GridViewerControl)page.Controls[0];
+                grid.ApplyRowFilter("Id = 2");
+                Assert.AreEqual(1, Descendants<DBADashDataGridView>(page).Single().Rows.Count);
+
+                // Another sheet, put first: the one that was open is still the one shown, still filtered.
                 Save(w =>
                 {
+                    Fill(w.AddWorksheet("New"), ["Id"], [3]);
                     Fill(w.AddWorksheet("Sheet1"), ["Id"], [1], [2]);
-                    Fill(w.AddWorksheet("Sheet2"), ["Id"], [3]);
                 });
                 buttons.Single(b => b.ToolTipText?.StartsWith("Reload") == true).PerformClick();
                 WaitFor(() => page.Controls[0] is DataSetViewerControl);
+                var list = (DataSetViewerControl)page.Controls[0];
+                Assert.AreEqual("Id = 2", Descendants<DBADashDataGridView>(list).Single().RowFilter);
+                Assert.AreEqual(1, Descendants<DBADashDataGridView>(list).Single().Rows.Count);
+                Assert.IsFalse(list.WatchForNewData);
+                // One Watch button to be found, and it works - not another greyed out on the sheet's own toolbar.
+                var watch = Descendants<ToolStrip>(list).SelectMany(t => t.Items.OfType<ToolStripButton>())
+                    .Single(b => b.Available && b.ToolTipText?.StartsWith("Watch") == true);
+                Assert.IsTrue(watch.Enabled);
+                Assert.AreEqual(ToolStripItemPlacement.Main, watch.Placement, "on the toolbar, not just available");
+
+                // Watch reads it again by itself, and stays on for the viewer that takes over.
+                watch.PerformClick();
+                Assert.IsTrue(list.WatchForNewData);
+                Assert.IsTrue(Descendants<ToolStrip>(list).SelectMany(t => t.Items.OfType<ToolStripStatusLabel>())
+                    .Any(l => l.Text.StartsWith("Watching - last read")), "says it's on");
+                Save(w =>
+                {
+                    Fill(w.AddWorksheet("New"), ["Id"], [3]);
+                    Fill(w.AddWorksheet("Sheet1"), ["Id"], [1], [2], [4]);
+                });
+                WaitFor(() => page.Controls[0] is DataSetViewerControl fresh && fresh != list);
+                list = (DataSetViewerControl)page.Controls[0];
+                Assert.IsTrue(list.WatchForNewData);
+                Assert.AreEqual("Id = 2", list.TableFilters["Sheet1"]);
+
+                // Back to one sheet
+                Save(w => Fill(w.AddWorksheet("Sheet1"), ["Id"], [2], [5]));
+                WaitFor(() => page.Controls[0] is GridViewerControl);
+                grid = (GridViewerControl)page.Controls[0];
+                Assert.IsTrue(grid.WatchForNewData);
+                Assert.AreEqual("Id = 2", grid.RowFilter);
             }
             finally
             {

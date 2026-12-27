@@ -19,7 +19,7 @@ namespace DBADashGUI.Grids
     /// collection, and one that fails to import is left in its Failed folder as XML.  This reads one of those without
     /// needing a separate tool.  The SSMS extension also hands over all of a query's result sets this way.
     /// </summary>
-    public sealed class DataSetViewerControl : UserControl
+    public sealed class DataSetViewerControl : UserControl, IFileGridViewer
     {
         private readonly DataSet _dataSet;
         private readonly TextBox _search = new() { Dock = DockStyle.Top, PlaceholderText = "Filter tables" };
@@ -45,20 +45,97 @@ namespace DBADashGUI.Grids
         // another.
         private readonly Dictionary<DataTable, GridViewerControl> _grids = new();
 
-        private readonly ToolStripButton _fileTextButton;
-        private string _sourcePath;
+        // Filters for grids not made yet, from the viewer this one took over from - see ContinueFrom.
+        private readonly Dictionary<string, string> _pendingFilters = new();
 
-        /// <summary>The file the tables were read from, for View File Text - null for tables from anywhere else.</summary>
+        private readonly ToolStripButton _fileTextButton;
+        private readonly ToolStripButton _reloadButton;
+        private readonly ToolStripButton _watchButton;
+        private readonly FileWatch _watch;
+        private readonly ToolStripStatusLabel _watchStatus = new();
+        private DateTime? _lastRead;
+
+        /// <inheritdoc/>
+        public string SourcePath => _watch.Path;
+
+        /// <inheritdoc/>
+        public event Action<IFileGridViewer, bool> ReloadRequested;
+
+        /// <inheritdoc/>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public string SourcePath
+        public bool WatchForNewData
         {
-            get => _sourcePath;
-            set
+            get => _watchButton.Checked;
+            set => _watchButton.Checked = value;
+        }
+
+        /// <inheritdoc/>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool ReloadInProgress { get; set; }
+
+        /// <inheritdoc/>
+        public void SetSource(string path, (DateTime WriteUtc, long Length) stamp)
+        {
+            _watch.Start(path, stamp);
+            _reloadButton.Visible = _watchButton.Visible = true;
+            // A workbook is a zip, with no text to show
+            _fileTextButton.Visible = !GridSerializer.IsExcelExtension(path);
+            // Showing an item only lays the toolbar out once it has a handle.  This is before it's on a tab, and without a
+            // layout the buttons would be left out of it when it is.
+            _reloadButton.Owner?.PerformLayout();
+            _lastRead = DateTime.Now;
+            ShowWatchStatus();
+        }
+
+        /// <summary>Says below the list whether the file is being watched, and when it was last read.</summary>
+        private void ShowWatchStatus() =>
+            _watchStatus.Text = WatchForNewData && SourcePath is not null ? $"Watching - last read {_lastRead:HH:mm:ss}" : string.Empty;
+
+        /// <inheritdoc/>
+        public IReadOnlyDictionary<string, string> TableFilters
+        {
+            get
             {
-                _sourcePath = value;
-                // A workbook is a zip, with no text to show
-                _fileTextButton.Visible = value is not null && !GridSerializer.IsExcelExtension(value);
+                var filters = new Dictionary<string, string>(_pendingFilters);
+                foreach (var (table, grid) in _grids)
+                {
+                    if (!string.IsNullOrEmpty(grid.RowFilter)) filters[table.TableName] = grid.RowFilter;
+                }
+                return filters;
             }
+        }
+
+        /// <summary>
+        /// Takes over from the viewer of an earlier read of the same file: the filters on its tables, the table being
+        /// looked at, and what the list of tables was narrowed to.
+        /// </summary>
+        public void ContinueFrom(IFileGridViewer old)
+        {
+            foreach (var (table, filter) in old.TableFilters) _pendingFilters[table] = filter;
+
+            string selected = null;
+            if (old is DataSetViewerControl dataSetViewer)
+            {
+                selected = dataSetViewer.SelectedTable?.TableName;
+                _hideEmpty.Checked = dataSetViewer._hideEmpty.Checked;
+                _search.Text = dataSetViewer._search.Text;
+            }
+            else if (old is GridViewerControl grid)
+            {
+                selected = grid.TableName;
+            }
+
+            var row = _tables.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ((DataTable)r.Tag).TableName == selected);
+            if (row != null) _tables.CurrentCell = row.Cells[0];
+
+            // The first table's grid was made with the list, before there were filters to give it.
+            foreach (var (table, grid) in _grids) ApplyPendingFilter(table, grid);
+        }
+
+        private void ApplyPendingFilter(DataTable table, GridViewerControl grid)
+        {
+            // Once only: from here on the filter is the grid's own, for the user to change or clear.
+            if (_pendingFilters.Remove(table.TableName, out var filter)) grid.ApplyRowFilter(filter);
         }
 
         public DataSetViewerControl(DataSet dataSet, string title)
@@ -98,7 +175,32 @@ namespace DBADashGUI.Grids
             });
             var toolbar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
             toolbar.Items.Add(saveAll);
-            // The file the tables were read from, as text - only once a host has said which, with SourcePath.
+            // For the file as a whole, so here rather than on a table's own toolbar - and only with a file to read.
+            _reloadButton = new ToolStripButton(null, Resources.Refresh_16x, (_, _) => ReloadRequested?.Invoke(this, true))
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                Visible = false,
+                ToolTipText = "Reload - read the file again, to show what has changed in it"
+            };
+            _watch = new FileWatch(() =>
+            {
+                if (!ReloadInProgress) ReloadRequested?.Invoke(this, false);
+            });
+            _watchButton = new ToolStripButton(Resources.Watch_16x)
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                Visible = false,
+                CheckOnClick = true,
+                ToolTipText = "Watch - read the file again whenever it changes"
+            };
+            _watchButton.CheckedChanged += (_, _) =>
+            {
+                _watch.Enabled = _watchButton.Checked;
+                ShowWatchStatus();
+            };
+            toolbar.Items.Add(_reloadButton);
+            toolbar.Items.Add(_watchButton);
+            // The file the tables were read from, as text - only once a host has said which, with SetSource.
             _fileTextButton = new ToolStripButton(null, Resources.Code_16x, (_, _) => FileTextViewer.Show(FindForm(), SourcePath))
             {
                 DisplayStyle = ToolStripItemDisplayStyle.Image,
@@ -112,6 +214,10 @@ namespace DBADashGUI.Grids
             list.Controls.Add(_hideEmpty);
             list.Controls.Add(_search);
             list.Controls.Add(toolbar);
+            // As the grid's status bar beside it
+            var statusBar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Bottom, RenderMode = ToolStripRenderMode.System };
+            statusBar.Items.Add(_watchStatus);
+            list.Controls.Add(statusBar);
 
             // Sized before the splitter is placed: SplitterDistance throws if it's beyond the container's width, and a
             // new SplitContainer is only 150 wide until docking lays it out.
@@ -254,7 +360,9 @@ namespace DBADashGUI.Grids
                 // The SSMS extension's own title for a result set, where it gave one.
                 var title = table.ExtendedProperties["Title"] as string;
                 grid = new GridViewerControl(table, string.IsNullOrWhiteSpace(title) ? table.TableName : title) { Dock = DockStyle.Fill };
+                grid.HideFileButtons();
                 _grids.Add(table, grid);
+                ApplyPendingFilter(table, grid);
             }
 
             if (_gridPanel.Controls.Count == 1 && _gridPanel.Controls[0] == grid) return;
@@ -267,6 +375,7 @@ namespace DBADashGUI.Grids
         {
             if (disposing)
             {
+                _watch.Dispose();
                 // Only one is on screen; the rest are only here.
                 foreach (var grid in _grids.Values) grid.Dispose();
             }
