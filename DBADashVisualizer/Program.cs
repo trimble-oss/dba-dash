@@ -127,7 +127,7 @@ namespace DBADashVisualizer
         }
 
         private static string Usage =>
-            $"{AppName} opens SQL Server execution plans (.sqlplan) and deadlock graphs (.xdl).\n\n" +
+            $"{AppName} opens SQL Server execution plans (.sqlplan), deadlock graphs (.xdl), grid files and Excel workbooks (.xlsx).\n\n" +
             $"DBADashVisualizer.exe [file ...]\n" +
             $"    Open the files.  With none, opens with nothing loaded so you can choose one there.\n\n" +
             $"{RegisterOption}\n" +

@@ -88,6 +88,26 @@ A grid file - a result set saved from DBA Dash or SSMS, or JSON records such as 
   Right-click any cell of JSON for *View JSON*, or *View as Grid* to open it as a grid of its own on a new tab, where it can
   be filtered and sorted like the rest, and its own nested JSON opened the same way.
 
+## Excel workbooks
+
+An Excel workbook (`.xlsx` or `.xlsm`) opens in a grid too - with a list of its sheets to pick from, where more than one has data.
+Macros aren't run, and Excel isn't needed.
+
+It's a quick way to get a spreadsheet into SQL Server.  Right-click the grid and choose *Save Table*:
+
+- **Script Data Table** gives a `CREATE TABLE` and the `INSERT`s for a temp table, to copy into a query window.  **Script Grid** does
+  the same for the columns showing, as they are named in the grid.
+- **From Data Table** / **From Grid** connect to a database and save straight to a new or existing table - better for a lot of rows.
+
+Both use the rows the grid is filtered to.  How a sheet is read:
+
+- The first row with anything in it is the column names, so delete a title above the table first.  Blank rows are left out.  Hidden
+  rows, columns and sheets are included.
+- A column is a number, date, time or true / false where every value in it is one in Excel, and text otherwise.  Text isn't
+  converted, so a code such as `00123` that is text in Excel keeps its zeros.
+- A formula is read as the result Excel last saved.  An error, such as `#N/A`, is `NULL`.
+- A workbook with a password, or in the older `.xls` format, can't be read: save it as an `.xlsx` without one.
+
 ## Settings
 
 Kept per user in `%LOCALAPPDATA%\DBADash\Visualizer\settings.json`.  Most are the choices made in the viewers' Settings

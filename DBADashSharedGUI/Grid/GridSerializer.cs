@@ -20,7 +20,7 @@ namespace DBADashGUI.CustomReports
     ///   well) while staying re-openable.</item>
     /// </list>
     /// Any other JSON opens too - a sequence of records such as JSON lines or a structured log - see
-    /// <see cref="JsonRecords"/>.
+    /// <see cref="JsonRecords"/> - and so does an Excel workbook, see <see cref="ExcelWorkbookReader"/>.
     /// Used both for the general grid export (right-click a grid) and the XE trace file viewer's save/reload, so any
     /// grid's data can be saved and re-opened.
     /// </summary>
@@ -50,16 +50,26 @@ namespace DBADashGUI.CustomReports
         /// </summary>
         public static readonly string[] JsonRecordsExtensions = [".jsonl", ".ndjson", ".clef"];
 
-        /// <summary>Filter for an Open dialog offering all native formats, and JSON records.</summary>
+        /// <summary>
+        /// Extensions for Excel workbooks, which open as a grid per worksheet (see <see cref="ExcelWorkbookReader"/>).
+        /// A grid is saved as one by the grid's own Export Excel, not here.
+        /// </summary>
+        public static readonly string[] ExcelExtensions = [".xlsx", ".xlsm"];
+
+        /// <summary>Filter for an Open dialog offering all native formats, JSON records and Excel workbooks.</summary>
         public const string OpenFilter =
             "DBA Dash grid files (*.json;*.json.gz;*.xml;*.xml.gz)|*.json;*.json.gz;*.xml;*.xml.gz|" +
             "JSON (*.json)|*.json|Compressed JSON (*.json.gz)|*.json.gz|" +
             "DataTable XML (*.xml)|*.xml|Compressed XML (*.xml.gz)|*.xml.gz|" +
-            "JSON lines and logs (*.jsonl;*.ndjson;*.clef)|*.jsonl;*.ndjson;*.clef";
+            "JSON lines and logs (*.jsonl;*.ndjson;*.clef)|*.jsonl;*.ndjson;*.clef|" +
+            "Excel workbook (*.xlsx;*.xlsm)|*.xlsx;*.xlsm";
 
         /// <summary>True for a JSON lines or compact log file, by its extension.</summary>
         public static bool IsJsonRecordsExtension(string path) =>
             JsonRecordsExtensions.Any(extension => EndsWith(path, extension));
+
+        /// <summary>True for an Excel workbook, by its extension.</summary>
+        public static bool IsExcelExtension(string path) => ExcelExtensions.Any(extension => EndsWith(path, extension));
 
         private enum Format
         { Json, Xml }
@@ -159,10 +169,17 @@ namespace DBADashGUI.CustomReports
         /// ways - above all the DataSets the DBA Dash service writes as XML with their schema, which is what lands in
         /// its Failed folder when an import fails.  A single table comes back as a DataSet of one.
         ///
-        /// Also reads a results grid SSMS saved as XML - see <see cref="SsmsResultsXml"/>.
+        /// Also reads a results grid SSMS saved as XML - see <see cref="SsmsResultsXml"/> - and an Excel workbook, as a
+        /// table per worksheet.
         /// </summary>
         public static DataSet LoadDataSet(string path)
         {
+            if (IsExcelExtension(path))
+            {
+                using var workbookStream = OpenRead(path, compressed: false);
+                return ExcelWorkbookReader.Load(workbookStream);
+            }
+
             var (fmt, compressed) = IsJsonRecordsExtension(path) ? (Format.Json, false) : Resolve(path);
 
             if (fmt == Format.Xml && IsSsmsResultsXml(path, compressed))
@@ -204,7 +221,8 @@ namespace DBADashGUI.CustomReports
         public static bool IsXmlText(string path) => EndsWith(path, XmlExtension) || EndsWith(path, CompressedXmlExtension);
 
         /// <summary>
-        /// Shared for reading and writing, so a log file can be opened while the program writing it still has it open.
+        /// Shared for reading and writing, so a file can be opened while the program writing it - a log's, or Excel - still
+        /// has it open.
         /// </summary>
         private static Stream OpenRead(string path, bool compressed)
         {

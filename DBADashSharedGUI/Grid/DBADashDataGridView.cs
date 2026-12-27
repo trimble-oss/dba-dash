@@ -2221,7 +2221,8 @@ GO
             }
             else if (column.DataType == typeof(string))
             {
-                return value.ToString().SqlSingleQuoteWithEncapsulation();
+                // The column is scripted as NVARCHAR: without the N, characters outside the database's code page become ?
+                return "N" + value.ToString().SqlSingleQuoteWithEncapsulation();
             }
             else if (column.DataType == typeof(DateTime))
             {
