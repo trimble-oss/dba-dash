@@ -530,9 +530,21 @@ namespace DBADashGUI.Viewers
 
                 // The tab was closed, or its grid replaced by a later reload, while the file loaded.
                 if (page.IsDisposed || page.Controls.Count == 0 || !ReferenceEquals(page.Controls[0], old) ||
-                    dataSet.Tables.Count != 1)
+                    dataSet.Tables.Count == 0)
                 {
                     dataSet.Dispose();
+                    return;
+                }
+
+                // A workbook that has had another sheet filled in: a list of its tables now, as opening it would give.
+                if (dataSet.Tables.Count > 1)
+                {
+                    var dataSetViewer = new DataSetViewerControl(dataSet, old.Title) { Dock = DockStyle.Fill, SourcePath = path };
+                    page.Controls.Clear();
+                    page.Controls.Add(dataSetViewer);
+                    old.Dispose();
+                    page.ToolTipText = dataSetViewer.TabToolTip;
+                    if (_documents.SelectedTab == page) ShowTitle();
                     return;
                 }
 
@@ -853,7 +865,7 @@ namespace DBADashGUI.Viewers
                 TextAlign = ContentAlignment.MiddleCenter,
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI", 11F),
-                Text = "Open a query plan (.sqlplan), deadlock graph (.xdl) or grid file\n\n" +
+                Text = "Open a query plan (.sqlplan), deadlock graph (.xdl), grid file or Excel workbook (.xlsx)\n\n" +
                        "Click here to browse, or drag a file onto this window."
             };
             message.Click += (_, _) =>

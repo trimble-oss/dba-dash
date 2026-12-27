@@ -179,7 +179,8 @@ namespace DBADashGUI.Grids
             _watch.Start(path, stamp);
             _reloadButton.Enabled = true;
             _watchButton.Enabled = true;
-            _fileTextButton.Enabled = true;
+            // A workbook is a zip, with no text to show
+            _fileTextButton.Enabled = !GridSerializer.IsExcelExtension(path);
             _lastRead = DateTime.Now;
             ShowWatchStatus();
         }

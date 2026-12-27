@@ -56,7 +56,8 @@ namespace DBADashGUI.Grids
             set
             {
                 _sourcePath = value;
-                _fileTextButton.Visible = value is not null;
+                // A workbook is a zip, with no text to show
+                _fileTextButton.Visible = value is not null && !GridSerializer.IsExcelExtension(value);
             }
         }
 
@@ -230,7 +231,7 @@ namespace DBADashGUI.Grids
         {
             var name = Title;
             foreach (var extension in new[] { GridSerializer.CompressedXmlExtension, GridSerializer.CompressedJsonExtension,
-                         GridSerializer.XmlExtension, GridSerializer.JsonExtension })
+                         GridSerializer.XmlExtension, GridSerializer.JsonExtension }.Concat(GridSerializer.ExcelExtensions))
             {
                 if (!name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
                 name = name[..^extension.Length];
