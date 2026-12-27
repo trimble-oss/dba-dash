@@ -798,7 +798,7 @@ namespace DBADash.Viewers.GUI.Test
         }
 
         private static DBADashDataGridView FindGrid(Control parent) =>
-            parent.Controls.OfType<DBADashDataGridView>().Single();
+            parent.FindGrid();
 
         private static DataTable SsmsStyleTable()
         {

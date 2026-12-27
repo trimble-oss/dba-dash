@@ -1,3 +1,4 @@
+using DBADashGUI.Charts;
 using DBADash.Deadlock.Model;
 using DBADash.QueryPlan;
 using DBADash.QueryPlan.Model;
@@ -527,6 +528,17 @@ namespace DBADashGUI.Viewers
         private void ShowReloadedGridFile(TabPage page, IFileGridViewer old, string path, (DateTime WriteUtc, long Length) stamp,
             Task<DataSet> load, bool manual)
         {
+            // A chart is being set up for a grid that this could replace, so it waits for that: the chart is then remembered, and
+            // the new grid shows it.  Disposed rather than closed, as the chart is added between the two.
+            if (OwnedForms.OfType<ConfigureChart>().FirstOrDefault() is { } chartDialog)
+            {
+                chartDialog.Disposed += (_, _) =>
+                {
+                    if (IsHandleCreated && !IsDisposed) BeginInvoke(() => ShowReloadedGridFile(page, old, path, stamp, load, manual));
+                };
+                return;
+            }
+
             DataSet dataSet = null;
             try
             {

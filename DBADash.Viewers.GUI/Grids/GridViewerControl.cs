@@ -1,5 +1,6 @@
 using DBADash.Deadlock;
 using DBADash.QueryPlan;
+using DBADashGUI.Charts;
 using DBADashGUI.CustomReports;
 using DBADashGUI.SchemaCompare;
 using DBADashGUI.Theme;
@@ -28,7 +29,8 @@ namespace DBADashGUI.Grids
     /// <see cref="NestedJson"/>.
     ///
     /// Data bars added to the grid are remembered for the next result set with the same columns - see
-    /// <see cref="GridDataBarMemory"/>.
+    /// <see cref="GridDataBarMemory"/>.  Charts can be added above the grid, drawn from the rows it's showing, and are
+    /// remembered the same way.
     /// </summary>
     public sealed class GridViewerControl : UserControl, IFileGridViewer
     {
@@ -83,7 +85,29 @@ namespace DBADashGUI.Grids
             AddJsonMenuItems();
             _watch = new FileWatch(CheckForNewData);
 
-            Controls.Add(_grid);
+            _charts = new GridChartsControl(() => ShownRowCount, ShownRows) { Dock = DockStyle.Fill };
+            _charts.EditRequested += index => ConfigureChart(index);
+            _charts.RemoveRequested += index => SetCharts(_charts.Charts.Where((_, i) => i != index).ToList(), ChartsVisible);
+            _chartRefresh.Tick += (_, _) =>
+            {
+                _chartRefresh.Stop();
+                if (ChartsVisible) _charts.RefreshData();
+            };
+            _grid.GridFilterChanged += (_, _) => ScheduleChartRefresh();
+
+            _split = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                // Sized before the splitter is placed, as SplitterDistance has to be within it
+                Size = new System.Drawing.Size(1200, 800),
+                SplitterDistance = 320,
+                // Nothing to show until there are charts
+                Panel1Collapsed = true
+            };
+            _split.Panel1.Controls.Add(_charts);
+            _split.Panel2.Controls.Add(_grid);
+            Controls.Add(_split);
             // Docked after the toolbar, so below it: what went wrong reading the file, where something did.  Always
             // there, so a later read of a growing file can show or clear it without rebuilding the grid.
             Controls.Add(_notice);
@@ -221,6 +245,7 @@ namespace DBADashGUI.Grids
 
             UpdateReadState();
             ShowRowCount();
+            ScheduleChartRefresh();
             return true;
         }
 
@@ -238,10 +263,138 @@ namespace DBADashGUI.Grids
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _watch.Dispose();
+            if (disposing)
+            {
+                _watch.Dispose();
+                _chartRefresh.Dispose();
+            }
             base.Dispose(disposing);
         }
 
+        private readonly SplitContainer _split;
+        private readonly GridChartsControl _charts;
+        private ToolStripMenuItem _showCharts;
+        private ToolStripMenuItem _removeCharts;
+
+        // Waits for a filter or a burst of new rows to settle, rather than drawing the charts for each change
+        private readonly System.Windows.Forms.Timer _chartRefresh = new() { Interval = 250 };
+
+        /// <summary>The charts shown above the grid.</summary>
+        public IReadOnlyList<ChartConfigurationBase> Charts => _charts.Charts;
+
+        /// <summary>Why each of the charts can't be drawn - nulls for those that are.</summary>
+        public IReadOnlyList<string> ChartProblems => _charts.Problems;
+
+        /// <summary>Whether there are charts, and they're showing rather than hidden.</summary>
+        public bool ChartsVisible => !_split.Panel1Collapsed;
+
+        /// <summary>Replaces the charts above the grid, and remembers them for the next result set of the same columns.</summary>
+        public void SetCharts(IReadOnlyList<ChartConfigurationBase> charts, bool visible = true)
+        {
+            ShowCharts(charts, visible);
+            if (RemembersChoices) GridChartMemory.Remember(_table, charts, visible);
+        }
+
+        private void ShowCharts(IReadOnlyList<ChartConfigurationBase> charts, bool visible)
+        {
+            // Shown first, so the charts are drawn at the size they'll have
+            _split.Panel1Collapsed = !visible || charts.Count == 0;
+            _charts.SetCharts(charts);
+            _showCharts.Enabled = _removeCharts.Enabled = charts.Count > 0;
+            _showCharts.Checked = ChartsVisible;
+        }
+
+        private void ScheduleChartRefresh()
+        {
+            if (_charts.Charts.Count == 0) return;
+            _chartRefresh.Stop();
+            _chartRefresh.Start();
+        }
+
+        /// <summary>False for a table whose choices shouldn't come back - see <see cref="RememberDataBarsProperty"/>.</summary>
+        private bool RemembersChoices => _table.ExtendedProperties[RememberDataBarsProperty] is not false;
+
+        private DataView View => (DataView)_grid.DataSource;
+
+        /// <summary>
+        /// Whether the grid is hiding rows its filter lets through, as it does to show the rows of a group.  The grid's rows are the
+        /// view's, in the same order, once it has bound to it.
+        /// </summary>
+        private bool HasHiddenRows => _grid.Rows.Count == View.Count && _grid.Rows.GetRowCount(DataGridViewElementStates.Visible) < View.Count;
+
+        private int ShownRowCount => HasHiddenRows ? _grid.Rows.GetRowCount(DataGridViewElementStates.Visible) : View.Count;
+
+        private IEnumerable<DataRow> ShownDataRows()
+        {
+            var view = View;
+            var hasHidden = HasHiddenRows;
+            for (var i = 0; i < view.Count; i++)
+            {
+                // The state rather than the row, which would make the grid create an object for each
+                if (hasHidden && (_grid.Rows.GetRowState(i) & DataGridViewElementStates.Visible) == 0) continue;
+                yield return view[i].Row;
+            }
+        }
+
+        /// <summary>The rows the grid is showing, as a table of the columns named.</summary>
+        private DataTable ShownRows(string[] columns)
+        {
+            // A column that isn't there is left for the chart to report
+            columns = columns.Where(_table.Columns.Contains).ToArray();
+            if (columns.Length == 0) return new DataTable();
+            if (!HasHiddenRows) return View.ToTable(false, columns);
+
+            var shown = new DataTable();
+            foreach (var column in columns) shown.Columns.Add(column, _table.Columns[column]!.DataType);
+            shown.BeginLoadData();
+            foreach (var row in ShownDataRows()) shown.Rows.Add(columns.Select(c => row[c]).ToArray());
+            shown.EndLoadData();
+            return shown;
+        }
+
+        /// <summary>Shows the dialog to change a chart, or to add one where there's no <paramref name="index"/>.</summary>
+        private void ConfigureChart(int? index = null)
+        {
+            try
+            {
+                using var dialog = new ConfigureChart
+                {
+                    // For its columns.  The rows can be too many to want a copy of, so only what a chart uses is copied, if it can be drawn
+                    Tables = [_table],
+                    TableNames = new Dictionary<int, string> { [0] = Title },
+                    IsEdit = index.HasValue,
+                    Config = index.HasValue ? _charts.Charts[index.Value] : ChartSuggestion.For(_table, ShownDataRows()),
+                    GetProblem = config => ChartLimits.Problem(ShownRowCount, config),
+                    GetRows = config => ShownRowCount == _table.Rows.Count ? _table : ShownRows(GridChartsControl.ColumnNames(config)),
+                    MaxSeries = ChartLimits.MaxSeries
+                };
+                if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+
+                var charts = _charts.Charts.ToList();
+                if (index.HasValue) charts[index.Value] = dialog.Config;
+                else charts.Add(dialog.Config);
+                SetCharts(charts);
+            }
+            catch (Exception ex)
+            {
+                CommonShared.ShowExceptionDialog(ex, "Error configuring chart");
+            }
+        }
+
+        private ToolStripDropDownButton BuildChartsMenu()
+        {
+            var menu = new ToolStripDropDownButton("Charts", Resources.LineChart_16x)
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                ToolTipText = "Charts - of the rows the grid is showing"
+            };
+            menu.DropDownItems.Add(new ToolStripMenuItem("Add Chart...", Resources.LineChart_16x, (_, _) => ConfigureChart()));
+            _showCharts = new ToolStripMenuItem("Show Charts", null, (_, _) => SetCharts(_charts.Charts, !ChartsVisible)) { Enabled = false };
+            _removeCharts = new ToolStripMenuItem("Remove All Charts", null, (_, _) => SetCharts([])) { Enabled = false };
+            menu.DropDownItems.Add(_showCharts);
+            menu.DropDownItems.Add(_removeCharts);
+            return menu;
+        }
 
         /// <summary>The name of the table shown - a workbook's sheet, say.</summary>
         public string TableName => _table.TableName;
@@ -295,7 +448,7 @@ namespace DBADashGUI.Grids
             // shape was open.  And from here on, the ones chosen now: an empty set too, where removing every bar would
             // otherwise bring the table's own back next time.
             var defaults = DefaultDataBars(_table);
-            var remember = _table.ExtendedProperties[RememberDataBarsProperty] is not false;
+            var remember = RemembersChoices;
             _grid.SetDataBars(remember && GridDataBarMemory.TryRecall(_table, out var remembered) ? remembered : defaults);
             // Reset Data Bars puts them back - and forgets what was chosen, so the next of this shape starts with them too.
             _grid.DefaultDataBars = defaults;
@@ -313,7 +466,7 @@ namespace DBADashGUI.Grids
         public const string DataBarProperty = "DataBar";
 
         /// <summary>
-        /// A table extended property: false where bars chosen on it shouldn't come back for the next table of the same
+        /// A table extended property: false where bars and charts chosen on it shouldn't come back for the next table of the same
         /// columns - a comparison, whose columns are numbered for runs that won't be the same next time.
         /// </summary>
         public const string RememberDataBarsProperty = "RememberDataBars";
@@ -368,7 +521,19 @@ namespace DBADashGUI.Grids
                 {
                     _grid.AutoResizeColumnsWithMaxColumnWidth(DataGridViewAutoSizeColumnsMode.DisplayedCells);
                 }
+                RecallCharts();
             });
+        }
+
+        /// <summary>
+        /// Shows the charts chosen the last time a result set of this shape was open.  Once the tab is shown, as the charts are drawn
+        /// from the rows the grid is showing - and so a tab that's never looked at doesn't draw them.
+        /// </summary>
+        private void RecallCharts()
+        {
+            if (!RemembersChoices || _charts.Charts.Count > 0) return;
+            var (charts, visible) = GridChartMemory.Recall(_table);
+            if (charts.Count > 0) ShowCharts(charts, visible);
         }
 
         private ToolStrip BuildToolbar()
@@ -416,6 +581,7 @@ namespace DBADashGUI.Grids
             var items = _grid.CreateToolbarItems();
             _exportMenu = items.OfType<ToolStripDropDownButton>().FirstOrDefault(i => i.Text == "Export");
             toolbar.Items.AddRange(items);
+            toolbar.Items.Add(BuildChartsMenu());
             toolbar.Items.Add(new ToolStripSeparator());
             toolbar.Items.Add(BuildSettingsMenu());
 

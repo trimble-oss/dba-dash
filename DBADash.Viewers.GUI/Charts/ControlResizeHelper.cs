@@ -300,7 +300,7 @@ namespace DBADashGUI
         /// The LiveCharts controls (Cartesian and Pie) in a panel at any depth.  Metric charts (CPU, Blocking, IO...) are
         /// a chart inside a UserControl inside the panel, so checking only the panel's direct children finds nothing for them.
         /// </summary>
-        internal static IEnumerable<Control> FindChartControls(Control root)
+        public static IEnumerable<Control> FindChartControls(Control root)
         {
             if (root == null) yield break;
             foreach (Control child in root.Controls)

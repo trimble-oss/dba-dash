@@ -1,5 +1,4 @@
-﻿using DBADashGUI.Charts;
-using DBADashGUI.Theme;
+﻿using DBADashGUI.Theme;
 using LiveChartsCore.Measure;
 using System;
 using System.Collections.Generic;
@@ -12,18 +11,58 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace DBADashGUI.CustomReports
+namespace DBADashGUI.Charts
 {
+    /// <summary>
+    /// Sets up a chart of a table: its type, columns, axes and so on, with a preview.  For the charts of a custom report, and
+    /// those added to a grid in the Visualizer.
+    /// </summary>
     public partial class ConfigureChart : Form
     {
+        /// <summary>The tables a chart can be drawn from</summary>
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public CustomReport Report { get; set; }
+        public IReadOnlyList<DataTable> Tables { get; set; }
 
+        /// <summary>What to list the tables as, by their index in <see cref="Tables"/></summary>
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public DataSet ReportDS { get; set; }
+        public IReadOnlyDictionary<int, string> TableNames { get; set; }
 
+        /// <summary>
+        /// The chart to start with, or null to start from nothing.  The one configured, once the dialog has closed with OK.
+        /// </summary>
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public int? ChartId { get; set; }
+        public ChartConfigurationBase Config { get; set; }
+
+        /// <summary>The table the chart is drawn from, as an index in <see cref="Tables"/></summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int TableIndex { get; set; }
+
+        /// <summary>True where <see cref="Config"/> is a chart being changed, rather than a suggestion for a new one</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool IsEdit { get; set; }
+
+        /// <summary>Drawn over the chart in the preview.  They aren't edited here.</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public IReadOnlyList<ChartOverlayData> Overlays { get; set; }
+
+        /// <summary>
+        /// Optional check of whether a chart can be drawn, returning why not or null - e.g. <see cref="ChartLimits.Problem"/>, where
+        /// there could be any number of rows.
+        /// </summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Func<ChartConfigurationBase, string> GetProblem { get; set; }
+
+        /// <summary>
+        /// Optional source of the rows to preview a chart with, where they aren't all of those in <see cref="Tables"/> - which is
+        /// then only used for its columns.  Not asked for where <see cref="GetProblem"/> has one, so a large table isn't copied for
+        /// a chart that won't be drawn.
+        /// </summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Func<ChartConfigurationBase, DataTable> GetRows { get; set; }
+
+        /// <summary>The configuration's <see cref="ChartConfiguration.MaxSeries"/>.  Set by the host, as it isn't an option in the dialog.</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int? MaxSeries { get; set; }
 
         // Background preview scheduling
         private long _nextPreviewTicks = long.MaxValue; // UTC ticks when next preview is due
@@ -37,17 +76,17 @@ namespace DBADashGUI.CustomReports
         public ConfigureChart()
         {
             InitializeComponent();
-            txtYMax.KeyPress += Common.KeyPressAllowNumericOnly;
-            txtYMin.KeyPress += Common.KeyPressAllowNumericOnly;
-            txtPointSize.KeyPress += Common.KeyPressAllowNumericOnly;
+            txtYMax.KeyPress += CommonShared.KeyPressAllowNumericOnly;
+            txtYMin.KeyPress += CommonShared.KeyPressAllowNumericOnly;
+            txtPointSize.KeyPress += CommonShared.KeyPressAllowNumericOnly;
         }
 
         private void ConfigureChart_Load(object sender, EventArgs e)
         {
-            if (Report?.CustomReportResults == null) return;
-            bttnAdd.Text = ChartId.HasValue ? "Update Chart" : "Add Chart";
-            var items = Report.CustomReportResults
-                .Select(r => new { r.Key, r.Value.ResultName })
+            if (Tables == null || TableNames == null) return;
+            bttnAdd.Text = IsEdit ? "Update Chart" : "Add Chart";
+            var items = TableNames
+                .Select(r => new { r.Key, ResultName = r.Value })
                 .ToList();
 
             cboResults.DisplayMember = "ResultName";
@@ -64,9 +103,11 @@ namespace DBADashGUI.CustomReports
             cboChartType.SelectedIndexChanged += ChartType_Changed;
             cboSeries.SelectedIndexChanged += ChartSeries_Changed;
             chkMetrics.ItemCheck += chkMetrics_ItemCheck;
-            EditChart();
+            // Before the configuration is loaded, which takes out the tabs that aren't for its type of chart: they need these too, for
+            // when the type is changed
             this.ApplyTheme();
             AttachPreviewHandlers(this);
+            LoadConfig();
             StartPreviewWorker();
             this.FormClosing += ConfigureChart_FormClosing;
             UpdateTabPages();
@@ -214,23 +255,16 @@ namespace DBADashGUI.CustomReports
             }
         }
 
-        private void EditChart()
+        /// <summary>Sets the controls from <see cref="Config"/></summary>
+        private void LoadConfig()
         {
-            if (!ChartId.HasValue) return;
-            if (ChartId >= Report.Charts.Count)
-            {
-                Common.ShowExceptionDialog(new Exception("Chart not found"), "Error loading chart configuration");
-                return;
-            }
-            var chart = Report.Charts[ChartId.Value];
-
-            // Set UI controls based on chart configuration
-            var config = chart.Config;
+            var config = Config;
+            if (config == null) return;
 
             // Select the result / table first so dependent controls get populated
             try
             {
-                cboResults.SelectedValue = chart.TableIndex;
+                cboResults.SelectedValue = TableIndex;
             }
             catch
             {
@@ -457,11 +491,11 @@ namespace DBADashGUI.CustomReports
 
         private void Results_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (ReportDS == null || cboResults.SelectedValue == null) return;
+            if (Tables == null || cboResults.SelectedValue == null) return;
             if (cboResults.SelectedValue is not int selectedKey) return;
-            if (selectedKey < 0 || selectedKey >= ReportDS.Tables.Count) return;
+            if (selectedKey < 0 || selectedKey >= Tables.Count) return;
 
-            var table = ReportDS.Tables[selectedKey];
+            var table = Tables[selectedKey];
             var cols = table.Columns.Cast<DataColumn>().Select(c => c.ColumnName).OrderBy(col => col);
 
             var metricCols = table.Columns.Cast<DataColumn>()
@@ -521,6 +555,7 @@ namespace DBADashGUI.CustomReports
                     MetricColumns = metrics.Count() > 1 ? metrics : null,
                     MetricColumn = metrics.Count() == 1 ? metrics[0] : null,
                     SeriesColumn = cboSeries.SelectedValue?.ToString() ?? cboSeries.SelectedItem?.ToString() ?? cboSeries.Text,
+                    MaxSeries = MaxSeries,
                     XColumn = cboXCol.SelectedValue?.ToString() ?? cboXCol.SelectedItem?.ToString() ?? cboXCol.Text,
                     ChartTitle = txtTitle.Text,
                     LegendPosition = legend,
@@ -540,25 +575,31 @@ namespace DBADashGUI.CustomReports
             try
             {
                 var config = GetChartConfiguration();
-                var tableIndex = (int)cboResults.SelectedValue;
+                if (GetProblem?.Invoke(config) is { } problem) throw new InvalidOperationException(problem);
+                var table = GetRows?.Invoke(config) ?? Tables[(int)cboResults.SelectedValue];
                 // Overlays aren't edited here, but the preview should look like the chart will
-                var overlays = ExistingOverlays?
-                    .Where(o => o?.Overlay != null && o.TableIndex >= 0 && o.TableIndex < ReportDS.Tables.Count)
-                    .Select(o => new ChartOverlayData(o.Overlay, ReportDS.Tables[o.TableIndex]))
-                    .ToList();
-                var chart = ChartHelper.GetChartControlFromDataTable(ReportDS.Tables[tableIndex], config, overlays);
+                var chart = ChartHelper.GetChartControlFromDataTable(table, config, Overlays);
                 var pnl = _chartLayoutHelper.CreateResizablePanel(chart, null, false, config.ChartTitle);
 
-                pnlChart.Controls.Clear();
+                ClearPreview();
                 pnlChart.Controls.Add(pnl);
+                pnl.ApplyTheme();
             }
             catch (Exception ex)
             {
-                pnlChart.Controls.Clear();
+                ClearPreview();
                 var message = ex.Message.Contains(':') ? ex.Message[(ex.Message.IndexOf(':') + 1)..].TrimStart() : ex.Message;
                 pnlChart.Controls.Add(new Label { Text = "Waiting for valid chart configuration: " + message, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
                 pnlChart.Controls.Add(new Label { Text = "Chart Preview", Font = new Font(pnlChart.Font.FontFamily, 30, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter, AutoSize = false, Dock = DockStyle.Top, Height = 100 });
             }
+        }
+
+        /// <summary>Removing a control doesn't dispose it, and there's a new chart for every change made in the dialog</summary>
+        private void ClearPreview()
+        {
+            var old = pnlChart.Controls.Cast<Control>().ToList();
+            pnlChart.Controls.Clear();
+            foreach (var control in old) control.Dispose();
         }
 
         private void chkDoughnut_CheckedChanged(object sender, EventArgs e)
@@ -567,27 +608,16 @@ namespace DBADashGUI.CustomReports
             numRadius.Enabled = chkDoughnut.Checked;
         }
 
-        /// <summary>
-        /// The overlays of the chart being edited.  This dialog doesn't edit them, so they're kept as they are.
-        /// </summary>
-        private List<CustomReportChartOverlay> ExistingOverlays =>
-            ChartId.HasValue && ChartId.Value < Report.Charts.Count ? Report.Charts[ChartId.Value].Overlays : null;
-
         private void Add_Click(object sender, EventArgs e)
         {
             try
             {
                 var config = GetChartConfiguration();
                 config.Validate();
-                var chart = new CustomReportChart() { Config = config, TableIndex = (int)cboResults.SelectedValue, Overlays = ExistingOverlays };
-                if (ChartId.HasValue)
-                {
-                    Report.Charts[ChartId.Value] = chart;
-                }
-                else
-                {
-                    Report.Charts.Add(chart);
-                }
+                var tableIndex = (int)cboResults.SelectedValue;
+                if (GetProblem?.Invoke(config) is { } problem) throw new InvalidOperationException(problem);
+                Config = config;
+                TableIndex = tableIndex;
                 this.DialogResult = DialogResult.OK;
                 this.Close();
             }

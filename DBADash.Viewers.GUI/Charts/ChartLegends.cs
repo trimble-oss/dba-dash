@@ -10,7 +10,7 @@ namespace DBADashGUI.Charts
     /// Marks a control as a scope for the Legend menu's All Charts - a report view, say, so a child report shown inside
     /// another report has its own.  A tab page is a scope without this.
     /// </summary>
-    internal interface IChartLegendScope;
+    public interface IChartLegendScope;
 
     /// <summary>
     /// Legend on the chart context menu: the user's choice to show or hide the legend, over what each chart is configured
@@ -29,7 +29,7 @@ namespace DBADashGUI.Charts
     /// A legend position the user picks some other way (a view's own legend toolbar) is the latest choice for that chart,
     /// so it goes through <see cref="SetPosition"/> and wins over the menu's.
     /// </summary>
-    internal static class ChartLegends
+    public static class ChartLegends
     {
         /// <summary>Where the legend goes when the user turns legends on for a chart configured without one</summary>
         private const LegendPosition DefaultShownPosition = LegendPosition.Bottom;

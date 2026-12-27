@@ -69,6 +69,9 @@ $required = @(
     "DBADashVisualizer.dll",
     "DBADashVisualizer.runtimeconfig.json",
     "DBADash.Viewers.GUI.dll",
+    # Charts of the grids - and LiveCharts, which draws them.
+    "DBADash.Charts.dll",
+    "LiveChartsCore.SkiaSharpView.WinForms.dll",
     # The SSMS extension looks for it beside the exe to decide whether to hand a plan over with its connection.
     "DBADash.Scripting.dll",
     "LICENSE"

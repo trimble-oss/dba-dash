@@ -444,6 +444,23 @@ namespace DBADashSharedGUI
         /// </summary>
         public static Func<DateTime> AppNow { get; set; } = () => DateTime.Now;
 
+        /// <summary>A text box KeyPress handler that takes only a number - digits, one decimal point and one minus sign</summary>
+        public static void KeyPressAllowNumericOnly(object sender, KeyPressEventArgs e)
+        {
+            if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && e.KeyChar != '.' && e.KeyChar != '-')
+                e.Handled = true;
+
+            switch (e.KeyChar)
+            {
+                // only allow one decimal point
+                case '.' when ((TextBox)sender).Text.IndexOf('.') > -1:
+                // only allow one minus sign
+                case '-' when ((TextBox)sender).Text.IndexOf('-') > -1:
+                    e.Handled = true;
+                    break;
+            }
+        }
+
         public static void CopyHtmlToClipBoard(string html)
         {
             var enc = Encoding.UTF8;

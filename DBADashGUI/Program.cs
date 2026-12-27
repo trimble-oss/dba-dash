@@ -45,6 +45,8 @@ namespace DBADashGUI
             Common.IsApplicationRunning = true;
             // Default export file names use the time zone the user has chosen in the app.
             CommonShared.AppNow = () => DateHelper.AppNow;
+            Charts.ChartFonts.GetAxisLabelSize = () => DBADashUser.ChartAxisLabelFontSize;
+            Charts.ChartFonts.GetAxisNameSize = () => DBADashUser.ChartAxisNameFontSize;
             // The plan and deadlock viewers keep their settings with the GUI's, and offer what needs the repository.
             ViewerSettings.Store = new GuiViewerSettingsStore();
             ViewerSettings.ConnectDateTimeFormat();
