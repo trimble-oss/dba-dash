@@ -14,13 +14,14 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace DBADashGUI.Charts
 {
     /// <summary>
     /// Helper class to add custom tooltips to CartesianChart and PieChart controls that can overflow chart boundaries
     /// </summary>
-    internal static class ChartTooltipHelper
+    public static class ChartTooltipHelper
     {
         private static readonly ConditionalWeakTable<Control, TooltipForm> _tooltipForms = new();
         private static readonly ConditionalWeakTable<Control, TooltipState> _tooltipStates = new();

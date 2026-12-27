@@ -286,7 +286,7 @@ namespace DBADash.Viewers.GUI.Test
             form.Controls.Add(control);
             form.CreateControl();
 
-            var grid = control.Controls.OfType<DBADashDataGridView>().Single();
+            var grid = control.FindGrid();
             CollectionAssert.AreEqual(new[] { "Timestamp", "Level", "Message", "Schedule", "ThreadId", "ConnectionID" },
                 grid.Columns.Cast<System.Windows.Forms.DataGridViewColumn>()
                     .Where(c => c.Visible).OrderBy(c => c.DisplayIndex).Select(c => c.Name).ToArray());

@@ -265,6 +265,6 @@ namespace DBADash.Viewers.GUI.Test
             parent.Controls.Cast<Control>().SelectMany(c => (c is T t ? [t] : Enumerable.Empty<T>()).Concat(FindAll<T>(c)));
 
         private static DBADashDataGridView FindGrid(Control parent) =>
-            parent.Controls.OfType<DBADashDataGridView>().Single();
+            parent.FindGrid();
     }
 }

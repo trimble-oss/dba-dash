@@ -138,6 +138,15 @@ namespace DBADashGUI.Charts
         /// </summary>
         public Dictionary<string, string> ColumnAxisNames { get; init; }
 
+        /// <summary>
+        /// The most series to split the data into by <see cref="ChartConfigurationBase.SeriesColumn"/>.  With more than this, the ones
+        /// with the largest totals are kept and the rest are added together as <see cref="OtherSeriesName"/>.  Null for no limit.
+        /// </summary>
+        public int? MaxSeries { get; init; }
+
+        /// <summary>The series the smallest are added together as - see <see cref="MaxSeries"/></summary>
+        public const string OtherSeriesName = "Other";
+
         // ChartTitle lives on base
 
         /// <summary>
@@ -196,6 +205,11 @@ namespace DBADashGUI.Charts
             if (LineSmoothness.HasValue && (LineSmoothness.Value < 0 || LineSmoothness.Value > 1))
             {
                 errors.Add("LineSmoothness must be between 0 and 1.");
+            }
+
+            if (MaxSeries < 2)
+            {
+                errors.Add("MaxSeries must be at least 2.");
             }
 
             if (GeometrySize < 0)

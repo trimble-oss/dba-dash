@@ -164,7 +164,7 @@ namespace DBADash.Viewers.GUI.Test
             form.Show();
             Application.DoEvents();
 
-            var grid = viewer.Controls.OfType<DBADashDataGridView>().Single();
+            var grid = viewer.FindGrid();
             Assert.AreEqual(DataBarStyle.Fill, grid.DataBars["wait_time_ms"].Style);
         }
 
@@ -174,7 +174,7 @@ namespace DBADash.Viewers.GUI.Test
             form.Controls.Add(viewer);
             form.Show();
             Application.DoEvents();
-            return viewer.Controls.OfType<DBADashDataGridView>().Single();
+            return viewer.FindGrid();
         }
 
         private static DataTable WaitsTableWithDefaultBar()

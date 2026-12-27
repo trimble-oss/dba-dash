@@ -26,12 +26,12 @@ using static DBADashGUI.Charts.ChartBuilder;
 
 namespace DBADashGUI.Charts
 {
-    internal class ChartHelper
+    public class ChartHelper
     {
         // Helper: create Copy Image menu item with handler (returns item and handler so callers can unsubscribe)
         private static (ToolStripMenuItem item, EventHandler handler) CreateCopyMenuItem(Control chart)
         {
-            var copyItem = new ToolStripMenuItem("Copy Image") { Enabled = true, Image = Properties.Resources.ASX_Copy_blue_16x };
+            var copyItem = new ToolStripMenuItem("Copy Image") { Enabled = true, Image = Resources.ASX_Copy_blue_16x };
             EventHandler copyClick = (s, e) =>
             {
                 System.Drawing.Bitmap bmp = null;
@@ -66,7 +66,7 @@ namespace DBADashGUI.Charts
                 }
                 catch (Exception ex)
                 {
-                    Common.ShowExceptionDialog(ex, "Error copying chart to clipboard");
+                    CommonShared.ShowExceptionDialog(ex, "Error copying chart to clipboard");
                 }
                 finally
                 {
@@ -80,7 +80,7 @@ namespace DBADashGUI.Charts
         // Helper: create Save Image As menu item
         private static (ToolStripMenuItem item, EventHandler handler) CreateSaveMenuItem(Control chart)
         {
-            var save = new ToolStripMenuItem("Save Image As...") { Enabled = true, Image = Properties.Resources.Save_16x };
+            var save = new ToolStripMenuItem("Save Image As...") { Enabled = true, Image = Resources.Save_16x };
             EventHandler saveClick = (s, e) =>
             {
                 try
@@ -98,7 +98,7 @@ namespace DBADashGUI.Charts
                 }
                 catch (Exception ex)
                 {
-                    Common.ShowExceptionDialog(ex, "Error saving chart");
+                    CommonShared.ShowExceptionDialog(ex, "Error saving chart");
                 }
             };
             save.Click += saveClick;
@@ -108,26 +108,26 @@ namespace DBADashGUI.Charts
         // Helper: create data export/copy menu items when a DataTable is available
         private static (ToolStripMenuItem excel, EventHandler excelHandler, ToolStripMenuItem copyData, EventHandler copyDataHandler, ToolStripSeparator sep) CreateDataMenuItems()
         {
-            ToolStripMenuItem excel = new ToolStripMenuItem("Export Excel") { Image = Properties.Resources.excel16x16 };
+            ToolStripMenuItem excel = new ToolStripMenuItem("Export Excel") { Image = Resources.excel16x16 };
             EventHandler excelClick = (s, e) =>
             {
                 var owner = (s as ToolStripItem)?.Owner as ContextMenuStrip;
                 var ret = owner?.Tag as Retainer<DataTable>;
                 if (ret != null && ret.TryGet(out var dtLocal))
                 {
-                    Common.PromptSaveDataTableToXLSX(dtLocal);
+                    CommonShared.PromptSaveDataTableToXLSX(dtLocal);
                 }
             };
             excel.Click += excelClick;
 
-            ToolStripMenuItem copyData = new ToolStripMenuItem("Copy Data") { Image = Properties.Resources.ASX_Copy_yellow_16x };
+            ToolStripMenuItem copyData = new ToolStripMenuItem("Copy Data") { Image = Resources.ASX_Copy_yellow_16x };
             EventHandler copyDataClick = (s, e) =>
             {
                 var owner = (s as ToolStripItem)?.Owner as ContextMenuStrip;
                 var ret = owner?.Tag as Retainer<DataTable>;
                 if (ret != null && ret.TryGet(out var dtLocal))
                 {
-                    Common.CopyDataTableToClipboard(dtLocal);
+                    CommonShared.CopyDataTableToClipboard(dtLocal);
                 }
             };
             copyData.Click += copyDataClick;
@@ -190,7 +190,7 @@ namespace DBADashGUI.Charts
         /// Returns either a Cartesian chart or a Pie chart control depending on the configuration.
         /// </summary>
         /// <param name="overlays">Series to draw over a cartesian chart from other tables - see <see cref="ChartOverlay"/>.  Ignored for a pie chart.</param>
-        internal static Control GetChartControlFromDataTable(DataTable dt, ChartConfigurationBase config, IReadOnlyList<ChartOverlayData> overlays = null)
+        public static Control GetChartControlFromDataTable(DataTable dt, ChartConfigurationBase config, IReadOnlyList<ChartOverlayData> overlays = null)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
             if (config.ChartType == ChartTypes.Pie)
@@ -250,7 +250,7 @@ namespace DBADashGUI.Charts
         /// <summary>
         /// Attach a standard context menu to chart controls providing Copy Image, Save Image As..., and optional Save Data actions.
         /// </summary>
-        internal static void AddChartContextMenu(Control chart, DataTable dt = null)
+        public static void AddChartContextMenu(Control chart, DataTable dt = null)
         {
             if (chart == null) return;
             try
@@ -583,7 +583,7 @@ namespace DBADashGUI.Charts
         /// <param name="config">Chart configuration settings</param>
         /// <returns>A configured CartesianChart control</returns>
         /// <param name="overlays">Series to draw over the chart from other tables - see <see cref="ChartOverlay"/>.</param>
-        internal static CartesianChart GetChartFromDataTable(DataTable dt, ChartConfiguration config, IReadOnlyList<ChartOverlayData> overlays = null)
+        public static CartesianChart GetChartFromDataTable(DataTable dt, ChartConfiguration config, IReadOnlyList<ChartOverlayData> overlays = null)
         {
             var chart = new CartesianChart
             {
@@ -682,7 +682,7 @@ namespace DBADashGUI.Charts
         /// <param name="dt">DataTable containing the chart data</param>
         /// <param name="config">Chart configuration settings</param>
         /// <param name="overlays">Series to draw over the chart from other tables - see <see cref="ChartOverlay"/>.</param>
-        internal static void UpdateChart(CartesianChart chart, DataTable dt, ChartConfiguration config, IReadOnlyList<ChartOverlayData> overlays = null)
+        public static void UpdateChart(CartesianChart chart, DataTable dt, ChartConfiguration config, IReadOnlyList<ChartOverlayData> overlays = null)
         {
             ArgumentNullException.ThrowIfNull(chart);
 
@@ -789,14 +789,14 @@ namespace DBADashGUI.Charts
 
             ChartLegends.SetConfigured(chart, config.LegendPosition);
             chart.LegendTextPaint = style.Paint;
-            chart.LegendTextSize = DBADashUser.ChartAxisLabelFontSize;
+            chart.LegendTextSize = ChartFonts.AxisLabelSize;
         }
 
         /// <summary>
         /// Draws each comparison line dashed, in its series' colour, on its Y axis.  Set straight after the chart is drawn, as the
         /// colours are known up front (see <see cref="ChartSeriesPalette"/>).  Keyed by the line's series name.
         /// </summary>
-        internal static void StyleCompareLines(CartesianChart chart, IReadOnlyDictionary<string, (int Axis, System.Drawing.Color Colour)> lines)
+        public static void StyleCompareLines(CartesianChart chart, IReadOnlyDictionary<string, (int Axis, System.Drawing.Color Colour)> lines)
         {
             foreach (var series in chart.Series)
             {
@@ -840,7 +840,7 @@ namespace DBADashGUI.Charts
         /// <param name="chartControl">The chart</param>
         /// <param name="isClickable">Whether the pointer at this location is over a point that can be clicked</param>
         /// <param name="onClick">Called on a click at this location.  Where nothing is clickable there it's for the caller to ignore.</param>
-        internal static void AttachPointClick(Control chartControl, Func<System.Drawing.Point, bool> isClickable, Action<System.Drawing.Point> onClick)
+        public static void AttachPointClick(Control chartControl, Func<System.Drawing.Point, bool> isClickable, Action<System.Drawing.Point> onClick)
         {
             ArgumentNullException.ThrowIfNull(chartControl);
             ArgumentNullException.ThrowIfNull(isClickable);
@@ -891,7 +891,7 @@ namespace DBADashGUI.Charts
             };
         }
 
-        internal static ChartPoint GetPointAt(Control chartControl, System.Drawing.Point location)
+        public static ChartPoint GetPointAt(Control chartControl, System.Drawing.Point location)
         {
             if (chartControl is not IChartView view) return null;
             try
@@ -917,7 +917,7 @@ namespace DBADashGUI.Charts
         /// Matched on value rather than on the point's position in its series: rows the chart could not
         /// plot are dropped as the series is built, so the nth point is not reliably the nth row.
         /// </summary>
-        internal static DataRow FindSourceRow(DataTable dt, ChartConfigurationBase config, ChartPoint point)
+        public static DataRow FindSourceRow(DataTable dt, ChartConfigurationBase config, ChartPoint point)
         {
             if (dt == null || point == null) return null;
             try
@@ -995,7 +995,7 @@ namespace DBADashGUI.Charts
         /// The row whose X value is closest to the one clicked, or null when the closest is further away
         /// than <paramref name="tolerance"/> - which means the point did not come from this table.
         /// </summary>
-        internal static DataRow FindNearestRow(DataTable dt, Func<DataRow, double?> getValue, double target, double tolerance)
+        public static DataRow FindNearestRow(DataTable dt, Func<DataRow, double?> getValue, double target, double tolerance)
         {
             DataRow nearest = null;
             var nearestDistance = double.MaxValue;
@@ -1014,24 +1014,24 @@ namespace DBADashGUI.Charts
         private static ChartTextStyle CreateTextStyle() => new()
         {
             Paint = CreateLabelPaint(),
-            LabelFontSize = DBADashUser.ChartAxisLabelFontSize,
-            NameFontSize = DBADashUser.ChartAxisNameFontSize
+            LabelFontSize = ChartFonts.AxisLabelSize,
+            NameFontSize = ChartFonts.AxisNameSize
         };
 
         private static SolidColorPaint CreateLabelPaint()
         {
-            return DBADashUser.SelectedTheme.ThemeIdentifier == ThemeType.Dark
+            return ThemeExtensions.CurrentTheme.ThemeIdentifier == ThemeType.Dark
                 ? new SolidColorPaint(DashColors.White.ToSKColor())
                 : new SolidColorPaint(DashColors.TrimbleBlueDark.ToSKColor());
         }
 
-        internal static bool IsColorsReady(CartesianChart chart)
+        public static bool IsColorsReady(CartesianChart chart)
         {
             var colors = ExtractColorsFromChart(chart);
             return colors.Values.All(color => color != SKColors.Gray);
         }
 
-        internal static async Task WaitForColorsToBeReady(CartesianChart chart, CancellationToken cts)
+        public static async Task WaitForColorsToBeReady(CartesianChart chart, CancellationToken cts)
         {
             const int maxWaitMs = 2000; // Maximum 2 seconds wait
             const int pollIntervalMs = 50;
@@ -1044,7 +1044,7 @@ namespace DBADashGUI.Charts
             }
         }
 
-        internal static Dictionary<string, SKColor> ExtractColorsFromChart(CartesianChart chart)
+        public static Dictionary<string, SKColor> ExtractColorsFromChart(CartesianChart chart)
         {
             if (chart == null)
                 throw new ArgumentNullException(nameof(chart), "Chart cannot be null");

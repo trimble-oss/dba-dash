@@ -32,6 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="LiveChartsCore.SkiaSharpView.WinForms" />
     <PackageReference Include="Microsoft.VisualStudio.Setup.Configuration.Interop" />
     <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" />
     <PackageReference Include="Serilog" />
@@ -40,6 +41,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\DBADash.Charts\DBADash.Charts.csproj" />
     <ProjectReference Include="..\DBADash.Deadlock\DBADash.Deadlock.csproj" />
     <ProjectReference Include="..\DBADash.Deadlock.Skia\DBADash.Deadlock.Skia.csproj" />
     <ProjectReference Include="..\DBADash.QueryPlan\DBADash.QueryPlan.csproj" />

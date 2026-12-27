@@ -1,4 +1,4 @@
-﻿namespace DBADashGUI.CustomReports
+﻿namespace DBADashGUI.Charts
 {
     partial class ConfigureChart
     {

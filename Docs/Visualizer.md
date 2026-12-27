@@ -88,6 +88,22 @@ A grid file - a result set saved from DBA Dash or SSMS, or JSON records such as 
   Right-click any cell of JSON for *View JSON*, or *View as Grid* to open it as a grid of its own on a new tab, where it can
   be filtered and sorted like the rest, and its own nested JSON opened the same way.
 
+## Charts
+
+Any grid - a result set from SSMS, a grid file, a sheet of a workbook - can have charts above it.  Choose *Add Chart...* from the
+*Charts* button on the grid's toolbar.  It's the same dialog as for a custom report in DBA Dash: line, column, stacked column, stacked
+area, scatter and pie charts, with a preview.  It starts with a chart picked from the grid's columns, to use or change.
+
+- A chart is drawn from **the rows the grid is showing**.  Filter the grid and its charts follow, as they do when *Watch* finds new rows.
+- *Edit* and *Remove* are above each chart, and **+** gives one chart all of the space.  *Show Charts* on the *Charts* menu hides them
+  without removing them.
+- Right-click a chart to copy or save it as an image, or to copy or export the data it's drawn from.
+- Charts are **remembered** for the next result set with the same columns, so running a query again brings them back.  They are kept,
+  per user, in `%LOCALAPPDATA%\DBADash\GridCharts`.
+- A chart can have up to 20,000 points.  With more rows than that, filter the grid - or use a pie chart, which adds the rows up by
+  category.
+- Where the series come from a column with more than 100 values, the 99 with the largest totals are shown and the rest are added together as *Other*.
+
 ## Excel workbooks
 
 An Excel workbook (`.xlsx` or `.xlsm`) opens in a grid too - with a list of its sheets to pick from, where more than one has data.

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <Deterministic>True</Deterministic>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NeutralLanguage>en-GB</NeutralLanguage>
+    <Configurations>Debug;Release;CLI</Configurations>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+
+    <!--
+      Turns a table and a chart configuration into the series and axes of a chart.  Its own project so the service (charts
+      in emailed reports), the GUI and the stand-alone Visualizer draw charts the same way, without the Visualizer taking
+      all of DBADash with it.  No UI - the chart controls are in DBADash.Viewers.GUI.
+    -->
+    <UseWindowsForms>false</UseWindowsForms>
+    <UseWPF>false</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\GlobalAssemblyInfo.cs" Link="Properties\GlobalAssemblyInfo.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LiveChartsCore.SkiaSharpView" />
+    <PackageReference Include="Newtonsoft.Json" />
+    <!-- Sets the SkiaSharp version: LiveCharts only asks for a minimum - see Directory.Packages.props -->
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DBADashCommon\DBADashCommon.csproj" />
+  </ItemGroup>
+
+</Project>

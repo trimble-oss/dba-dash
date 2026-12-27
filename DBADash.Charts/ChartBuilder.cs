@@ -828,34 +828,60 @@ namespace DBADashGUI.Charts
             else
             {
                 // Multi-series logic using SeriesColumn
-                var groupedData = dt.Rows.Cast<DataRow>()
-                    .Where(row => row[config.SeriesColumn] != null && row[config.SeriesColumn] != DBNull.Value)
-                    .GroupBy(row => row[config.SeriesColumn].ToString());
-
-                foreach (var group in groupedData)
+                foreach (var (name, rows, isOther) in GroupBySeries(dt, config))
                 {
                     if (xKind == XAxisKind.DateTime)
                     {
-                        var values = ExtractDateTimePoints(group, config.XColumn, config.MetricColumn);
+                        var values = ExtractDateTimePoints(rows, config.XColumn, config.MetricColumn);
+                        if (isOther && config.ChartType != ChartTypes.Scatter)
+                        {
+                            values = values.GroupBy(p => p.DateTime).Select(g => new DateTimePoint(g.Key, g.Sum(p => p.Value))).ToArray();
+                        }
                         if (values.Length > 0)
-                            series.Add(CreateSeriesForGroup(group.Key, values, config.ChartType, effectiveLineSmoothness, config.GeometrySize, config.LineFill, GetSeriesStyle(config, group.Key)));
-                    }
-                    else if (xKind == XAxisKind.Numeric)
-                    {
-                        var values = ExtractNumericPoints(group, config.XColumn, config.MetricColumn);
-                        if (values.Length > 0)
-                            series.Add(CreateSeriesForGroup(group.Key, values, config.ChartType, effectiveLineSmoothness, config.GeometrySize, config.LineFill, GetSeriesStyle(config, group.Key)));
+                            series.Add(CreateSeriesForGroup(name, values, config.ChartType, effectiveLineSmoothness, config.GeometrySize, config.LineFill, GetSeriesStyle(config, name)));
                     }
                     else
                     {
-                        var values = ExtractCategoryPoints(group, config.XColumn, config.MetricColumn, categories);
+                        var values = xKind == XAxisKind.Numeric
+                            ? ExtractNumericPoints(rows, config.XColumn, config.MetricColumn)
+                            : ExtractCategoryPoints(rows, config.XColumn, config.MetricColumn, categories);
+                        if (isOther && config.ChartType != ChartTypes.Scatter)
+                        {
+                            values = values.GroupBy(p => p.X).Select(g => new ObservablePoint(g.Key, g.Sum(p => p.Y))).ToArray();
+                        }
                         if (values.Length > 0)
-                            series.Add(CreateSeriesForGroup(group.Key, values, config.ChartType, effectiveLineSmoothness, config.GeometrySize, config.LineFill, GetSeriesStyle(config, group.Key)));
+                            series.Add(CreateSeriesForGroup(name, values, config.ChartType, effectiveLineSmoothness, config.GeometrySize, config.LineFill, GetSeriesStyle(config, name)));
                     }
                 }
             }
 
             return series;
+        }
+
+        /// <summary>
+        /// The rows of each series, in the order they're first seen.  Where there are more than <see cref="ChartConfiguration.MaxSeries"/>,
+        /// those with the smallest totals are together at the end, as one with IsOther set.  Its points are to be added up for each X
+        /// value - except on a scatter chart, where each row is a point of its own.
+        /// </summary>
+        private static List<(string Name, IEnumerable<DataRow> Rows, bool IsOther)> GroupBySeries(DataTable dt, ChartConfiguration config)
+        {
+            var groups = dt.Rows.Cast<DataRow>()
+                .Where(row => row[config.SeriesColumn] != null && row[config.SeriesColumn] != DBNull.Value)
+                .GroupBy(row => row[config.SeriesColumn].ToString())
+                .ToList();
+            if (!config.MaxSeries.HasValue || groups.Count <= config.MaxSeries.Value)
+            {
+                return groups.Select(g => (g.Key, (IEnumerable<DataRow>)g, false)).ToList();
+            }
+
+            // A value that's already called Other goes with the rest, rather than there being two of them
+            var kept = groups.Where(g => g.Key != ChartConfiguration.OtherSeriesName)
+                .OrderByDescending(g => g.Sum(row => TryConvertToDouble(row[config.MetricColumn], out var value) && double.IsFinite(value) ? Math.Abs(value) : 0))
+                .Take(config.MaxSeries.Value - 1)
+                .ToHashSet();
+            var result = groups.Where(kept.Contains).Select(g => (g.Key, (IEnumerable<DataRow>)g, false)).ToList();
+            result.Add((ChartConfiguration.OtherSeriesName, groups.Where(g => !kept.Contains(g)).SelectMany(g => g).ToList(), true));
+            return result;
         }
 
         /// <summary>

@@ -169,7 +169,7 @@
     <PackageReference Include="Microsoft.SqlServer.XEvent.XELite" />
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="Octokit" />
-    <!-- Charts in emailed reports, and the chart code shared with the GUI (Charts) -->
+    <!-- Charts in emailed reports, drawn from DBADash.Charts' series and axes -->
     <PackageReference Include="LiveChartsCore.SkiaSharpView" />
     <!-- Daily report charts (DailyReport/PerformanceChart.cs) -->
     <PackageReference Include="SkiaSharp" />
@@ -213,6 +213,7 @@
     <!-- Deadlock parsing / signature for the deadlock collection.  Platform neutral and dependency free. -->
     <ProjectReference Include="..\DBADashCommon\DBADashCommon.csproj" />
     <ProjectReference Include="..\DBADash.Scripting\DBADash.Scripting.csproj" />
+    <ProjectReference Include="..\DBADash.Charts\DBADash.Charts.csproj" />
     <ProjectReference Include="..\DBADash.Deadlock\DBADash.Deadlock.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -2156,12 +2156,49 @@ namespace DBADashGUI.CustomReports
             var mnu = sender as ToolStripMenuItem;
             if (mnu == null) return;
             var chartId = (int)mnu.Tag;
-            var frm = new ConfigureChart() { Report = Report, ReportDS = reportDS, ChartId = chartId };
-            await frm.ShowDialogAsync();
-            if (frm.DialogResult != DialogResult.OK) return;
+            if (chartId >= Report.Charts.Count) return;
+            if (!await ConfigureChartAsync(chartId)) return;
             Report.Update();
             previousSchema = null; // Force chart to be re-generated with new configuration
             ShowTable();
+        }
+
+        /// <summary>
+        /// Shows the dialog to change a chart of the report, or to add one where there's no <paramref name="chartId"/>.  Returns false
+        /// if it was cancelled.  The report isn't saved.
+        /// </summary>
+        private async Task<bool> ConfigureChartAsync(int? chartId = null)
+        {
+            if (Report?.CustomReportResults == null || reportDS == null) return false;
+            var existing = chartId.HasValue ? Report.Charts[chartId.Value] : null;
+            using var frm = new ConfigureChart()
+            {
+                Tables = reportDS.Tables.Cast<DataTable>().ToList(),
+                TableNames = Report.CustomReportResults.ToDictionary(r => r.Key, r => r.Value.ResultName),
+                IsEdit = existing != null,
+                Config = existing?.Config,
+                TableIndex = existing?.TableIndex ?? 0,
+                // Not an option in the dialog, so kept as it is
+                MaxSeries = (existing?.Config as ChartConfiguration)?.MaxSeries,
+                Overlays = existing?.Overlays?
+                    .Where(o => o?.Overlay != null && o.TableIndex >= 0 && o.TableIndex < reportDS.Tables.Count)
+                    .Select(o => new ChartOverlayData(o.Overlay, reportDS.Tables[o.TableIndex]))
+                    .ToList()
+            };
+            await frm.ShowDialogAsync();
+            if (frm.DialogResult != DialogResult.OK) return false;
+
+            // The dialog doesn't edit the overlays, so they're kept as they are
+            var chart = new CustomReportChart() { Config = frm.Config, TableIndex = frm.TableIndex, Overlays = existing?.Overlays };
+            if (existing == null)
+            {
+                Report.Charts.Add(chart);
+            }
+            else
+            {
+                Report.Charts[chartId.Value] = chart;
+            }
+            return true;
         }
 
         private void SetChartTableLayout()
@@ -4249,9 +4286,7 @@ namespace DBADashGUI.CustomReports
 
         private async void AddChartToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            var frm = new ConfigureChart() { Report = Report, ReportDS = reportDS };
-            await frm.ShowDialogAsync();
-            if (frm.DialogResult != DialogResult.OK) return;
+            if (!await ConfigureChartAsync()) return;
             Report.ChartVisible = true;
             Report.Update();
             previousSchema = null; // Force re-generation of grids and charts
