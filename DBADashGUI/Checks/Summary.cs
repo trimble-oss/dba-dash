@@ -896,7 +896,11 @@ namespace DBADashGUI
         {
             using var frm = new UptimeThresholdConfig() { InstanceID = instanceId };
             frm.ShowDialog();
-            if (frm.DialogResult == DialogResult.OK)
+            if (frm.ShowRestartHistory)
+            {
+                Instance_Selected?.Invoke(this, new InstanceSelectedEventArgs() { InstanceID = instanceId, SystemReport = RestartHistoryReport.Instance.QualifiedProcedureName });
+            }
+            else if (frm.DialogResult == DialogResult.OK)
             {
                 RefreshData(true);
             }

@@ -31,6 +31,10 @@ namespace DBADashGUI.CustomReports
         public event EventHandler ReportNameChanged;
 
         protected DataSet reportDS;
+
+        /// <summary>A result set of the report as it was loaded: all of the rows, with dates in the app's time zone.  Null if it isn't in the results.</summary>
+        internal DataTable GetResultSet(int index) => reportDS != null && index >= 0 && index < reportDS.Tables.Count ? reportDS.Tables[index] : null;
+
         private bool suppressCboResultsIndexChanged;
         public ToolStripStatusLabel StatusLabel => lblDescription;
         protected DBADashContext context;

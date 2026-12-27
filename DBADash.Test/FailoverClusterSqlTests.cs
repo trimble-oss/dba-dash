@@ -175,6 +175,24 @@ namespace DBADash.Test
             Assert.AreEqual(1, times.Distinct().Count(), string.Join(", ", times.Select(t => t.ToString("O"))));
         }
 
+        /// <summary>The ticks are used to see if the clocks have changed since the start, but they're behind if the server is a VM that has been paused</summary>
+        [TestMethod]
+        [DataRow(0, 0)]
+        [DataRow(3600, 60, DisplayName = "The clocks have gone forward since")]
+        [DataRow(-3600, -60, DisplayName = "The clocks have gone back since")]
+        [DataRow(1200, 0, DisplayName = "Paused for 20 minutes")]
+        [DataRow(73687, 0, DisplayName = "Paused for 20 hours")]
+        public void StartTimeFromTicks(int secondsOut, int expectedMinutes)
+        {
+            var sql = $@"SELECT {FailoverClusterNodeEventCollector.StartTimeUtcSql} AS StartTime,
+CAST(DATEADD(mi,15 * CAST(ROUND(DATEDIFF(s,GETDATE(),GETUTCDATE()) / 900.0,0) AS INT),SI.sqlserver_start_time) AS DATETIME2(0)) AS CurrentOffset
+FROM (SELECT DATEADD(s,-500000,CAST(GETDATE() AS DATETIME2(0))) AS sqlserver_start_time,CAST(100000 AS BIGINT) AS sqlserver_start_time_ms_ticks,CAST(100000 + (500000 - ({secondsOut})) * 1000 AS BIGINT) AS ms_ticks) SI";
+            var row = Query(sql).Rows[0];
+            Assert.AreEqual(((DateTime)row["CurrentOffset"]).AddMinutes(expectedMinutes), row["StartTime"]);
+            StringAssert.Contains(SqlStrings.OSInfo, FailoverClusterNodeEventCollector.StartTimeUtcSql);
+            StringAssert.Contains(SqlStrings.FailoverCluster, FailoverClusterNodeEventCollector.StartTimeUtcSql);
+        }
+
         [TestMethod]
         public void FailoverAndRestartHistory()
         {
@@ -664,7 +682,8 @@ WHERE H.InstanceID = {id}").Rows[0];
             foreach (var e in events)
             {
                 Assert.IsTrue(FailoverClusterNodeEventCollector.AddEvent(dt, e.Node, e.Source, e.EventID, e.Time, 1, e.Message,
-                    e.EventID == 1641 ? FailoverClusterNodeEventCollector.OperationalEventName : FailoverClusterNodeEventCollector.EventName, properties: e.EventID == 19 ? [e.Message] : null));
+                    e.EventID switch { 1641 => FailoverClusterNodeEventCollector.OperationalEventName, 1022 => FailoverClusterNodeEventCollector.ApplicationEventName, _ => FailoverClusterNodeEventCollector.EventName },
+                    properties: e.EventID switch { 19 => [e.Message], 1022 => ["SQL Server 2025 Database Engine Services", e.Message], _ => null }));
             }
             using var cn = Open();
             using var cmd = new SqlCommand("dbo.FailoverClusterEvents_Upd", cn) { CommandType = CommandType.StoredProcedure };
@@ -691,6 +710,73 @@ WHERE H.InstanceID = {id}").Rows[0];
             Assert.AreEqual("No failure", HistoryReport(id).Single()["Cause"], "The default instance's role");
             AddNodeEvents(id, (started.AddSeconds(-21), "N1", ClusterSource, 1641, "Clustered role 'SQL Server (I1)' is moving from cluster node 'N1' to cluster node 'N2'."));
             Assert.AreEqual("Moved", HistoryReport(id).Single()["Cause"]);
+        }
+
+        private const string EngineUpdate = "GDR 1165 for SQL Server Database Services  Core Instance (64-bit) (KB5136058)", MovingToN2 = "Clustered role 'SQL Server (MSSQLSERVER)' is moving from cluster node 'N1' to cluster node 'N2'.";
+
+        /// <summary>
+        /// N2 is updated while it's passive and the instance moved to it, moved away and back, updated again where it is, then fails.  The times are based on when
+        /// the nodes were patched in the lab
+        /// </summary>
+        [TestMethod]
+        public void SqlServerPatched()
+        {
+            var id = AddInstance("Patched");
+            var started = Now.AddHours(-10);
+            (string, int)[] nodes = [("N1", Up), ("N2", Up)];
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-5), nodes);
+            Import(id, started.AddMinutes(1), "N2", 200, started, nodes);
+            ImportEvents(id, (started.AddSeconds(-20), "N1", Clean));
+            AddNodeEvents(id, (started.AddSeconds(-21), "N1", ClusterSource, 1641, MovingToN2));
+            Assert.AreEqual("Moved", HistoryReport(id).Single()["Cause"]);
+            AddNodeEvents(id, (started.AddMinutes(-5), "N1", "MsiInstaller", 1022, "Another node (KB5000001)"), (started.AddDays(-2), "N2", "MsiInstaller", 1022, "Too long ago (KB5000002)"));
+            Assert.AreEqual("Moved", HistoryReport(id).Single()["Cause"]);
+            AddNodeEvents(id, (started.AddMinutes(-5), "N2", "MsiInstaller", 1022, EngineUpdate), (started.AddMinutes(-6), "N2", "MsiInstaller", 1022, EngineUpdate));
+            var row = HistoryReport(id).Single();
+            Assert.AreEqual("SQL Server patched", row["Cause"]);
+            Assert.AreEqual("Moved from N1 to N2 after a SQL Server update was installed on N2: KB5136058", row["Reason"]);
+            Assert.AreEqual(3, row["CauseStatus"]);
+
+            // Moved to N1, which had been updated too, and back to N2.  That had already started with the update
+            Import(id, started.AddMinutes(61), "N1", 300, started.AddMinutes(60), nodes);
+            Import(id, started.AddMinutes(121), "N2", 400, started.AddMinutes(120), nodes);
+            ImportEvents(id, (started.AddMinutes(59), "N2", Clean), (started.AddMinutes(119), "N1", Clean));
+            CollectionAssert.AreEqual(new object[] { "No failure", "SQL Server patched", "SQL Server patched" }, HistoryReport(id).Select(r => r["Cause"]).ToArray());
+
+            // Updated where it is.  The cluster could see setup stopping it as a failure
+            Import(id, started.AddMinutes(179), "N2", 400, started.AddMinutes(120), nodes);
+            Import(id, started.AddMinutes(183), "N2", 500, started.AddMinutes(182), nodes);
+            ImportEvents(id, (started.AddMinutes(179.5), "N2", SqlDown));
+            Assert.AreEqual("SQL Server failure", HistoryReport(id)[0]["Cause"]);
+            AddNodeEvents(id, (started.AddMinutes(180), "N2", "MsiInstaller", 1022, "Hotfix (KB5140000)"));
+            row = HistoryReport(id)[0];
+            Assert.AreEqual("SQL Server patched", row["Cause"]);
+            Assert.AreEqual("The instance was stopped on N2 to install a SQL Server update: KB5140000", row["Reason"]);
+
+            // N1 was updated again, but it's there because N2 failed
+            Import(id, started.AddMinutes(239), "N2", 500, started.AddMinutes(182), nodes);
+            Import(id, started.AddMinutes(241), "N1", 600, started.AddMinutes(240), nodes);
+            ImportEvents(id, (started.AddMinutes(239.5), "N2", SqlDown));
+            AddNodeEvents(id, (started.AddMinutes(230), "N1", "MsiInstaller", 1022, "Hotfix (KB5140000)"));
+            Assert.AreEqual("SQL Server failure", HistoryReport(id)[0]["Cause"]);
+        }
+
+        /// <summary>An instance on the other node was updated, then this one was moved there.  The version is only collected every hour, so it's the likely cause until then</summary>
+        [TestMethod]
+        public void OtherInstancePatched()
+        {
+            var id = AddInstance("OtherPatched");
+            var started = Now.AddHours(-10);
+            (string, int)[] nodes = [("N1", Up), ("N2", Up)];
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-5), nodes);
+            Import(id, started.AddMinutes(1), "N2", 200, started, nodes);
+            ImportEvents(id, (started.AddSeconds(-20), "N1", Clean));
+            AddNodeEvents(id, (started.AddSeconds(-21), "N1", ClusterSource, 1641, MovingToN2), (started.AddHours(-5), "N2", "MsiInstaller", 1022, EngineUpdate));
+            Assert.AreEqual("SQL Server patched", HistoryReport(id).Single()["Cause"]);
+            Query($"INSERT INTO dbo.CollectionDates(InstanceID,Reference,SnapshotDate) VALUES({id},'ServerProperties','{started.AddMinutes(30):s}')");
+            Assert.AreEqual("Moved", HistoryReport(id).Single()["Cause"], "The version is the same");
+            Query($"INSERT INTO dbo.SQLPatchingHistory(InstanceID,ChangedDate,OldVersion,NewVersion) VALUES({id},'{started.AddMinutes(30):s}','17.0.1000.7','17.0.1165.1')");
+            Assert.AreEqual("SQL Server patched", HistoryReport(id).Single()["Cause"]);
         }
 
         /// <summary>The nodes that were down when quorum was lost: not one that had recovered, and one however long it had been down</summary>
@@ -737,6 +823,42 @@ WHERE H.InstanceID = {id}").Rows[0];
             Assert.AreEqual(isRecovered ? "Node down" : "Server crash", row["Cause"]);
             var detail = Query($"DECLARE @IDs IDs; INSERT INTO @IDs VALUES({id}); EXEC dbo.FailoverClusterEvents_Get @InstanceIDs=@IDs,@ChangedAfter='{row["ChangedAfter"]:yyyy-MM-ddTHH:mm:ss}',@ChangedBefore='{row["ChangedBefore"]:yyyy-MM-ddTHH:mm:ss}',@PreviousNode=N'N1'").Rows.Cast<DataRow>();
             Assert.AreEqual(isRecovered ? 0 : 1, detail.Count(r => r["EventID"] is 41), "The drill-down has the crash only if it's the cause");
+
+            // From Offline Instances, then Restart History, where the restart is recorded by OSInfo at slightly different times
+            Assert.AreEqual(isRecovered ? 0 : 1, RestartEvents((DateTime)row["ChangedAfter"], (DateTime)row["ChangedBefore"]).Count(r => r["EventID"] is 41));
+            var (after, before) = (started.AddSeconds(-30), started.AddSeconds(30));
+            Query($"INSERT INTO dbo.InstanceRestarts(InstanceID,ChangedAfter,ChangedBefore,PreviousStartTimeUtc,StartTimeUtc) VALUES({id},'{after:s}','{before:s}','{Now.AddDays(-1):s}','{started.AddSeconds(1):s}')");
+            Assert.AreEqual(isRecovered ? 0 : 1, RestartEvents(after, before).Count(r => r["EventID"] is 41));
+            Assert.AreEqual(1, RestartEvents(after, before).Count(r => r["EventID"] is 1135));
+
+            DataRow[] RestartEvents(DateTime changedAfter, DateTime changedBefore) =>
+                Query($"DECLARE @IDs IDs; INSERT INTO @IDs VALUES({id}); EXEC dbo.RestartEvents_Get @InstanceIDs=@IDs,@ChangedAfter='{changedAfter:yyyy-MM-ddTHH:mm:ss.fff}',@ChangedBefore='{changedBefore:yyyy-MM-ddTHH:mm:ss.fff}'").Rows.Cast<DataRow>().ToArray();
+        }
+
+        /// <summary>Failovers and restarts are purged with their events and node changes.  The latest failover is kept, as it's shown however long ago it was</summary>
+        [TestMethod]
+        [DoNotParallelize]
+        public void OldFailoversPurged()
+        {
+            var id = AddInstance("Purge");
+            string At(double days) => $"'{Now.AddDays(-days):yyyy-MM-ddTHH:mm:ss}'";
+            void Change(int days, string from, string to) => Query($@"
+INSERT INTO dbo.FailoverClusterHistory(InstanceID,PreviousNode,NewNode,ChangedAfter,ChangedBefore,sqlserver_start_time_utc) VALUES({id},'{from}','{to}',{At(days + 0.01)},{At(days)},{At(days + 0.005)});
+INSERT INTO dbo.FailoverClusterNodeHistory(InstanceID,NodeName,ChangeType,PreviousStatus,NewStatus,ChangedAfter,ChangedBefore) VALUES({id},'{from}','S',0,1,{At(days + 0.01)},{At(days)});
+INSERT INTO dbo.FailoverClusterEvents(InstanceID,EventTime,EventHash,EventName,NodeName,EventID) VALUES({id},{At(days + 0.006)},0x01,'System log','{from}',1135),({id},{At(days - 6)},0x02,'System log','{from}',41)");
+            Change(1000, "N1", "N2");
+            Change(900, "N2", "N1"); // The last failover
+            Change(850, "N1", "N1");
+            Change(800, "N3", "N3"); // The last status of N3
+            Change(10, "N1", "N1");
+
+            Query("EXEC dbo.PurgeRestartHistory @BatchSize=1");
+            Assert.AreEqual("900,10", Days("FailoverClusterHistory", "ChangedBefore"));
+            Assert.AreEqual("900,894,10,4", Days("FailoverClusterEvents", "EventTime"));
+            Assert.AreEqual("900,800,10", Days("FailoverClusterNodeHistory", "ChangedBefore"));
+
+            string Days(string table, string column) => string.Join(",", Query($"SELECT {column} FROM dbo.{table} WHERE InstanceID={id} ORDER BY {column}").Rows.Cast<DataRow>()
+                .Select(r => Math.Round((Now - (DateTime)r[0]).TotalDays).ToString()));
         }
 
         /// <summary>Updates are logged once the node is back, which could be days after it was restarted</summary>
@@ -913,6 +1035,135 @@ WHERE H.InstanceID = {id}").Rows[0];
             ImportEvents(id, (Now.AddDays(-2), "N1", "Failure detected, SQL Server is down"));
             using (var cn = Open()) Execute(cn, $"UPDATE dbo.Instances SET IsActive = 0 WHERE InstanceID = {id}; EXEC dbo.Instance_Del @InstanceID = {id}, @HardDelete = 1");
             Assert.AreEqual(0, Query($"SELECT InstanceID FROM dbo.Instances WHERE InstanceID = {id}").Rows.Count);
+        }
+
+        /// <summary>Times it was offline, in seconds from a date.  Still offline without the end.</summary>
+        private static void Offline(int id, DateTime from, params (double First, double Last, double? Closed)[] outages)
+        {
+            foreach (var (first, last, closed) in outages)
+            {
+                string Time(double seconds) => $"'{from.AddSeconds(seconds):yyyy-MM-ddTHH:mm:ss.fff}'";
+                Query($"INSERT INTO dbo.OfflineInstances(InstanceID,FirstFail,LastFail,ClosedDate,IsCurrent,FailCount) VALUES({id},{Time(first)},{Time(last)},{(closed == null ? "NULL" : Time(closed.Value))},{(closed == null ? 1 : 0)},1)");
+            }
+        }
+
+        /// <summary>Outages and failovers, latest first, as Outage|Result|Failover</summary>
+        private static string[] Outages(int id, DateTime? from = null, DateTime? to = null) => OutageRows(id, from, to).Select(r => $"{r["OutageStatus"]}|{r["Result"]}|{r["Failover"]}").ToArray();
+
+        private static DataRow[] OutageRows(int id, DateTime? from = null, DateTime? to = null) =>
+            Query($"DECLARE @IDs IDs; INSERT INTO @IDs VALUES({id}); EXEC dbo.OfflineInstanceTimeline_Get @InstanceIDs=@IDs,@FromDate='{from ?? new DateTime(2000, 1, 1):yyyy-MM-ddTHH:mm:ss.fff}',@ToDate='{to ?? new DateTime(2100, 1, 1):yyyy-MM-ddTHH:mm:ss.fff}'").Rows.Cast<DataRow>().ToArray();
+
+        /// <summary>Moved from N1 to N2, with the event for it stopping</summary>
+        private static int FailedOver(string name, DateTime started)
+        {
+            var id = AddInstance(name);
+            Import(id, started.AddMinutes(-1), "N1", 100, Now.AddDays(-5), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(1), "N2", 200, started, ("N1", Up), ("N2", Up));
+            ImportEvents(id, (started.AddSeconds(-20), "N1", Clean));
+            return id;
+        }
+
+        [TestMethod]
+        public void OfflineForAFailover()
+        {
+            var started = Now.AddHours(-10);
+            var id = FailedOver("OfflineFailover", started);
+            CollectionAssert.AreEqual(new[] { "Not detected|No failure|N1 → N2" }, Outages(id), "Without an outage");
+            var row = OutageRows(id).Single();
+            Assert.AreEqual(started, row["EventTime"]);
+            Assert.AreEqual(started, row["StartTimeUtc"]);
+            Assert.AreEqual(DBNull.Value, row["FirstFail"]);
+            Assert.AreEqual(DBNull.Value, row["Message"]);
+            Assert.AreEqual(started.AddMinutes(-1), row["ChangedAfter"], "For the events");
+
+            Offline(id, started, (-15, -5, 30));
+            CollectionAssert.AreEqual(new[] { "Detected|No failure|N1 → N2" }, Outages(id), "One row for the outage and its failover");
+            Assert.AreEqual(started.AddSeconds(-15), OutageRows(id).Single()["EventTime"]);
+
+            // The restart is recorded from OSInfo too
+            Query($"INSERT INTO dbo.InstanceRestarts(InstanceID,ChangedAfter,ChangedBefore,PreviousStartTimeUtc,StartTimeUtc) VALUES({id},'{started.AddMinutes(-1):s}','{started.AddMinutes(1):s}','{Now.AddDays(-5):s}','{started.AddSeconds(1):s}')");
+            CollectionAssert.AreEqual(new[] { "Detected|No failure|N1 → N2" }, Outages(id), "It's the same start");
+        }
+
+        /// <summary>The first connection failed just after it had started</summary>
+        [TestMethod]
+        public void OfflineJustAfterAFailover()
+        {
+            var started = Now.AddHours(-10);
+            var id = FailedOver("OfflineAfter", started);
+            Offline(id, started, (6, 6, 21));
+            CollectionAssert.AreEqual(new[] { "Detected|No failure|N1 → N2" }, Outages(id));
+            Offline(id, started, (50, 55, 80));
+            CollectionAssert.AreEqual(new[] { "Detected|After a restart|N1 → N2", "Detected|No failure|N1 → N2" }, Outages(id), "Another outage after the one with the failover");
+            StringAssert.StartsWith((string)OutageRows(id)[0]["Reason"], "SQL Server had started 50 seconds before: No failure.  ");
+            var later = FailedOver("OfflineLater", started);
+            Offline(later, started, (150, 155, 160));
+            CollectionAssert.AreEqual(new[] { "Detected|After a restart|N1 → N2" }, Outages(later), "It could be something else");
+        }
+
+        [TestMethod]
+        public void OfflineForSeveralFailovers()
+        {
+            var started = Now.AddHours(-10);
+            var id = FailedOver("OfflineSeveral", started);
+            Import(id, started.AddMinutes(5), "N2", 300, started.AddMinutes(4), ("N1", Up), ("N2", Up));
+            Import(id, started.AddMinutes(60), "N1", 400, started.AddMinutes(59), ("N1", Up), ("N2", Up));
+            Offline(id, started, (-15, 290, 300));
+            CollectionAssert.AreEqual(new[] { "Not detected|Failover|N2 → N1", "Part of an outage|Restarted|Restarted on N2", "Detected|No failure|N1 → N2" }, Outages(id));
+            Assert.AreEqual("It failed over to another node.  The cause isn't known", OutageRows(id)[0]["Reason"]);
+            Assert.AreEqual(2, OutageRows(id)[0]["ResultStatus"]);
+        }
+
+        /// <summary>A failover in the period is always included, with its outage even if that's just outside it</summary>
+        [TestMethod]
+        public void OfflineFailoverAtEdgeOfPeriod()
+        {
+            var started = Now.AddHours(-10);
+            var id = FailedOver("OfflineEdge", started);
+            Assert.AreEqual(1, Outages(id, started, started.AddMinutes(1)).Length);
+            Assert.AreEqual(0, Outages(id, started.AddSeconds(1), started.AddMinutes(1)).Length);
+            Assert.AreEqual(0, Outages(id, started.AddMinutes(-5), started).Length);
+            Offline(id, started, (-15, -5, 30));
+            CollectionAssert.AreEqual(new[] { "Detected|No failure|N1 → N2" }, Outages(id, started.AddSeconds(-1), started.AddMinutes(1)), "The last connection failed before it");
+            CollectionAssert.AreEqual(new[] { "Detected|No failure|N1 → N2" }, Outages(id, started.AddMinutes(-5), started.AddSeconds(-10)), "It started after it");
+            Assert.AreEqual(1, Outages(id, started.AddSeconds(1), started.AddMinutes(1)).Length, "Until it was closed");
+            Assert.AreEqual(0, Outages(id, started.AddSeconds(31), started.AddMinutes(1)).Length);
+        }
+
+        [TestMethod]
+        public void OfflineWithoutAFailover()
+        {
+            var started = Now.AddHours(-10);
+            var id = FailedOver("OfflineNoFailover", started);
+            Offline(id, started, (3600, 3650, 3700));
+            Import(id, started.AddMinutes(50), "N2", 200, started, ("N1", Up), ("N2", Up));
+            Assert.AreEqual("Unknown", OutageRows(id)[0]["Result"], "Not collected since");
+            Import(id, started.AddMinutes(70), "N2", 200, started, ("N1", Down), ("N2", Up));
+            var row = OutageRows(id)[0];
+            Assert.AreEqual("Didn't restart", row["Result"]);
+            Assert.AreEqual("SQL Server was already running and didn't restart.  Cluster nodes that were down: N1", row["Reason"]);
+            Import(id, started.AddMinutes(80), "N2", 200, started, ("N1", Up), ("N2", Up));
+            Offline(id, started, (7200, 7300, null));
+            row = OutageRows(id)[0];
+            Assert.AreEqual("Still offline", row["Result"]);
+            Assert.AreEqual(DBNull.Value, row["Reason"], "N1 is back");
+            Query($"UPDATE dbo.OfflineInstances SET IsCurrent=0,ClosedDate='{started.AddMinutes(125):s}' WHERE InstanceID={id} AND IsCurrent=1");
+            // Failed over later, so it was running until then
+            Import(id, started.AddMinutes(200), "N1", 300, started.AddMinutes(199), ("N1", Up), ("N2", Up));
+            CollectionAssert.AreEqual(new[] { "Not detected", "Detected", "Detected", "Not detected" }, OutageRows(id).Select(r => (string)r["OutageStatus"]).ToArray());
+            Assert.AreEqual("Didn't restart", OutageRows(id)[2]["Result"]);
+        }
+
+        /// <summary>When SQL Server started isn't always known</summary>
+        [TestMethod]
+        public void OfflineFailoverWithoutAStartTime()
+        {
+            var id = AddInstance("OfflineNoStart");
+            Query($"INSERT INTO dbo.FailoverClusterHistory(InstanceID,PreviousNode,NewNode,ChangedAfter,ChangedBefore) VALUES({id},N'N1',N'N2','{Now.AddMinutes(-61):s}','{Now.AddMinutes(-60):s}')");
+            CollectionAssert.AreEqual(new[] { "Not detected|Failover|N1 → N2" }, Outages(id));
+            Assert.AreEqual(DBNull.Value, OutageRows(id).Single()["StartTimeUtc"]);
+            Offline(id, Now.AddMinutes(-60), (-40, -30, -10));
+            CollectionAssert.AreEqual(new[] { "Detected|Failover|N1 → N2" }, Outages(id));
         }
     }
 }

@@ -94,6 +94,7 @@
     LastMemoryDumpUTC AS CONVERT(DATETIME2,LastMemoryDump,1),
     IsReadOnlyReplica BIT NOT NULL CONSTRAINT DF_Instances_IsReadOnlyReplica DEFAULT(0),
     CollectionsPausedUntil DATETIME2(3) NULL, /* UTC.  End of the latest pause of scheduled collections (paused while in the future) - reported by the service with the schedule info.  Alerts are muted while paused. */
+    sqlserver_start_time_utc DATETIME2(0) NULL, /* UTCOffset is the offset now, which can be different to when SQL Server started.  NULL from an older agent */
     CONSTRAINT PK_Instances PRIMARY KEY CLUSTERED (InstanceID ASC),
     CONSTRAINT FK_Instances_CollectAgent FOREIGN KEY(CollectAgentID) REFERENCES dbo.DBADashAgent(DBADashAgentID),
     CONSTRAINT FK_Instances_ImportAgent FOREIGN KEY(ImportAgentID) REFERENCES dbo.DBADashAgent(DBADashAgentID)

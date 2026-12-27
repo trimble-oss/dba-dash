@@ -1,7 +1,7 @@
 /*
 	Failovers and restarts of failover cluster instances, from comparing FailoverCluster snapshots - see dbo.FailoverCluster_Upd.
 	More than one between two collections is recorded as one, so a failover and failback in that time is a restart.
-	A few rows a year for each instance, so it isn't purged.
+	A few rows a year for each instance.  Purged by dbo.PurgeRestartHistory.
 */
 CREATE TABLE dbo.FailoverClusterHistory(
 	InstanceID INT NOT NULL,

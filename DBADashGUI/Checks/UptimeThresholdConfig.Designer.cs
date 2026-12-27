@@ -43,6 +43,7 @@ namespace DBADashGUI.Checks
             bttnClearAlert = new System.Windows.Forms.Button();
             lblUptime = new System.Windows.Forms.Label();
             lblStartTime = new System.Windows.Forms.Label();
+            lnkRestartHistory = new System.Windows.Forms.LinkLabel();
             pnlThresholds.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)numWarning).BeginInit();
             ((System.ComponentModel.ISupportInitialize)numCritical).BeginInit();
@@ -201,11 +202,24 @@ namespace DBADashGUI.Checks
             lblStartTime.TabIndex = 50;
             lblStartTime.Text = "Start Time:";
             // 
+            // lnkRestartHistory
+            // 
+            lnkRestartHistory.AutoSize = true;
+            lnkRestartHistory.LinkColor = System.Drawing.Color.FromArgb(0, 79, 131);
+            lnkRestartHistory.Location = new System.Drawing.Point(180, 250);
+            lnkRestartHistory.Name = "lnkRestartHistory";
+            lnkRestartHistory.Size = new System.Drawing.Size(106, 20);
+            lnkRestartHistory.TabIndex = 51;
+            lnkRestartHistory.TabStop = true;
+            lnkRestartHistory.Text = "Restart History";
+            lnkRestartHistory.LinkClicked += LnkRestartHistory_LinkClicked;
+            // 
             // UptimeThresholdConfig
             // 
             AutoScaleDimensions = new System.Drawing.SizeF(8F, 20F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             ClientSize = new System.Drawing.Size(577, 310);
+            Controls.Add(lnkRestartHistory);
             Controls.Add(lblStartTime);
             Controls.Add(lblUptime);
             Controls.Add(bttnClearAlert);
@@ -245,5 +259,6 @@ namespace DBADashGUI.Checks
         private System.Windows.Forms.Button bttnClearAlert;
         private System.Windows.Forms.Label lblUptime;
         private System.Windows.Forms.Label lblStartTime;
+        private System.Windows.Forms.LinkLabel lnkRestartHistory;
     }
 }

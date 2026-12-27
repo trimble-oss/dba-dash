@@ -67,6 +67,8 @@ namespace DBADashService
                             {CollectionType.FailoverCluster, new CollectionSchedule(){ Schedule = every1min } },
                             // Checks for a SQL Server start.  The event logs of the nodes are only read once for each start.  Separate to FailoverCluster so that a slow node can't delay it
                             {CollectionType.FailoverClusterNodeEvents, new CollectionSchedule(){ Schedule = every2min, RunOnServiceStart=false } },
+                            // Checks for a SQL Server start.  The event logs of the server are only read once for each start
+                            {CollectionType.RestartEvents, new CollectionSchedule(){ Schedule = every2min, RunOnServiceStart=false } },
                             {CollectionType.MemoryUsage, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.RunningJobs, new CollectionSchedule(){ Schedule = every1min,RunOnServiceStart=false  } },
                             {CollectionType.OSInfo, new CollectionSchedule(){ Schedule = every1min } },

@@ -23,6 +23,7 @@ namespace DBADashGUI.CustomReports
             Add(NewDatabasesReport.Instance);
             Add(QueryStatsChartsReport.Instance);
             Add(QueryStatsReport.Instance);
+            Add(RestartHistoryReport.Instance);
             Add(UserActionsReport.Instance);
             Add(ServerRoleMembersReport.Instance);
             Add(ServerServicesReport.Instance);

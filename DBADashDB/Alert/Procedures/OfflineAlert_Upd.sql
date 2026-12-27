@@ -1,5 +1,10 @@
 CREATE PROC Alert.OfflineAlert_Upd
 AS
+/*
+	Instances that have been offline for the evaluation period of the rule.
+	When the DBA Dash service restarts, or another agent takes over, an incident is closed and a new one starts at the same time (see dbo.OfflineInstances_Add).
+	It's still the same outage, so it's counted from when it first went offline.  Otherwise the alert would be resolved, then raised again.
+*/
 SET NOCOUNT ON
 DECLARE @Type VARCHAR(50)='OFFLINE';
 
@@ -59,6 +64,37 @@ SELECT	InstanceID,
 FROM DeDupe
 WHERE rnum=1
 
+CREATE TABLE #Offline(
+	InstanceID INT NOT NULL PRIMARY KEY,
+	OfflineSince DATETIME2 NOT NULL
+);
+
+WITH Incidents AS (
+	SELECT	OI.InstanceID,
+			OI.FirstFail
+	FROM dbo.OfflineInstances OI
+	WHERE OI.IsCurrent=1
+	AND EXISTS(SELECT 1 FROM #Instances I WHERE I.InstanceID = OI.InstanceID)
+	UNION ALL
+	/* The incident it continued from.  Not if there was a long gap, as it could have been online in between */
+	SELECT	P.InstanceID,
+			P.FirstFail
+	FROM Incidents C
+	JOIN dbo.OfflineInstances P ON P.InstanceID = C.InstanceID
+								AND P.ClosedDate = C.FirstFail
+								AND P.FirstFail < C.FirstFail
+								AND P.LastFail >= DATEADD(mi,-15,C.FirstFail)
+)
+INSERT INTO #Offline(
+	InstanceID,
+	OfflineSince
+)
+SELECT	InstanceID,
+		MIN(FirstFail)
+FROM Incidents
+GROUP BY InstanceID
+OPTION(MAXRECURSION 0) /* FirstFail is earlier each time, so it ends */
+
 INSERT INTO @AlertDetails
 (
 	InstanceID,
@@ -74,10 +110,9 @@ SELECT	OI.InstanceID,
 		IIF(I.EvaluationPeriodMins>0,CONCAT('Instance has been offline for more than ',I.EvaluationPeriodMins,'mins'),'Instance is offline'),
 		I.RuleID,
 		I.GroupID
-FROM dbo.OfflineInstances OI
+FROM #Offline OI
 JOIN #Instances I ON OI.InstanceID = I.InstanceID
-WHERE OI.IsCurrent=1
 /* Optionally wait for the instance to be offline for a period of time before alerting to avoid alerts for short blips */
-AND OI.FirstFail <= DATEADD(mi,-I.EvaluationPeriodMins,SYSUTCDATETIME())
+WHERE OI.OfflineSince <= DATEADD(mi,-I.EvaluationPeriodMins,SYSUTCDATETIME())
 
 EXEC Alert.ActiveAlerts_Upd @AlertDetails=@AlertDetails,@AlertType=@Type

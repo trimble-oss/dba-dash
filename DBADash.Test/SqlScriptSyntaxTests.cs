@@ -201,6 +201,7 @@ namespace DBADash.Test
             AssertParses("diagnostics log configuration", DBADash.FailoverClusters.FailoverClusterLogCollector.ConfigurationSql);
             AssertParses("diagnostics log read", DBADash.FailoverClusters.FailoverClusterLogCollector.ReadSql);
             AssertParses("cluster nodes to read", DBADash.FailoverClusters.FailoverClusterNodeEventCollector.StateSql);
+            AssertParses("SQL Server start and service name", DBADash.EventLogs.RestartEventCollector.StateSql);
         }
 
         /// <summary>

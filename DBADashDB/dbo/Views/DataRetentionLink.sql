@@ -6,8 +6,9 @@
 	child rows of a parent that is shown with them.  Not every child table follows its parent - DeadlockXml is kept
 	for less time than Deadlocks on purpose, as the XML is large and the parsed rows are what the reports use.
 
-	Both tables must be partitioned on the same period (see dbo.PartitionConfiguration), so the same retention purges
-	the same partitions.
+	Partitioned tables must both be partitioned on the same period (see dbo.PartitionConfiguration), so the same
+	retention purges the same partitions.  The events of restarts and failovers aren't partitioned - see
+	dbo.PurgeRestartHistory.
 */
 CREATE VIEW dbo.DataRetentionLink
 AS
@@ -24,5 +25,8 @@ VALUES	('dbo','QueryStatsCollection','dbo','QueryStats'),
 		('dbo','SpinlockStatsCollection_60MIN','dbo','SpinlockStats_60MIN'),
 		('dbo','DeadlockProcesses','dbo','Deadlocks'),
 		('dbo','DeadlockResources','dbo','Deadlocks'),
-		('dbo','RunningQueriesCursors','dbo','RunningQueries')
+		('dbo','RunningQueriesCursors','dbo','RunningQueries'),
+		('dbo','RestartEvents','dbo','InstanceRestarts'),
+		('dbo','FailoverClusterEvents','dbo','FailoverClusterHistory'),
+		('dbo','FailoverClusterNodeHistory','dbo','FailoverClusterHistory')
 	) T(SchemaName,TableName,SourceSchemaName,SourceTableName)

@@ -48,6 +48,41 @@ BEGIN
 
 	
 
+	/*
+		SQL Server restarted.  The local time of the start is the same for the life of the process, but the UTC offset can change.  The new start has to be later in
+		UTC, as the local time can be earlier if the clocks went back.  A contained availability group is monitored as an instance of its own, which moves to another
+		instance when it fails over.  That isn't a restart.
+		The start in UTC is worked out by the collection.  UTCOffset is from when it was collected, so it's only used if an older agent didn't send the UTC time.
+	*/
+	INSERT INTO dbo.InstanceRestarts(
+		InstanceID,
+		ChangedAfter,
+		ChangedBefore,
+		PreviousStartTimeUtc,
+		StartTimeUtc
+	)
+	SELECT	I.InstanceID,
+			CD.SnapshotDate,
+			@SnapshotDate,
+			S.PreviousStartTimeUtc,
+			S.StartTimeUtc
+	FROM dbo.Instances I
+	JOIN dbo.CollectionDates CD ON CD.InstanceID = I.InstanceID AND CD.Reference = @Ref
+	CROSS JOIN @OSInfo t
+	CROSS APPLY(SELECT	ISNULL(I.sqlserver_start_time_utc,DATEADD(mi,ISNULL(I.UTCOffset,t.UTCOffset),I.sqlserver_start_time)) AS PreviousStartTimeUtc,
+						ISNULL(t.sqlserver_start_time_utc,DATEADD(mi,t.UTCOffset,t.sqlserver_start_time)) AS StartTimeUtc
+				) S
+	WHERE I.InstanceID = @InstanceID
+	AND t.sqlserver_start_time <> I.sqlserver_start_time
+	AND S.StartTimeUtc > S.PreviousStartTimeUtc
+	AND t.UTCOffset IS NOT NULL
+	AND I.contained_availability_group_name IS NULL
+	AND NOT EXISTS(	SELECT 1
+					FROM dbo.InstanceRestarts R
+					WHERE R.InstanceID = @InstanceID
+					AND R.ChangedBefore = @SnapshotDate
+					) /* If the import is retried */
+
 	UPDATE I
 	SET I.affinity_type = t.affinity_type,
 		I.cores_per_socket =t.cores_per_socket, 
@@ -63,7 +98,8 @@ BEGIN
 		I.sqlserver_start_time = t.sqlserver_start_time ,
 		I.max_workers_count = t.max_workers_count,
 		I.scheduler_count = t.scheduler_count,
-		I.UTCOffset = t.UTCOffset
+		I.UTCOffset = t.UTCOffset,
+		I.sqlserver_start_time_utc = t.sqlserver_start_time_utc
 	FROM dbo.Instances I
 	CROSS JOIN @OSInfo t 
 	WHERE I.InstanceID = @InstanceID

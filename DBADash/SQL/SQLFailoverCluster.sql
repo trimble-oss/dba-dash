@@ -6,12 +6,12 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
 
 	The owner is the node SQL Server is running on now.  sqlserver_start_time_ms_ticks is fixed for the life of the process, so a change
 	to it is a restart whatever happens to the clock.  sys.dm_os_sys_info has the start time in local time, and the UTC offset now can
-	be different to the one when the instance started.  The time from the ticks is the start in UTC give or take a second, which changes
-	from one collection to the next, so it's only used for the offset when it started: the difference, to the nearest 15 minutes.  The
+	be different to the one when the instance started.  The time from the ticks is only used to see if the clocks have changed by an hour
+	since.  It's a second or so out, or a lot more if the server is a VM that has been paused: the ticks stop but the clock doesn't.  The
 	same as FailoverClusterNodeEventCollector.StartTimeUtcSql.
 */
 SELECT	CAST(SERVERPROPERTY('ComputerNamePhysicalNetBIOS') AS NVARCHAR(128)) AS OwnerNode,
-		CAST(DATEADD(mi,15 * CAST(ROUND(DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETUTCDATE())) / 900.0,0) AS INT),SI.sqlserver_start_time) AS DATETIME2(0)) AS sqlserver_start_time_utc,
+		CAST(DATEADD(mi,15 * CAST(ROUND(DATEDIFF(s,GETDATE(),GETUTCDATE()) / 900.0,0) AS INT) + CASE WHEN DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETDATE())) BETWEEN 3000 AND 4200 THEN 60 WHEN DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETDATE())) BETWEEN -4200 AND -3000 THEN -60 ELSE 0 END,SI.sqlserver_start_time) AS DATETIME2(0)) AS sqlserver_start_time_utc,
 		SI.sqlserver_start_time_ms_ticks,
 		P.VerboseLogging,
 		P.SqlDumperDumpFlags,

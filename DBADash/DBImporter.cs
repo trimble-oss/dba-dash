@@ -1,4 +1,5 @@
 ﻿using DBADash.Deadlocks;
+using DBADash.EventLogs;
 using DBADash.QueryStats;
 using Microsoft.Data.SqlClient;
 using Polly;
@@ -650,6 +651,10 @@ namespace DBADash
             {
                 await TryUpdateAsync(async _ => await UpdateFailoverClusterEventsAsync(FailoverClusterTables.NodeEventsTableName), FailoverClusterTables.NodeEventsTableName, exceptions);
             }
+            if (tablesInDataSet.Contains(RestartEventCollector.TableName))
+            {
+                await TryUpdateAsync(async _ => await UpdateRestartEventsAsync(), RestartEventCollector.TableName, exceptions);
+            }
             if (tablesInDataSet.Contains(ElasticJobsTables.ExecutionsTableName))
             {
                 await TryUpdateAsync(async _ => await UpdateElasticJobsAsync(), CollectionType.ElasticJobs.ToString(), exceptions);
@@ -1012,6 +1017,19 @@ namespace DBADash
                 cmd.Parameters.AddWithValue("Reference", tableName);
                 cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             }
+            await cmd.ExecuteNonQueryWithTvpFallbackAsync();
+        }
+
+        /// <summary>Events around the last start of SQL Server.  Most collections don't have any, and only update the collection date.</summary>
+        private async Task UpdateRestartEventsAsync()
+        {
+            await using var cn = new SqlConnection(connectionString);
+            await using var cmd = new SqlCommand("dbo.RestartEvents_Upd", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = CommandTimeout };
+            await cn.OpenAsync();
+            await using var usage = await SessionUsageMeasurement.StartAsync(cn, activeMeter);
+            if (data.Tables[RestartEventCollector.TableName] is { Rows.Count: > 0 } dt) cmd.Parameters.AddWithValue("RestartEvents", dt);
+            cmd.Parameters.AddWithValue("InstanceID", instanceID);
+            cmd.Parameters.AddWithValue("SnapshotDate", snapshotDate);
             await cmd.ExecuteNonQueryWithTvpFallbackAsync();
         }
 

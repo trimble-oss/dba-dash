@@ -74,6 +74,25 @@ VALUES(@Alert,DATEADD(mi,-30,SYSUTCDATETIME()),SYSUTCDATETIME(),1,30),
 EXEC Alert.OfflineAlert_Upd", "Alert");
         }
 
+        /// <summary>
+        /// The service restarted, or another agent took over, so a new incident continued from the last one.  It's counted from the first, or the alert would be
+        /// resolved while the instance is still offline.
+        /// </summary>
+        [TestMethod]
+        public void OfflineAlertCountsContinuedIncidents()
+        {
+            AssertAlerted(TwoInstances + @"
+DECLARE @Type VARCHAR(50)='OFFLINE', @Now DATETIME2=SYSUTCDATETIME()
+INSERT INTO dbo.OfflineInstances(InstanceID,FirstFail,LastFail,ClosedDate,IsCurrent,FailCount)
+VALUES(@Alert,DATEADD(mi,-30,@Now),DATEADD(mi,-20,@Now),DATEADD(mi,-18,@Now),0,30),
+	(@Alert,DATEADD(mi,-18,@Now),DATEADD(mi,-5,@Now),DATEADD(mi,-3,@Now),0,30),
+	(@Alert,DATEADD(mi,-3,@Now),@Now,NULL,1,2),
+	(@OK,DATEADD(mi,-90,@Now),DATEADD(mi,-60,@Now),DATEADD(mi,-3,@Now),0,30), /* It could have been online for most of the hour */
+	(@OK,DATEADD(mi,-3,@Now),@Now,NULL,1,2)
+" + Rule("OFFLINE", "Offline", evaluationPeriodMins: 25) + @"
+EXEC Alert.OfflineAlert_Upd", "Alert");
+        }
+
         [TestMethod]
         public void RestartAlertForRecentRestart()
         {
@@ -82,6 +101,48 @@ DECLARE @Type VARCHAR(50)='RESTART'
 UPDATE dbo.Instances SET sqlserver_start_time = DATEADD(mi,-5,GETUTCDATE()) WHERE InstanceID = @Alert
 " + Rule("RESTART", "Restart") + @"
 EXEC Alert.RestartAlert_Upd", "Alert");
+        }
+
+        /// <summary>
+        /// While the server's event logs haven't been read, the alert is held until SQL Server has been running for the rule's wait (default 5 minutes), so that the
+        /// notification says why.  A wait as long as the evaluation period is cut to half of it, or there'd be no alert.
+        /// </summary>
+        [TestMethod]
+        [DataRow(null, 3, false, false, DisplayName = "Held")]
+        [DataRow(null, 3, true, true, DisplayName = "CauseKnown")]
+        [DataRow(0, 1, false, true, DisplayName = "NoWait")]
+        [DataRow(null, 6, false, true, DisplayName = "WaitedLongEnough")]
+        [DataRow(60, 6, false, true, DisplayName = "WaitLongerThanEvaluationPeriod")]
+        public void RestartAlertWaitsForCause(int? waitForCauseMins, int minutesAgo, bool isRead, bool isAlerted)
+        {
+            var alerts = AssertAlerted(TwoInstances + $@"
+DECLARE @Type VARCHAR(50)='RESTART', @Start DATETIME2(0)=DATEADD(mi,-{minutesAgo},GETUTCDATE())
+UPDATE dbo.Instances SET sqlserver_start_time = @Start WHERE InstanceID = @Alert
+INSERT INTO dbo.InstanceRestarts(InstanceID,ChangedAfter,ChangedBefore,PreviousStartTimeUtc,StartTimeUtc)
+VALUES(@Alert,DATEADD(s,-90,@Start),DATEADD(s,30,@Start),DATEADD(d,-2,@Start),@Start)
+INSERT INTO dbo.CollectionDates(InstanceID,Reference,SnapshotDate) VALUES(@Alert,'RestartEvents',SYSUTCDATETIME())
+INSERT INTO dbo.RestartEvents(InstanceID,EventTime,EventHash,EventName,EventID) VALUES(@Alert,DATEADD(s,-10,@Start),0x01,N'Application log',17148)
+{(isRead ? "INSERT INTO dbo.RestartEvents(InstanceID,EventTime,EventHash,EventName) VALUES(@Alert,@Start,0x02,N'Logs read')" : "")}
+" + Rule("RESTART", "Restart", details: waitForCauseMins == null ? null : $@"{{""WaitForCauseMins"":{waitForCauseMins}}}") + @"
+EXEC Alert.RestartAlert_Upd", isAlerted ? ["Alert"] : []);
+            if (isAlerted) Assert.AreEqual("Instance restarted within the last 10mins.  Reason: " + (isRead ? "The SQL Server service was stopped or restarted." : "Waiting for the server's event logs."), alerts[0].Message);
+        }
+
+        /// <summary>SQL Server restarted again while the alert was active.  Holding it for the cause would resolve it, then raise it again.</summary>
+        [TestMethod]
+        public void ActiveRestartAlertIsNotHeld()
+        {
+            var alerts = AssertAlerted(TwoInstances + @"
+DECLARE @Type VARCHAR(50)='RESTART', @Start DATETIME2(0)=DATEADD(mi,-1,GETUTCDATE())
+UPDATE dbo.Instances SET sqlserver_start_time = DATEADD(mi,-6,GETUTCDATE()) WHERE InstanceID = @Alert
+" + Rule("RESTART", "Restart") + @"
+EXEC Alert.RestartAlert_Upd
+UPDATE dbo.Instances SET sqlserver_start_time = @Start WHERE InstanceID = @Alert
+INSERT INTO dbo.InstanceRestarts(InstanceID,ChangedAfter,ChangedBefore,PreviousStartTimeUtc,StartTimeUtc)
+VALUES(@Alert,DATEADD(s,-90,@Start),DATEADD(s,30,@Start),DATEADD(mi,-5,@Start),@Start)
+INSERT INTO dbo.CollectionDates(InstanceID,Reference,SnapshotDate) VALUES(@Alert,'RestartEvents',SYSUTCDATETIME())
+EXEC Alert.RestartAlert_Upd", "Alert");
+            Assert.AreEqual("Instance restarted within the last 10mins.  Reason: Waiting for the server's event logs.", alerts[0].Message);
         }
 
         [TestMethod]

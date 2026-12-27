@@ -17,7 +17,9 @@ SELECT  ' + CASE WHEN COLUMNPROPERTY(OBJECT_ID('sys.dm_os_sys_info'),'affinity_t
 		' + CASE WHEN COLUMNPROPERTY(OBJECT_ID('sys.dm_os_sys_info'),'softnuma_configuration','ColumnID') IS NULL THEN 'CAST(NULL AS INT) AS softnuma_configuration,' ELSE 'softnuma_configuration,' END + '
 		' + CASE WHEN COLUMNPROPERTY(OBJECT_ID('sys.dm_os_sys_info'),'sql_memory_model','ColumnID') IS NULL THEN 'CAST(NULL AS INT) AS sql_memory_model,' ELSE 'sql_memory_model,' END + '
 		' + CASE WHEN COLUMNPROPERTY(OBJECT_ID('sys.dm_os_sys_info'),'sqlserver_start_time','ColumnID') IS NULL THEN '(SELECT create_date FROM sys.databases WHERE name=''tempdb'') as sqlserver_start_time,' ELSE 'sqlserver_start_time,' END + '
-		DATEDIFF(mi,GETDATE(),GETUTCDATE()) AS UTCOffset
-FROM sys.dm_os_sys_info'
+		DATEDIFF(mi,GETDATE(),GETUTCDATE()) AS UTCOffset,
+		/* The offset could have been different when SQL Server started.  The same as FailoverClusterNodeEventCollector.StartTimeUtcSql, which it is matched with.  SQL 2005 has neither the ticks nor DATETIME2 */
+		' + CASE WHEN COLUMNPROPERTY(OBJECT_ID('sys.dm_os_sys_info'),'sqlserver_start_time_ms_ticks','ColumnID') IS NULL THEN 'CAST(NULL AS DATETIME)' ELSE 'CAST(DATEADD(mi,15 * CAST(ROUND(DATEDIFF(s,GETDATE(),GETUTCDATE()) / 900.0,0) AS INT) + CASE WHEN DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETDATE())) BETWEEN 3000 AND 4200 THEN 60 WHEN DATEDIFF(s,SI.sqlserver_start_time,DATEADD(s,-(SI.ms_ticks-SI.sqlserver_start_time_ms_ticks)/1000,GETDATE())) BETWEEN -4200 AND -3000 THEN -60 ELSE 0 END,SI.sqlserver_start_time) AS DATETIME2(0))' END + ' AS sqlserver_start_time_utc
+FROM sys.dm_os_sys_info SI'
 
 EXEC sp_executesql @SQL

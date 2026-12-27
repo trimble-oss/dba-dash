@@ -85,6 +85,7 @@ namespace DBADashGUI.Checks
         {
             GetThreshold();
             lnkConfigureRoot.Visible = InstanceID != -1;
+            lnkRestartHistory.Visible = InstanceID != -1;
             chkInherit.Enabled = InstanceID != -1;
             bttnClearAlert.Text = InstanceID == -1 ? "Clear ALL Alerts" : "Clear Alert";
         }
@@ -120,6 +121,17 @@ namespace DBADashGUI.Checks
                     Close();
                 }
             }
+        }
+
+        /// <summary>The restart history was asked for.  It's opened by the form that opened this one.</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool ShowRestartHistory { get; private set; }
+
+        private void LnkRestartHistory_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
+        {
+            ShowRestartHistory = true;
+            DialogResult = DialogResult.Cancel;
+            Close();
         }
 
         private void BttnClearAlert_Click(object sender, EventArgs e)

@@ -579,6 +579,12 @@ BEGIN
 	DELETE dbo.TLSCertificate
 	WHERE InstanceID = @InstanceID
 
+	DELETE dbo.InstanceRestarts
+	WHERE InstanceID = @InstanceID
+
+	DELETE dbo.RestartEvents
+	WHERE InstanceID = @InstanceID
+
 	DELETE dbo.FailoverClusterEvents
 	WHERE InstanceID = @InstanceID
 
