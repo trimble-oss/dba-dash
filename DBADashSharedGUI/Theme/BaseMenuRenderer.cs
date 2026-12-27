@@ -95,8 +95,26 @@ namespace DBADashGUI.Theme
             }
         }
 
+        /// <summary>Behind a button that is switched on: the bar's own colour, a quarter of the way to the selection's.</summary>
+        private Color CheckedBackColor => Color.FromArgb(
+            (MenuBackColor.R * 3 + SelectionColor.R) / 4,
+            (MenuBackColor.G * 3 + SelectionColor.G) / 4,
+            (MenuBackColor.B * 3 + SelectionColor.B) / 4);
+
         protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
         {
+            // A toggle that's on is tinted and outlined - outlined under the mouse too, or a click would seem to do nothing.
+            if (e.Item is ToolStripButton { Checked: true })
+            {
+                var highlighted = e.Item.Selected || e.Item.Pressed;
+                using var checkedBrush = new SolidBrush(highlighted ? SelectionColor : CheckedBackColor);
+                using var outline = new Pen(highlighted ? SelectionForeColor : SelectionColor);
+                var bounds = e.Item.ContentRectangle;
+                e.Graphics.FillRectangle(checkedBrush, bounds);
+                e.Graphics.DrawRectangle(outline, bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
+                return;
+            }
+
             if (e.Item.Selected || e.Item.Pressed)
             {
                 using var backgroundBrush = new SolidBrush(SelectionColor);

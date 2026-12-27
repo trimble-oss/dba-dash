@@ -450,10 +450,14 @@ namespace DBADashGUI.Viewers
                     var dataSetTitle = dataSet.ExtendedProperties["Title"] as string;
                     var dataSetViewer = new DataSetViewerControl(dataSet, string.IsNullOrWhiteSpace(dataSetTitle) ? fileName : dataSetTitle)
                     {
-                        Dock = DockStyle.Fill,
-                        // Not for the SSMS extension's temp file: the results came from a query, not a file.
-                        SourcePath = messages == null ? path : null
+                        Dock = DockStyle.Fill
                     };
+                    // Not for the SSMS extension's temp file: the results came from a query, not a file.
+                    if (messages == null && stamp is { } fileStamp)
+                    {
+                        dataSetViewer.SetSource(path, fileStamp);
+                        WireGridReload(page, dataSetViewer);
+                    }
                     (viewer, title, tooltip) = (dataSetViewer, dataSetViewer.Title, dataSetViewer.TabToolTip);
                 }
 
@@ -483,7 +487,7 @@ namespace DBADashGUI.Viewers
         }
 
         /// <summary>Lets the grid's Reload button and Watch setting read its file again on this tab.</summary>
-        private void WireGridReload(TabPage page, GridViewerControl grid) =>
+        private void WireGridReload(TabPage page, IFileGridViewer grid) =>
             grid.ReloadRequested += (source, manual) => ReloadGridFile(page, source, manual);
 
         /// <summary>
@@ -492,7 +496,7 @@ namespace DBADashGUI.Viewers
         /// fitted to the data - the file is read on a background thread, as opening one is.  A watch that finds nothing
         /// wrong with the read says nothing; the Reload button reports a file that can't be read.
         /// </summary>
-        private void ReloadGridFile(TabPage page, GridViewerControl grid, bool manual)
+        private void ReloadGridFile(TabPage page, IFileGridViewer grid, bool manual)
         {
             var path = grid.SourcePath;
             if (GridViewerControl.FileStamp(path) is not { } stamp)
@@ -520,7 +524,7 @@ namespace DBADashGUI.Viewers
             }, TaskScheduler.Default);
         }
 
-        private void ShowReloadedGridFile(TabPage page, GridViewerControl old, string path, (DateTime WriteUtc, long Length) stamp,
+        private void ShowReloadedGridFile(TabPage page, IFileGridViewer old, string path, (DateTime WriteUtc, long Length) stamp,
             Task<DataSet> load, bool manual)
         {
             DataSet dataSet = null;
@@ -536,41 +540,44 @@ namespace DBADashGUI.Viewers
                     return;
                 }
 
-                // A workbook that has had another sheet filled in: a list of its tables now, as opening it would give.
-                if (dataSet.Tables.Count > 1)
-                {
-                    var dataSetViewer = new DataSetViewerControl(dataSet, old.Title) { Dock = DockStyle.Fill, SourcePath = path };
-                    page.Controls.Clear();
-                    page.Controls.Add(dataSetViewer);
-                    old.Dispose();
-                    page.ToolTipText = dataSetViewer.TabToolTip;
-                    if (_documents.SelectedTab == page) ShowTitle();
-                    return;
-                }
-
-                var table = dataSet.Tables[0];
-
                 // A log that has only gained records: those are added, and the grid is left as it is - its scroll
                 // position, sort, filter and column widths included.
-                if (old.TryAppendRows(table))
+                if (dataSet.Tables.Count == 1 && old is GridViewerControl oldGrid && oldGrid.TryAppendRows(dataSet.Tables[0]))
                 {
                     old.SetSource(path, stamp);
                     dataSet.Dispose();
                     return;
                 }
 
-                // Anything else - a file rewritten, or with columns changed - is shown as a fresh grid.
-                var grid = new GridViewerControl(table, old.Title) { Dock = DockStyle.Fill };
-                grid.ApplyRowFilter(old.RowFilter);
-                grid.SetSource(path, stamp);
-                WireGridReload(page, grid);
+                // Anything else - a file rewritten, or with columns changed - is shown afresh: as one grid or a list of
+                // tables, whichever it is now, as a workbook can have gained or lost a sheet.
+                IFileGridViewer viewer;
+                if (dataSet.Tables.Count == 1)
+                {
+                    var table = dataSet.Tables[0];
+                    var grid = new GridViewerControl(table, old.Title) { Dock = DockStyle.Fill };
+                    // A grid on its own keeps its filter whatever its table is called - a renamed sheet, say.
+                    grid.ApplyRowFilter(old is GridViewerControl single
+                        ? single.RowFilter
+                        : old.TableFilters.GetValueOrDefault(table.TableName));
+                    viewer = grid;
+                }
+                else
+                {
+                    var dataSetViewer = new DataSetViewerControl(dataSet, old.Title) { Dock = DockStyle.Fill };
+                    dataSetViewer.ContinueFrom(old);
+                    viewer = dataSetViewer;
+                }
+
+                viewer.SetSource(path, stamp);
+                WireGridReload(page, viewer);
                 // After SetSource: the watch needs the file to check.
-                grid.WatchForNewData = old.WatchForNewData;
+                viewer.WatchForNewData = old.WatchForNewData;
 
                 page.Controls.Clear();
-                page.Controls.Add(grid);
-                old.Dispose();
-                page.ToolTipText = grid.TabToolTip;
+                page.Controls.Add((Control)viewer);
+                ((Control)old).Dispose();
+                page.ToolTipText = viewer.TabToolTip;
                 if (_documents.SelectedTab == page) ShowTitle();
             }
             catch (Exception ex)

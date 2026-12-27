@@ -30,7 +30,7 @@ namespace DBADashGUI.Grids
     /// Data bars added to the grid are remembered for the next result set with the same columns - see
     /// <see cref="GridDataBarMemory"/>.
     /// </summary>
-    public sealed class GridViewerControl : UserControl
+    public sealed class GridViewerControl : UserControl, IFileGridViewer
     {
         private readonly DBADashDataGridView _grid;
         private readonly DataTable _table;
@@ -45,6 +45,7 @@ namespace DBADashGUI.Grids
         private readonly ToolStripStatusLabel _pendingStatus = new();
         private DateTime? _lastRead;
         private ToolStripButton _fileTextButton;
+        private ToolStripSeparator _fileSeparator;
 
         /// <summary>The columns shown as JSON links: a json column from SSMS, or one whose values are all JSON.</summary>
         private readonly HashSet<string> _jsonColumns = new(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +149,7 @@ namespace DBADashGUI.Grids
         /// Raised when the grid's file should be read again - by the Reload button (<c>manual</c> is true), or when the
         /// Watch button is on and the file has changed (false).
         /// </summary>
-        public event Action<GridViewerControl, bool> ReloadRequested;
+        public event Action<IFileGridViewer, bool> ReloadRequested;
 
         /// <summary>Whether the file is checked every few seconds, and read again when it changes - the Watch button.</summary>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -163,6 +164,11 @@ namespace DBADashGUI.Grids
 
         /// <summary>The filter in force on the grid, so a grid read again from the file can show the same rows.</summary>
         public string RowFilter => _grid.RowFilter;
+
+        /// <inheritdoc/>
+        public IReadOnlyDictionary<string, string> TableFilters => string.IsNullOrEmpty(RowFilter)
+            ? new Dictionary<string, string>()
+            : new Dictionary<string, string> { [_table.TableName] = RowFilter };
 
         /// <summary>Applies a filter from <see cref="RowFilter"/> - ignored if it doesn't apply to the grid's columns.</summary>
         public void ApplyRowFilter(string filter)
@@ -184,6 +190,13 @@ namespace DBADashGUI.Grids
             _lastRead = DateTime.Now;
             ShowWatchStatus();
         }
+
+        /// <summary>
+        /// Takes Reload, Watch and View File Text off the toolbar, for a grid that is one table of a data set: the file is
+        /// the data set's, whose own toolbar has them, and here they would only ever be greyed out.
+        /// </summary>
+        internal void HideFileButtons() =>
+            _reloadButton.Visible = _watchButton.Visible = _fileTextButton.Visible = _fileSeparator.Visible = false;
 
         /// <summary>Says on the status bar whether the file is being watched, and when it was last read.</summary>
         private void ShowWatchStatus()
@@ -229,6 +242,9 @@ namespace DBADashGUI.Grids
             base.Dispose(disposing);
         }
 
+
+        /// <summary>The name of the table shown - a workbook's sheet, say.</summary>
+        public string TableName => _table.TableName;
 
         /// <summary>What the tab is called: the name the result set was opened with.</summary>
         public string Title { get; }
@@ -394,7 +410,8 @@ namespace DBADashGUI.Grids
                 ToolTipText = "View File Text - the file as it is, in the code viewer"
             };
             toolbar.Items.Add(_fileTextButton);
-            toolbar.Items.Add(new ToolStripSeparator());
+            _fileSeparator = new ToolStripSeparator();
+            toolbar.Items.Add(_fileSeparator);
             // The grid's own copy, export, transpose, Group By and filter actions - the same as its context menus.
             var items = _grid.CreateToolbarItems();
             _exportMenu = items.OfType<ToolStripDropDownButton>().FirstOrDefault(i => i.Text == "Export");

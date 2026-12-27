@@ -242,7 +242,7 @@ namespace DBADash.Viewers.GUI.Test
                 .Single(b => b.ToolTipText?.StartsWith("View File Text") == true);
             Assert.IsFalse(button.Available);
 
-            control.SourcePath = Path.Combine(_folder, "several.json");
+            control.SetSource(Path.Combine(_folder, "several.json"), (DateTime.UtcNow, 1));
             Assert.IsTrue(button.Available);
         }
 

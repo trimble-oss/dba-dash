@@ -43,7 +43,8 @@ namespace DBADashGUI.CustomReports
             ThrowIfCompoundFile(stream);
 
             using var workbook = new XLWorkbook(stream);
-            var dataSet = new DataSet();
+            // A table can't have its DataSet's name, so one no sheet can have: Excel doesn't allow brackets in them.
+            var dataSet = new DataSet("[Workbook]");
             foreach (var sheet in workbook.Worksheets.OrderBy(s => s.Position))
             {
                 if (ReadSheet(sheet) is { } table) dataSet.Tables.Add(table);
@@ -68,46 +69,48 @@ namespace DBADashGUI.CustomReports
         /// <summary>The sheet as a table named after it, or null if it's empty.</summary>
         private static DataTable ReadSheet(IXLWorksheet sheet)
         {
-            // Contents only: a sheet can have formatting far beyond its data.
-            var range = sheet.RangeUsed(XLCellsUsedOptions.Contents);
-            if (range is null) return null;
-
-            var firstColumn = range.RangeAddress.FirstAddress.ColumnNumber;
-            var columnCount = range.RangeAddress.LastAddress.ColumnNumber - firstColumn + 1;
-            var lastRow = range.RangeAddress.LastAddress.RowNumber;
-
-            object[] header = null;
-            var rows = new List<object[]>();
-            for (var rowNumber = range.RangeAddress.FirstAddress.RowNumber; rowNumber <= lastRow; rowNumber++)
+            // Only the cells in use, not the rectangle around them: a stray value in the last cell of a sheet makes that
+            // 17 billion.  And contents only, as a sheet can have formatting far beyond its data.
+            var cells = new SortedDictionary<int, List<(int Column, object Value)>>();
+            var columnNumbers = new SortedSet<int>();
+            foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.Contents))
             {
-                var values = new object[columnCount];
-                for (var i = 0; i < columnCount; i++) values[i] = CellValue(sheet.Cell(rowNumber, firstColumn + i));
+                if (CellValue(cell) is not { } value) continue;
 
-                if (values.All(v => v is null)) continue;
-                if (header is null) header = values;
-                else rows.Add(values);
+                var address = cell.Address;
+                if (!cells.TryGetValue(address.RowNumber, out var row)) cells.Add(address.RowNumber, row = []);
+                row.Add((address.ColumnNumber, value));
+                columnNumbers.Add(address.ColumnNumber);
             }
 
-            // Only formulas with nothing to show, or errors
-            if (header is null) return null;
+            // Nothing there, or only formulas with nothing to show and errors
+            if (cells.Count == 0) return null;
+
+            // Where each of the sheet's columns goes in a row here, leaving out the ones with nothing in them.
+            var positions = columnNumbers.Select((number, i) => (number, i)).ToDictionary(c => c.number, c => c.i);
+            var all = cells.Values.Select(row =>
+            {
+                var values = new object[positions.Count];
+                foreach (var (column, value) in row) values[positions[column]] = value;
+                return values;
+            }).ToList();
+            var header = all[0];
+            var rows = all.Skip(1).ToList();
 
             var table = new DataTable(sheet.Name);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var columns = new List<(int Index, Type Type)>();
-            for (var i = 0; i < columnCount; i++)
+            var types = new Type[positions.Count];
+            for (var i = 0; i < types.Length; i++)
             {
                 var index = i;
-                if (header[index] is null && rows.All(r => r[index] is null)) continue;
-
-                var type = ColumnType(rows.Select(r => r[index]).Where(v => v is not null));
-                table.Columns.Add(ColumnName(header[index], columns.Count + 1, names), type);
-                columns.Add((index, type));
+                types[i] = ColumnType(rows.Select(r => r[index]).Where(v => v is not null));
+                table.Columns.Add(ColumnName(header[i], i + 1, names), types[i]);
             }
 
             table.BeginLoadData();
             foreach (var row in rows)
             {
-                table.Rows.Add(columns.Select(c => ConvertTo(row[c.Index], c.Type)).ToArray());
+                table.Rows.Add(row.Select((value, i) => ConvertTo(value, types[i])).ToArray());
             }
             table.EndLoadData();
             return table;
