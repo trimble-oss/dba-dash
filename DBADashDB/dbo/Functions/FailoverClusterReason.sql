@@ -23,6 +23,11 @@ AS
 								cluster only logged failed disks in another role.
 		Cluster service failed	The cluster service on the previous node shut down after an unexpected problem, or terminated unexpectedly (it crashed or was
 								killed).  It's also logged as terminated when it stops as it lost quorum, so that comes first.
+		SQL Server patched		A SQL Server update was installed on the new node since the instance last started there (up to a day before), so this start is what
+								applied it: updated where it was, or moved to a node that had been updated.  Any of the failures above come first, and for a move so
+								does SQL Server failure.  Setup can look like one when it stops the instance where it is.
+								The update could be for another instance on the node, as the event doesn't say.  The version is only collected every hour, so the
+								cause isn't held back for it.  If it's collected and hasn't changed, the cause changes to what it would be without the update.
 		SQL Server failure		The cluster found that SQL Server had failed.  It can't tell a crash from the service being stopped outside the cluster.
 		Server crash			The previous node stopped without shutting down: a crash, loss of power or a reset.  Windows logs that when it next starts.
 		Moved					The cluster logged that the role was moved from the previous node to the new one, and there was no failure.  A role that's
@@ -61,6 +66,8 @@ SELECT	C.Cause,
 													ELSE ' was shut down or restarted' END,
 											CASE WHEN SD.Component = N'Windows Update' THEN ': ' ELSE '.  Updates installed: ' END + KB.KBs
 											)
+			WHEN 'SQL Server patched' THEN CASE WHEN @NewNode = @PreviousNode THEN CONCAT('The instance was stopped on ',@NewNode,' to install a SQL Server update: ',PU.Updates)
+												ELSE CONCAT('Moved from ',@PreviousNode,' to ',@NewNode,' after a SQL Server update was installed on ',@NewNode,': ',PU.Updates) END
 			WHEN 'Moved' THEN CONCAT('Moved from ',@PreviousNode,' to ',@NewNode)
 			WHEN 'No failure' THEN CONCAT('Stopped without a failure being detected',CASE WHEN H.State = N'error' THEN '.  Health check error: ' + H.Component END) /* Warnings are common, and not why it stopped */
 			WHEN 'Node down' THEN CONCAT(@PreviousNode,' was down or lost contact with the cluster')
@@ -314,6 +321,55 @@ OUTER APPLY(SELECT STUFF((	SELECT N', ' + K.KB
 							ORDER BY K.KB
 							FOR XML PATH(''),TYPE).value('.','NVARCHAR(MAX)'),1,2,N'') AS KBs
 			) KB
+/* SQL Server updates installed on the new node since the instance last started there.  All by the clock of the new node */
+OUTER APPLY(SELECT TOP(1) ISNULL(H.sqlserver_start_time_utc,H.ChangedBefore) AS LastStart
+			FROM dbo.FailoverClusterHistory H
+			WHERE H.InstanceID = @InstanceID
+			AND H.NewNode = @NewNode
+			AND H.ChangedBefore < @ChangedBefore
+			ORDER BY H.ChangedBefore DESC
+			) LS
+CROSS APPLY(SELECT	MAX(E.EventTime) AS LastUpdate,
+					STUFF((	SELECT N', ' + K.KB
+							FROM dbo.FailoverClusterEvents U
+							CROSS APPLY(SELECT PATINDEX(N'%KB[0-9][0-9][0-9][0-9][0-9][0-9]%',U.Message) AS Position) KP
+							CROSS APPLY(SELECT CASE WHEN KP.Position > 0 THEN SUBSTRING(U.Message,KP.Position,1 + PATINDEX(N'%[^0-9]%',SUBSTRING(U.Message,KP.Position + 2,10) + N' ')) ELSE U.Message END AS KB) K
+							WHERE U.InstanceID = @InstanceID
+							AND U.EventTime >= DATEADD(hh,-24,@ChangedAfter)
+							AND (U.EventTime > LS.LastStart OR LS.LastStart IS NULL)
+							AND U.EventTime <= ISNULL(DATEADD(s,2,@StartTime),@ChangedBefore)
+							AND U.EventName = N'Application log'
+							AND U.NodeName = @NewNode
+							AND U.EventID = 1022
+							GROUP BY K.KB
+							ORDER BY K.KB
+							FOR XML PATH(''),TYPE).value('.','NVARCHAR(MAX)'),1,2,N'') AS Updates
+			FROM dbo.FailoverClusterEvents E
+			WHERE E.InstanceID = @InstanceID
+			AND E.EventTime >= DATEADD(hh,-24,@ChangedAfter)
+			AND (E.EventTime > LS.LastStart OR LS.LastStart IS NULL)
+			AND E.EventTime <= ISNULL(DATEADD(s,2,@StartTime),@ChangedBefore)
+			AND E.EventName = N'Application log'
+			AND E.NodeName = @NewNode
+			AND E.EventID = 1022
+			) PU
+/* The version has been collected since, and it's the same: an update was for another instance, or the instance had already been running with it on another node.
+   A change after another failover soon after could be from this one, so it counts */
+CROSS APPLY(SELECT CASE WHEN EXISTS(SELECT 1
+									FROM dbo.CollectionDates CD
+									WHERE CD.InstanceID = @InstanceID
+									AND CD.Reference = 'ServerProperties'
+									AND CD.SnapshotDate >= @ChangedBefore
+									)
+						AND NOT EXISTS(	SELECT 1
+										FROM dbo.SQLPatchingHistory PH
+										WHERE PH.InstanceID = @InstanceID
+										AND PH.ChangedDate >= DATEADD(mi,-2,@ChangedAfter) /* Setup can restart it twice */
+										AND PH.ChangedDate <= DATEADD(d,1,@ChangedBefore)
+										AND PH.OldVersion <> PH.NewVersion
+										)
+					THEN 1 ELSE 0 END AS IsSameVersion
+			) SV
 /*
 	A crash is logged when Windows next starts, which can be a lot later.  It's the crash that caused this change if it's logged as the previous node first starts
 	after it.  Otherwise up to the next change, or 7 days.  Not once the node has recovered, as a crash after that is another outage: it was back up in the
@@ -440,4 +496,12 @@ CROSS APPLY(SELECT CASE	/* Restarted after the role was moved: anything it logge
 						WHEN S.NodeDownTime IS NOT NULL OR N.DownCount > 0 THEN 'Node down'
 						WHEN M.EventCount > 0 THEN 'Not logged'
 						END AS Cause
+			) BC
+CROSS APPLY(SELECT CASE	WHEN PU.Updates IS NOT NULL
+						AND SV.IsSameVersion = 0
+						AND (	(@NewNode <> @PreviousNode AND BC.Cause IN('Moved','No failure'))
+								/* Installed since it was last seen running, so it had been stopped for it */
+								OR (@NewNode = @PreviousNode AND PU.LastUpdate >= DATEADD(mi,-2,@ChangedAfter) AND (BC.Cause IN('SQL Server failure','No failure','Not logged') OR BC.Cause IS NULL))
+								) THEN 'SQL Server patched'
+						ELSE BC.Cause END AS Cause
 			) C

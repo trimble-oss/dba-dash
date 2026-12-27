@@ -245,6 +245,27 @@ BEGIN
 	PRINT 'Skipping OfflineInstances (Ran withing last 24hrs)'
 END
 
+/* Remove old restarts and failovers, with their events.  Run once per day */
+UPDATE dbo.Settings
+	SET SettingValue = GETUTCDATE()
+WHERE SettingName = 'PurgeRestartHistory_StartDate'
+AND SettingValue < DATEADD(d,-1,GETUTCDATE())
+
+IF @@ROWCOUNT =1 OR @Force=1
+BEGIN
+	PRINT 'Cleanup RestartHistory'
+
+	EXEC dbo.PurgeRestartHistory
+
+	UPDATE dbo.Settings
+		SET SettingValue = GETUTCDATE()
+	WHERE SettingName = 'PurgeRestartHistory_CompletedDate'
+END
+ELSE
+BEGIN
+	PRINT 'Skipping RestartHistory (Ran within last 24hrs)'
+END
+
 /* Remove old ad-hoc XE traces.  Run once per day */
 UPDATE dbo.Settings
 	SET SettingValue = GETUTCDATE()

@@ -75,6 +75,8 @@ FROM (VALUES('PurgeCollectionErrorLog_StartDate'),
 			('PurgeClosedAlerts_CompletedDate'),
 			('PurgeOfflineInstances_StartDate'),
 			('PurgeOfflineInstances_CompletedDate'),
+			('PurgeRestartHistory_StartDate'),
+			('PurgeRestartHistory_CompletedDate'),
 			('PurgeXETrace_StartDate'),
 			('PurgeXETrace_CompletedDate')
 	  ) T(SettingName)

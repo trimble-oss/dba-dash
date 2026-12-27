@@ -6,50 +6,17 @@ CREATE PROC dbo.FailoverClusterEvents_Get(
 )
 AS
 /*
-	Events collected around a failover or restart of failover cluster instances, from the cluster's diagnostics log and the System and cluster Operational logs of the nodes.
+	Events collected around a failover or restart of failover cluster instances, from the cluster's diagnostics log and the System, Application and cluster Operational logs of the nodes.
 	Dates are UTC.
 */
 SET NOCOUNT ON
 
-/* When Windows next started on the previous node.  NULL if it hasn't */
-DECLARE @NextStart DATETIME2(3)
-SELECT @NextStart = MIN(E.EventTime)
-FROM dbo.FailoverClusterEvents E
-JOIN @InstanceIDs T ON T.ID = E.InstanceID
-WHERE E.EventTime > @ChangedAfter
-AND E.EventTime <= DATEADD(d,7,@ChangedBefore)
-AND E.EventName = N'System log'
-AND E.NodeName = @PreviousNode
-AND E.EventID = 6005
-AND E.Component = N'EventLog'
-
-/* When the previous node was seen to have recovered: back up in the cluster, or running the instance */
-DECLARE @RecoveredBy DATETIME2(3)
-SELECT @RecoveredBy = MIN(R.ChangedBefore)
-FROM (	SELECT NH.ChangedBefore
-		FROM dbo.FailoverClusterNodeHistory NH
-		JOIN @InstanceIDs T ON T.ID = NH.InstanceID
-		WHERE NH.NodeName = @PreviousNode
-		AND NH.NewStatus IN(0,2)
-		AND NH.PreviousStatus NOT IN(0,2)
-		AND NH.ChangedBefore > @ChangedBefore
-		UNION ALL
-		SELECT H.ChangedBefore
-		FROM dbo.FailoverClusterHistory H
-		JOIN @InstanceIDs T ON T.ID = H.InstanceID
-		WHERE H.NewNode = @PreviousNode
-		AND H.ChangedBefore >= @ChangedBefore
-		) R
-
-/* A crash of the previous node is logged when Windows next starts: up to then, or until it recovered, as dbo.FailoverClusterReason counts it */
-DECLARE @CrashBy DATETIME2(3)
-SELECT @CrashBy = MIN(X.CrashBy)
-FROM (VALUES(DATEADD(d,7,@ChangedBefore)),(DATEADD(mi,5,@NextStart)),(DATEADD(mi,5,@RecoveredBy))) X(CrashBy)
-
-/* Updates can be logged as installed for a few minutes after Windows starts, which could be days later */
-DECLARE @UpdatesBy DATETIME2(3)
-SELECT @UpdatesBy = MAX(X.UpdatesBy)
-FROM (VALUES(DATEADD(hh,2,@ChangedBefore)),(DATEADD(mi,15,@NextStart))) X(UpdatesBy)
+/* A crash of the previous node and updates can be logged a lot later */
+DECLARE @CrashBy DATETIME2(3),@UpdatesBy DATETIME2(3)
+SELECT	@CrashBy = MAX(W.CrashBy),
+		@UpdatesBy = MAX(W.UpdatesBy)
+FROM @InstanceIDs T
+CROSS APPLY dbo.FailoverClusterEventWindow(T.ID,@PreviousNode,@ChangedAfter,@ChangedBefore) W
 
 SELECT	E.InstanceID,
 		I.InstanceDisplayName,
@@ -80,5 +47,11 @@ WHERE (	(@ChangedAfter IS NULL OR E.EventTime >= DATEADD(mi,-5,@ChangedAfter))
 		AND E.NodeName = @PreviousNode
 		AND E.EventTime >= DATEADD(hh,-25,@ChangedAfter)
 		AND E.EventTime <= @UpdatesBy
+		)
+	/* SQL Server updates, on either node */
+	OR (	E.EventName = N'Application log'
+		AND E.EventID = 1022
+		AND E.EventTime >= DATEADD(hh,-25,@ChangedAfter)
+		AND E.EventTime <= DATEADD(mi,2,@ChangedBefore)
 		)
 ORDER BY E.EventTime,I.InstanceDisplayName

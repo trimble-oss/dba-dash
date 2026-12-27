@@ -1,0 +1,10 @@
+CREATE TYPE dbo.RestartEvents AS TABLE(
+	EventTime DATETIME2(3) NOT NULL,
+	EventHash BINARY(32) NOT NULL,
+	EventName NVARCHAR(60) NOT NULL,
+	Component NVARCHAR(60) NULL,
+	EventID INT NULL,
+	State NVARCHAR(60) NULL,
+	Message NVARCHAR(4000) NULL,
+	PRIMARY KEY(EventTime,EventHash)
+)

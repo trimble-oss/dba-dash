@@ -1163,9 +1163,17 @@
     <Build Include="dbo\Stored Procedures\FailoverClusterReport_Get.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterNodeHistory_Get.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterHistory_Get.sql" />
+    <Build Include="dbo\Tables\InstanceRestarts.sql" />
+    <Build Include="dbo\Tables\RestartEvents.sql" />
+    <Build Include="dbo\User Defined Types\RestartEvents.sql" />
+    <Build Include="dbo\Functions\RestartReason.sql" />
+    <Build Include="dbo\Stored Procedures\InstanceRestarts_Get.sql" />
+    <Build Include="dbo\Stored Procedures\RestartEvents_Get.sql" />
+    <Build Include="dbo\Stored Procedures\RestartEvents_Upd.sql" />
     <Build Include="dbo\Tables\FailoverClusterEvents.sql" />
     <Build Include="dbo\User Defined Types\FailoverClusterEvents.sql" />
     <Build Include="dbo\Functions\FailoverClusterReason.sql" />
+    <Build Include="dbo\Functions\FailoverClusterEventWindow.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterEvents_Upd.sql" />
     <Build Include="dbo\Stored Procedures\FailoverClusterEvents_Get.sql" />
     <Build Include="Alert\Procedures\FCIFailoverAlert_Upd.sql" />
@@ -1261,7 +1269,9 @@
     <Build Include="dbo\Tables\ErrorMessage.sql" />
     <Build Include="dbo\Stored Procedures\OfflineInstances_Get.sql" />
     <Build Include="dbo\Stored Procedures\OfflineInstanceTimeline_Get.sql" />
+    <Build Include="dbo\Stored Procedures\OfflineInstancesReport_Get.sql" />
     <Build Include="dbo\Stored Procedures\PurgeOfflineInstances.sql" />
+    <Build Include="dbo\Stored Procedures\PurgeRestartHistory.sql" />
     <Build Include="Alert\Procedures\OfflineAlert_Upd.sql" />
     <Build Include="Alert\Procedures\RestartAlert_Upd.sql" />
     <Build Include="Alert\Procedures\BackupAlert_Upd.sql" />

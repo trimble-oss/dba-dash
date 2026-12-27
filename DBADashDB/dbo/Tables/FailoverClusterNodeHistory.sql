@@ -1,6 +1,6 @@
 /*
 	Changes to the status of failover cluster nodes, and nodes added or removed, from comparing FailoverCluster snapshots - see
-	dbo.FailoverCluster_Upd.  Nodes found in the first collection of an instance aren't recorded as added.  Few rows, so it isn't purged.
+	dbo.FailoverCluster_Upd.  Nodes found in the first collection of an instance aren't recorded as added.  Purged by dbo.PurgeRestartHistory.
 */
 CREATE TABLE dbo.FailoverClusterNodeHistory(
 	InstanceID INT NOT NULL,

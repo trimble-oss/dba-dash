@@ -24,7 +24,12 @@ namespace DBADash.Test
             Assert.IsTrue(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "disk", 157, Start, 10, "Disk 1 has been surprise removed."));
             Assert.IsTrue(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "iScsiPrt", 20, Start, 11, "Connection to the target was lost."));
             Assert.IsFalse(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "disk", 20, Start, 12, "Another of disk's events"));
+            const string application = FailoverClusterNodeEventCollector.ApplicationEventName;
+            Assert.IsFalse(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "MsiInstaller", 1022, Start, 13, "Update", application, properties: ["SQL Server 2025 Database Engine Shared", "GDR 1165 (KB5136058)"]));
+            Assert.IsFalse(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "Other", 1022, Start, 14, "Update", application, properties: ["SQL Server 2025 Database Engine Services", "GDR 1165 (KB5136058)"]));
             Assert.AreEqual(5, dt.Rows.Count);
+            Assert.IsTrue(FailoverClusterNodeEventCollector.AddEvent(dt, "SQLN1", "MsiInstaller", 1022, Start, 15, "Update", application, properties: ["SQL Server 2025 Database Engine Services", "GDR 1165 (KB5136058)"]));
+            Assert.AreEqual("GDR 1165 (KB5136058)", dt.Rows[5]["Message"]);
             Assert.AreEqual("disk", dt.Rows[3]["Component"]);
             Assert.AreEqual("Quorum was lost", dt.Rows[0]["Message"]);
             Assert.AreEqual("FailoverClustering", dt.Rows[0]["Component"]);

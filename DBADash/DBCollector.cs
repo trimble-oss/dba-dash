@@ -1,5 +1,6 @@
 ﻿using DBADash.AvailabilityGroups;
 using DBADash.Deadlocks;
+using DBADash.EventLogs;
 using DBADash.FailoverClusters;
 using DBADash.SlowQueries;
 using DBADash.InstanceMetadata;
@@ -106,7 +107,8 @@ namespace DBADash
         IndexDefinitions,
         IndexUsage,
         FailoverCluster,
-        FailoverClusterNodeEvents
+        FailoverClusterNodeEvents,
+        RestartEvents
     }
 
     public enum HostPlatform
@@ -208,6 +210,9 @@ namespace DBADash
 
         /// <summary>The nodes this run has finished reading the System log of.  Held until written too.</summary>
         private List<(string Node, long StartTicks, DateTime? ReadAgain)> pendingFailoverClusterNodes = new();
+
+        /// <summary>The server this run has finished reading the event logs of, for why SQL Server restarted.  Held until written too.</summary>
+        private (string Computer, long StartTicks, DateTime? ReadAgain)? pendingRestartEvents;
 
         /// <summary>
         /// This run's query stats result, kept for the text collection that follows it: the statements it
@@ -1205,6 +1210,13 @@ namespace DBADash
                 // Reads the event logs of the Windows cluster nodes - with the event log API, or WMI if that fails.  Not where the connection is set not to use WMI.
                 return !noWMI && OperatingSystem.IsWindows() && platform == HostPlatform.Windows && IsFailoverClusterInstance;
             }
+            else if (collectionType == CollectionType.RestartEvents)
+            {
+                // Reads the event logs of the server - with the event log API, or WMI if that fails.  Not where the connection is set not to use WMI.
+                // Failover cluster instances have FailoverClusterNodeEvents.  A contained availability group moves between instances.
+                return !noWMI && OperatingSystem.IsWindows() && platform == HostPlatform.Windows && !IsClustered && !IsContainedAG
+                       && engineEdition != DatabaseEngineEdition.SqlManagedInstance && SQLVersion?.Major >= 10;
+            }
             else if (collectionType == CollectionType.FailoverCluster)
             {
                 return IsFailoverClusterInstance;
@@ -1818,6 +1830,11 @@ OPTION(RECOMPILE)");
                 }
             }
             pendingFailoverClusterNodes = new();
+            if (includeAGHealthEvents && pendingRestartEvents is { } restart)
+            {
+                RestartEventCollector.MarkComplete(ConnectionID, restart.Computer, restart.StartTicks, restart.ReadAgain);
+            }
+            pendingRestartEvents = null;
             if (pendingSlowQueryCursor == null) return;
             var (key, state) = pendingSlowQueryCursor.Value;
             SlowQueryCursorStore.Commit(key, state);
@@ -2140,6 +2157,10 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             else if (collectionType == CollectionType.FailoverClusterNodeEvents)
             {
                 await CollectFailoverClusterNodeEventsAsync();
+            }
+            else if (collectionType == CollectionType.RestartEvents)
+            {
+                await CollectRestartEventsAsync();
             }
             else if (collectionType == CollectionType.SecurityConfig)
             {
@@ -2657,6 +2678,28 @@ OPTION(RECOMPILE)"); // Plan caching is not beneficial.  RECOMPILE hint to avoid
             foreach (var (node, reason) in result.ReadWithWMI)
             {
                 Log.Information("The event log of cluster node {Node} for {Instance} was read over WMI, as the event log API couldn't connect: {Reason}", node, instanceName, reason.Message);
+            }
+        }
+
+        /// <summary>
+        /// Why SQL Server last restarted, from the event logs of its server - see <see cref="RestartEventCollector"/>.
+        /// The table is added either way, so that the collection isn't reported as overdue.
+        /// </summary>
+        private async Task CollectRestartEventsAsync()
+        {
+            var result = await RestartEventCollector.CollectAsync(ConnectionString, ConnectionID, computerName, CollectionType.RestartEvents.GetCommandTimeout(), CancellationToken.None);
+            AddDT(result.Events);
+            pendingRestartEvents = result.Completed;
+            if (result.WmiReason != null)
+            {
+                Log.Information("The event logs of {Computer} for {Instance} were read over WMI, as the event log API couldn't connect: {Reason}", computerName, instanceName, result.WmiReason.Message);
+            }
+            if (result.Error == null) return;
+            Log.Warning(result.Error, "Error reading the event logs of {Computer} for {Instance}", computerName, instanceName);
+            // Once for each restart, as it's retried
+            if (result.IsFirstError)
+            {
+                LogDBError(CollectionType.RestartEvents.ToString(), $"Error reading the event logs of {computerName}, which have the cause of the last restart.  It will be retried for a day.  The service account needs to be able to read the System and Application event logs (e.g. Event Log Readers), or use WMI: {result.Error}", "Collect[Warning]");
             }
         }
 

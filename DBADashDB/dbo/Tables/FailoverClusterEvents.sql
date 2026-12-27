@@ -5,7 +5,7 @@
 		The Windows System log of each node (System log): network, quorum, storage and server failures.
 		The failover cluster Operational log of each node (Operational log): changes to the cluster around the stop, e.g. a role moved.
 	See dbo.FailoverClusterReason for how they give the reason.
-	Only events around each start are collected - tens of rows - so it isn't purged.
+	Only events around each start are collected - tens of rows.  Kept for as long as the restart - see dbo.PurgeRestartHistory.
 */
 CREATE TABLE dbo.FailoverClusterEvents(
 	InstanceID INT NOT NULL,

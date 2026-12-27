@@ -13,7 +13,8 @@
     [softnuma_configuration] INT      NULL,
     [sql_memory_model]       INT      NULL,
     [sqlserver_start_time]   DATETIME NULL,
-    [UTCOffset]              INT      NULL);
+    [UTCOffset]              INT      NULL,
+    [sqlserver_start_time_utc] DATETIME2(0) NULL); /* NULL from an older agent */
 
 
 
