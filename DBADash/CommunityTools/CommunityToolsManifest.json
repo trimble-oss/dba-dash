@@ -173,7 +173,7 @@
       "DisplayName": "Ola Hallengren's SQL Server Maintenance Solution",
       "Author": "Ola Hallengren",
       "Repository": "olahallengren/sql-server-maintenance-solution",
-      "Ref": "c16507c0577a79b5e0b41adbfa2ea7fd3db922bb",
+      "Ref": "014ba36f04a08362811be9fd81e95a70cd06239f",
       "LatestRef": "branch:main",
       "License": "MIT",
       "LicenseUrl": "https://github.com/olahallengren/sql-server-maintenance-solution/blob/main/LICENSE",
@@ -183,36 +183,36 @@
       "GuardCustomizations": true,
       "SetupFiles": [
         { "Path": "CommandLog.sql", "Table": "CommandLog", "Columns": [ "ID", "DatabaseName", "SchemaName", "ObjectName", "ObjectType", "IndexName", "IndexType", "StatisticsName", "PartitionNumber", "ExtendedInfo", "Command", "CommandType", "StartTime", "EndTime", "ErrorNumber", "ErrorMessage" ], "Sha256": "7a508fa7ed562ec5ee09d4f587f7f2a87f7a4eb3c57450602ee99cdeb4e18b31" },
-        { "Path": "Queue.sql", "Table": "Queue", "Columns": [ "QueueID", "SchemaName", "ObjectName", "Parameters", "QueueStartTime", "SessionID", "RequestID", "RequestStartTime" ], "Sha256": "c30c3b986cc53efe75420e073af5ae9f0830c8f5b0dd1989649e249533588308" },
-        { "Path": "QueueDatabase.sql", "Table": "QueueDatabase", "Columns": [ "QueueID", "DatabaseName", "DatabaseOrder", "DatabaseStartTime", "DatabaseEndTime", "SessionID", "RequestID", "RequestStartTime" ], "Sha256": "8e61a33a6b6755ceae483968d8dedea87da3f82534dc37fba4786e9fbe9c1ec9" }
+        { "Path": "Queue.sql", "Table": "Queue", "Columns": [ "QueueID", "SchemaName", "ObjectName", "Parameters", "QueueStartTime", "SessionID", "RequestID", "RequestStartTime" ], "Sha256": "0f24b7e5c119fc76ed18dbcac683e9299ca7020ed0da489d157d6586a39b5c19" },
+        { "Path": "QueueDatabase.sql", "Table": "QueueDatabase", "Columns": [ "QueueID", "DatabaseName", "DatabaseOrder", "DatabaseStartTime", "DatabaseEndTime", "SessionID", "RequestID", "RequestStartTime" ], "Sha256": "d4a1512cefdc795ceb4d7ecfe9f7ce3f2442119c9a42c673bd73c869eebcdbf8" }
       ],
       "Tools": [
         {
           "Name": "CommandExecute",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
-          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "10b91320ff627b01c4e2192168f6fcdfd16dc3c5d897de04d674045428e752bd" } ]
+          "Files": [ { "Path": "CommandExecute.sql", "Version": "2026-12-27 22:22:15", "VersionDate": "20261227222215", "Sha256": "be9d58ca764159408d1434b6ace2e348a49f03bfd044e7a715620e62cb83ce4d" } ]
         },
         {
           "Name": "DatabaseBackup",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "91132c4fabd5fdc009eae597a26900cec6d930510bf7143924aec7357a52ddb2" } ]
+          "Files": [ { "Path": "DatabaseBackup.sql", "Version": "2026-12-27 22:22:15", "VersionDate": "20261227222215", "Sha256": "34ff85ae49c262de2b01b50d6aa1a0ef806176c41c308ab9dc6080b25ca17a54" } ]
         },
         {
           "Name": "DatabaseIntegrityCheck",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "2bf04a077793302eee8bb12421effe3ece6949c39b31d83ac3d7dfa1ce878c65" } ]
+          "Files": [ { "Path": "DatabaseIntegrityCheck.sql", "Version": "2026-12-27 22:22:15", "VersionDate": "20261227222215", "Sha256": "25d915fc366d96fab483132babfc4953b1998b706254380140b43df39d05e3e2" } ]
         },
         {
           "Name": "IndexOptimize",
           "MinMajorVersion": 14,
           "AzureSqlDb": false,
           "Requires": [ "CommandExecute" ],
-          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-12-20 19:06:03", "VersionDate": "20261220190603", "Sha256": "dfff66f7f8360cae068828dcb64a72d6286a4ab8f93a03df17473c50f94158a2" } ]
+          "Files": [ { "Path": "IndexOptimize.sql", "Version": "2026-12-27 22:22:15", "VersionDate": "20261227222215", "Sha256": "ea7a002cce380cfb2539ce442b23293975614fbfb6275cdc4f71f12942a74251" } ]
         }
       ]
     }
