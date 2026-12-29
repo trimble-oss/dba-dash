@@ -104,6 +104,12 @@ namespace DBADashGUI
                                      txtWritesTo.Text.Length > 0 ||
                                      txtCPUFrom.Text.Length > 0 ||
                                      txtCPUTo.Text.Length > 0 ||
+                                     txtContextInfo.Text.Length > 0 ||
+                                     txtExcludeContextInfo.Text.Length > 0 ||
+                                     txtWorkloadGroup.Text.Length > 0 ||
+                                     txtExcludeWorkloadGroup.Text.Length > 0 ||
+                                     txtResourcePool.Text.Length > 0 ||
+                                     txtExcludeResourcePool.Text.Length > 0 ||
                                      FromLocal != DateTime.MinValue ||
                                      ToLocal != DateTime.MaxValue ||
                                      sqlbatchcompletedToolStripMenuItem.Checked !=
@@ -185,6 +191,10 @@ namespace DBADashGUI
             txtWritesTo.Text = "";
             txtContextInfo.Text = "";
             txtExcludeContextInfo.Text = "";
+            txtWorkloadGroup.Text = "";
+            txtExcludeWorkloadGroup.Text = "";
+            txtResourcePool.Text = "";
+            txtExcludeResourcePool.Text = "";
             rpccompletedToolStripMenuItem.Checked = false;
             sqlbatchcompletedToolStripMenuItem.Checked = false;
             ResetTime();
@@ -332,7 +342,7 @@ namespace DBADashGUI
                 cmd.Parameters.AddStringIfNotNullOrEmpty("WorkloadGroup", txtWorkloadGroup.Text);
                 cmd.Parameters.AddStringIfNotNullOrEmpty("ResourcePool", txtResourcePool.Text);
                 cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeWorkloadGroup", txtExcludeWorkloadGroup.Text);
-                cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeResourcePool", txtResourcePool.Text);
+                cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeResourcePool", txtExcludeResourcePool.Text);
                 var top = Convert.ToInt32(tsTop.Tag);
                 cmd.Parameters.AddWithValue("Top", top);
                 cmd.Parameters.AddWithValue("ShowHidden", InstanceIDs.Count == 1 || Common.ShowHidden);
@@ -878,7 +888,7 @@ namespace DBADashGUI
                 cmd.Parameters.AddStringIfNotNullOrEmpty("WorkloadGroup", workloadGroup);
                 cmd.Parameters.AddStringIfNotNullOrEmpty("ResourcePool", resourcePool);
                 cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeWorkloadGroup", txtExcludeWorkloadGroup.Text);
-                cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeResourcePool", txtResourcePool.Text);
+                cmd.Parameters.AddStringIfNotNullOrEmpty("ExcludeResourcePool", txtExcludeResourcePool.Text);
                 var dt = new DataTable();
                 da.Fill(dt);
                 Common.ReplaceBinaryContextInfoColumn(ref dt);
