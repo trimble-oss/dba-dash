@@ -2447,8 +2447,7 @@ namespace DBADashGUI.Performance
             }
             else if (recursive)
             {
-                dgv.SetFilter(
-                    $"(blocking_session_id = {sessionID} OR BlockingHierarchy LIKE '{sessionID} \\%' OR BlockingHierarchy LIKE '%\\ {sessionID}' OR BlockingHierarchy LIKE '%\\ {sessionID} \\%')");
+                dgv.SetFilter(SessionDetails.BlockedByFilter(sessionID));
                 tsBlockingFilter.Text = $"Blocking : Blocked By {sessionID} (Recursive)";
             }
             else
@@ -2470,30 +2469,11 @@ namespace DBADashGUI.Performance
         /// </summary>
         public void ShowBlockingChain(short sessionID, string blockingHierarchy)
         {
-            var ids = ParseBlockingHierarchy(blockingHierarchy);
-            ids.Add(sessionID);
             tsGroupByFilter.Visible = false;
-            dgv.SetFilter("session_id IN (" + string.Join(",", ids.Distinct()) + ")");
+            dgv.SetFilter(SessionDetails.BlockingChainFilter(sessionID, blockingHierarchy));
             tsBlockingFilter.Text = $"Blocking : Chain for {sessionID}";
             tsBack.Enabled = true;
             tsBlockingFilter.Font = new Font(tsBlockingFilter.Font, FontStyle.Bold);
-        }
-
-        /// <summary>Extract the session IDs from a BlockingHierarchy value (e.g. "72 \ 60 \ 53").</summary>
-        private static List<int> ParseBlockingHierarchy(string blockingHierarchy)
-        {
-            var ids = new List<int>();
-            if (string.IsNullOrWhiteSpace(blockingHierarchy)) return ids;
-            // BlockingHierarchy is formatted as "123 \ 456 \ 789"; split on spaces and let the
-            // int.TryParse below discard the "\" separators.
-            foreach (var part in blockingHierarchy.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (int.TryParse(part, out var id))
-                {
-                    ids.Add(id);
-                }
-            }
-            return ids;
         }
 
         /// <summary>Remove blocking filter applied to grid with showBlocking()</summary>

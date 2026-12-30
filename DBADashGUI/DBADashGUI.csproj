@@ -192,7 +192,6 @@
       <SubType>UserControl</SubType>
     </Compile>
     <EmbeddedResource Include="SQL\CorruptionInfo.sql" />
-    <EmbeddedResource Include="SQL\DecipherWaitResourceUserScript.sql" />
     <EmbeddedResource Include="SQL\FindPlan.sql" />
   </ItemGroup>
   <ItemGroup>

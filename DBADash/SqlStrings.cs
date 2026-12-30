@@ -18,6 +18,11 @@ namespace DBADash
             return Utility.GetResourceString(resourcePath);
         }
 
+        /// <summary>A script to run by hand that finds what a wait resource is.  It uses DBCC PAGE, which the service doesn't</summary>
+        public static string GetDecipherWaitResource(string waitResource, string instance) => GetSqlString("DecipherWaitResourceUserScript")
+            .Replace("{wait_resource}", waitResource.Replace("'", "''"))
+            .Replace("{instance_name}", instance.Replace("*", "+")); // It is in a comment, which it could end
+
         public static string AgentJobs => GetSqlString("AgentJobs");
         public static string Alerts => GetSqlString("Alerts");
         public static string AvailabilityGroups => GetSqlString("AvailabilityGroups");
