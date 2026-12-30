@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DBA Dash</title>
+    <base href="/" />
+    <link rel="icon" href="favicon.ico" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <HeadOutlet @rendermode="mode" />
+</head>
+<body>
+    <Routes @rendermode="mode" />
+    <dialog id="components-reconnect-modal">
+        <p class="reconnecting">Connecting to the server again…</p>
+        <p class="reconnect-failed">The connection to the server was lost. <a href="">Reload the page</a></p>
+    </dialog>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+</html>
+
+@code {
+    // Rendered once connected, so the repository is only read once
+    private static readonly Microsoft.AspNetCore.Components.Web.InteractiveServerRenderMode mode = new(prerender: false);
+}

@@ -56,6 +56,9 @@ jobs:
       - name: Test
         run: dotnet test DBADash.Test/DBADash.Test.csproj --verbosity normal
 
+      - name: Test Web
+        run: dotnet test DBADashWeb.Test/DBADashWeb.Test.csproj --verbosity normal
+
       - name: Test Viewers
         run: dotnet test DBADash.Viewers.GUI.Test/DBADash.Viewers.GUI.Test.csproj --verbosity normal
 
@@ -97,7 +100,10 @@ jobs:
       # Tests that need a SQL instance (e.g. messaging permissions) - run against each SQL version and the binary collation.
       # With the connection string set they fail rather than being skipped if the instance isn't available.
       - name: Test against SQL ${{ matrix.sql-version }}
-        run: dotnet test DBADash.Test/DBADash.Test.csproj --filter "TestCategory=SqlServer" --verbosity normal
+        run: |
+          dotnet test DBADash.Test/DBADash.Test.csproj --filter "TestCategory=SqlServer" --verbosity normal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test DBADashWeb.Test/DBADashWeb.Test.csproj --filter "TestCategory=SqlServer" --verbosity normal
         env:
           DBADASH_TEST_SQL: "Data Source=localhost;UID=sa;pwd=dbatools.I0;Encrypt=True;TrustServerCertificate=True;"
 

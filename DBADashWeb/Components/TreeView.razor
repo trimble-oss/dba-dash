@@ -1,0 +1,53 @@
+@* One tab stop for the whole tree, moved through with the arrow keys, as in the Windows app *@
+<div class="tree" role="tree" aria-label="Instances" tabindex="0" aria-activedescendant="@(Selected == null ? null : RowId(Selected))"
+     @onkeydown="KeyDown">
+    @foreach (var node in Root.Shown())
+    {
+        <div @key="node" id="@RowId(node)" class="tree-row level-@Math.Min(node.Level, 9) @(node == Selected ? "selected" : null)" role="treeitem"
+             aria-level="@(node.Level + 1)" aria-selected="@(node == Selected ? "true" : "false")" aria-expanded="@(node.CanExpand ? (node.IsExpanded ? "true" : "false") : null)"
+             @onclick="() => OnSelect.InvokeAsync(node)" @ondblclick="() => OnToggle.InvokeAsync(node)">
+            @if (node.CanExpand)
+            {
+                <span class="expander @(node.IsExpanded ? "open" : null)" @onclick="() => OnToggle.InvokeAsync(node)" @onclick:stopPropagation @ondblclick:stopPropagation></span>
+            }
+            else
+            {
+                <span class="expander none"></span>
+            }
+            <Icon Kind="node.Kind" />
+            <span class="tree-text">@node.Text</span>
+            @if (node.Kind is NodeKind.Instance or NodeKind.AzureDatabase && node.Instances[0].PausedUntilUtc != null)
+            {
+                <span class="paused" title="Collections are paused">(paused)</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TreeNode Root { get; set; } = null!;
+    [Parameter] public TreeNode? Selected { get; set; }
+    [Parameter] public EventCallback<TreeNode> OnSelect { get; set; }
+    [Parameter] public EventCallback<TreeNode> OnToggle { get; set; }
+
+    public static string RowId(TreeNode node) => "tree/" + node.Path;
+
+    private async Task KeyDown(KeyboardEventArgs e)
+    {
+        var shown = Root.Shown().ToList();
+        var index = Selected == null ? 0 : Math.Max(0, shown.IndexOf(Selected));
+        var current = shown[index];
+        var next = e.Key switch
+        {
+            "ArrowDown" => shown[Math.Min(index + 1, shown.Count - 1)],
+            "ArrowUp" => shown[Math.Max(index - 1, 0)],
+            "Home" => shown[0],
+            "End" => shown[^1],
+            "ArrowRight" when current.IsExpanded && current.Children.Count > 0 => current.Children[0],
+            "ArrowLeft" when !current.IsExpanded && current.Parent != null => current.Parent,
+            _ => null
+        };
+        if (next != null && next != current) await OnSelect.InvokeAsync(next);
+        else if ((e.Key == "ArrowRight" && current.CanExpand && !current.IsExpanded) || (e.Key == "ArrowLeft" && current.IsExpanded)) await OnToggle.InvokeAsync(current);
+    }
+}

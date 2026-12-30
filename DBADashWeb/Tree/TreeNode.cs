@@ -1,0 +1,88 @@
+namespace DBADashWeb.Tree;
+
+public enum NodeKind { Root, InstanceFolder, Instance, AzureServer, AzureDatabase, ElasticPool, Configuration, Checks, HADR, Storage, Jobs, ElasticJobs, Tags, DatabasesFolder, SystemDatabases, Database }
+
+/// <summary>A row of dbo.Instances_Get: an instance, or an Azure SQL database.</summary>
+public sealed record InstanceRow(int InstanceID, string Instance, string DisplayName, bool IsAzure)
+{
+    public int? DatabaseID { get; init; }
+    public string? DatabaseName { get; init; }
+    public string? ElasticPool { get; init; }
+    public IReadOnlyList<string?> TagGroups { get; init; } = [];
+    public bool IsReadOnlyReplica { get; init; }
+    public bool HasMetadata { get; init; }
+    public bool HasResourceGovernor { get; init; }
+    public bool HasLatchStats { get; init; }
+    public bool HasSpinlockStats { get; init; }
+    public bool HasServiceBroker { get; init; }
+    public bool HasFailoverCluster { get; init; }
+    public bool HasElasticJobs { get; init; }
+    public DateTime? PausedUntilUtc { get; init; }
+
+    public static InstanceRow From(System.Data.DataRow row)
+    {
+        bool Flag(string column) => row[column] is true;
+        var azure = Flag("IsAzure");
+        return new InstanceRow((int)row["InstanceID"], (string)row["Instance"], (string)row["InstanceDisplayName"], azure)
+        {
+            DatabaseID = row["AzureDatabaseID"] as int?,
+            DatabaseName = row["AzureDBName"] as string,
+            ElasticPool = row["elastic_pool_name"] as string,
+            TagGroups = [row["TagGroup"] as string, row["TagGroup2"] as string, row["TagGroup3"] as string],
+            IsReadOnlyReplica = azure && Flag("IsReadOnlyReplica"),
+            HasMetadata = Flag("HasInstanceMetadata"),
+            HasResourceGovernor = Flag("HasResourceGovernorWorkloadGroups"),
+            HasLatchStats = Flag("HasLatchStats"),
+            HasSpinlockStats = Flag("HasSpinlockStats"),
+            HasServiceBroker = Flag("HasServiceBroker"),
+            HasFailoverCluster = Flag("HasFailoverCluster"),
+            HasElasticJobs = Flag("HasElasticJobs"),
+            PausedUntilUtc = row["CollectionsPausedUntil"] as DateTime?
+        };
+    }
+}
+
+/// <summary>A node in the tree, as in the Windows app's.</summary>
+public sealed class TreeNode(string key, string text, NodeKind kind, IReadOnlyList<InstanceRow> instances)
+{
+    private readonly List<TreeNode> children = [];
+
+    /// <summary>Where the node is in the tree, for links.  Built from names and IDs, so it still finds the node after a refresh.</summary>
+    public string Path => Parent is { } parent ? parent.Parent == null ? key : parent.Path + "/" + key : string.Empty;
+
+    public string Key => key;
+    public string Text => text;
+    public NodeKind Kind => kind;
+
+    /// <summary>The instances the node covers</summary>
+    public IReadOnlyList<InstanceRow> Instances => instances;
+
+    public TreeNode? Parent { get; private set; }
+    public IReadOnlyList<TreeNode> Children => children;
+
+    public int? DatabaseID { get; init; }
+
+    /// <summary>The node's children come from the repository, and haven't been loaded</summary>
+    public bool IsLazy { get; set; }
+
+    public bool CanExpand => IsLazy || children.Count > 0;
+    public bool IsExpanded { get; set; }
+    public int Level => Parent is { } parent ? parent.Level + 1 : 0;
+
+    public TreeNode Add(TreeNode child)
+    {
+        child.Parent = this;
+        children.Add(child);
+        return child;
+    }
+
+    /// <summary>The node and what is open beneath it, in the order they are shown</summary>
+    public IEnumerable<TreeNode> Shown() => IsExpanded ? children.SelectMany(c => c.Shown()).Prepend(this) : [this];
+
+    public IEnumerable<TreeNode> Ancestors()
+    {
+        for (var node = Parent; node != null; node = node.Parent) yield return node;
+    }
+
+    public TreeNode Root => Ancestors().LastOrDefault() ?? this;
+}

@@ -1,0 +1,296 @@
+@page "/"
+@implements IDisposable
+@inject Repository Repository
+@inject RepositoryConnections Connections
+@inject PageScript Script
+@inject NavigationManager Navigation
+@inject ILogger<Home> Logger
+@inject Microsoft.Extensions.Options.IOptions<DBADashWeb.Security.SignInOptions> SignIn
+
+<PageTitle>@(selected == null ? "DBA Dash" : $"{Title(selected)} - DBA Dash")</PageTitle>
+
+<div class="app theme-@theme.ToLowerInvariant()">
+    <header>
+        <span class="brand">DBA Dash</span>
+        @if (user != null)
+        {
+            <TagMenu Tags="tags" Checked="checkedTags" CheckedChanged="SetTagsAsync" GroupBy="groupBy" GroupByChanged="SetGroupByAsync" />
+            <button type="button" title="Refresh the tree" disabled="@loading" @onclick="() => RunAsync(RefreshAsync)">Refresh</button>
+            <span class="space"></span>
+            <DateRangeMenu Value="range" ValueChanged="r => range = r" Zone="zone" />
+            <select class="time-zone" aria-label="Time zone" value="@zone.Id" @onchange="SetZone">
+                @foreach (var z in TimeZoneInfo.GetSystemTimeZones())
+                {
+                    <option value="@z.Id">@z.DisplayName</option>
+                }
+                @if (TimeZoneInfo.GetSystemTimeZones().All(z => z.Id != zone.Id))
+                {
+                    <option value="@zone.Id">@zone.DisplayName</option>
+                }
+            </select>
+            <details class="menu right">
+                <summary>@user.UserName</summary>
+                <div class="menu-body">
+                    <label>Theme
+                        <select value="@theme" @onchange="e => RunAsync(() => SetThemeAsync(e.Value as string))">
+                            @foreach (var name in Themes)
+                            {
+                                <option value="@name">@name</option>
+                            }
+                        </select>
+                    </label>
+                    <button type="button" title="Use this time zone when you next open DBA Dash, here and in the Windows app" @onclick="() => RunAsync(SaveZoneAsync)">Save time zone</button>
+                    @if (SignIn.Value.IsOidc)
+                    {
+                        <form method="post" action="/signout">
+                            <AntiforgeryToken />
+                            <button type="submit">Sign out</button>
+                        </form>
+                    }
+                </div>
+            </details>
+        }
+    </header>
+
+    @if (message != null)
+    {
+        <div class="message @(ended ? null : "error")" role="alert">
+            <span>@message</span>
+            @if (ended)
+            {
+                <button type="button" class="primary" @onclick="() => Navigation.NavigateTo(Navigation.Uri, forceLoad: true)">Continue</button>
+            }
+            else
+            {
+                <button type="button" aria-label="Close" @onclick="() => message = null">×</button>
+            }
+        </div>
+    }
+
+    <div class="body">
+        <nav class="tree-pane">
+            @if (root != null)
+            {
+                <form class="search" @onsubmit="() => RunAsync(RefreshAsync)">
+                    <input type="search" placeholder="Search instances" aria-label="Search instances" maxlength="128" @bind="search" />
+                    <button type="submit">Search</button>
+                </form>
+                <TreeView Root="root" Selected="selected" OnSelect="SelectAsync" OnToggle="n => RunAsync(() => ToggleAsync(n))" />
+            }
+            else if (loading)
+            {
+                <p class="loading">Loading…</p>
+            }
+        </nav>
+        <div class="splitter" role="separator" aria-orientation="vertical"></div>
+        <main>
+            @if (selected != null)
+            {
+                <h1>@Title(selected)</h1>
+                <div class="tabs" role="tablist">
+                    @foreach (var name in tabs)
+                    {
+                        <button type="button" role="tab" id="@($"tab-{name}")" aria-selected="@(name == tab ? "true" : "false")" aria-controls="tab-page" @onclick="() => Go(selected, name)">@name</button>
+                    }
+                </div>
+                <section id="tab-page" role="tabpanel" aria-label="@tab">
+                    @if (root!.Instances.Count == 0)
+                    {
+                        <p>@(IsFiltered ? "No instances match the search and tags." : "There are no instances you can see.")</p>
+                    }
+                    else
+                    {
+                        var dates = range.At(DateTime.UtcNow);
+                        <p>@tab isn't available on the web yet. Use the Windows app for now.</p>
+                        <dl>
+                            <dt>Covers</dt>
+                            <dd>@Covers(selected)</dd>
+                            <dt>Dates</dt>
+                            <dd>@Local(dates.FromUtc) to @Local(dates.ToUtc)</dd>
+                        </dl>
+                    }
+                </section>
+            }
+        </main>
+    </div>
+</div>
+
+@code {
+    private static readonly string[] Themes = ["Default", "Dark", "White"]; // ThemeType in the Windows app
+
+    private UserProfile? user;
+    private TreeNode? root;
+    private TreeNode? selected;
+    private IReadOnlyList<string> tabs = [];
+    private string tab = string.Empty;
+    private IReadOnlyList<Tag> tags = [];
+    private IReadOnlySet<int> checkedTags = new HashSet<int>();
+    private IReadOnlyList<string> groupBy = [];
+    private string? search;
+    private DateRangeSelection range = DateRangeSelection.Default;
+    private TimeZoneInfo zone = TimeZoneInfo.Utc;
+    private string theme = Themes[0];
+    private string? message;
+    private bool ended;
+    private bool loading = true;
+
+    private bool IsFiltered => checkedTags.Count > 0 || !string.IsNullOrWhiteSpace(search);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await RunAsync(async () =>
+        {
+            await Script.StartAsync();
+            user = await Repository.GetUserAsync();
+            theme = Themes.FirstOrDefault(t => string.Equals(t, user.Theme, StringComparison.OrdinalIgnoreCase)) ?? Themes[0];
+            zone = user.TimeZone != null && TimeZoneInfo.TryFindSystemTimeZoneById(user.TimeZone, out var saved) ? saved : await Script.TimeZoneAsync();
+            await RefreshAsync();
+            Navigation.LocationChanged += LocationChanged;
+        });
+        StateHasChanged();
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= LocationChanged;
+
+    private async Task RefreshAsync()
+    {
+        tags = await Repository.GetTagsAsync();
+        checkedTags = checkedTags.Where(id => tags.Any(t => t.TagID == id)).ToHashSet();
+        groupBy = groupBy.Where(name => tags.Any(t => t.Name == name)).ToList();
+        var instances = await Repository.GetInstancesAsync(string.Join(",", checkedTags), search, groupBy);
+        var open = root?.Shown().Where(n => n.IsExpanded).Select(n => n.Path).ToList() ?? [];
+        var rows = instances.Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From).ToList();
+        root = TreeBuilder.Build(Connections.DatabaseName, rows, groupBy);
+        foreach (var path in open)
+        {
+            if (await TreeBuilder.FindAsync(root, path, LoadAsync) is { } node) node.IsExpanded = true;
+        }
+        await OpenAddressAsync();
+    }
+
+    /// <summary>Selects the node and tab in the address, so links, bookmarks and the back button work</summary>
+    private async Task OpenAddressAsync()
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query);
+        var node = await TreeBuilder.FindAsync(root!, query["node"], LoadAsync) ?? root!;
+        foreach (var parent in node.Ancestors()) parent.IsExpanded = true;
+        tabs = TabRules.For(node, user!.IsAdmin || user.Roles.Contains("SecurityReports"));
+        // The same tab if the new node has it, as in the Windows app
+        tab = new[] { query["tab"], tab }.FirstOrDefault(t => t != null && tabs.Contains(t)) ?? tabs[0];
+        selected = node;
+        await InvokeAsync(StateHasChanged);
+        await Script.ShowAsync(TreeView.RowId(node));
+    }
+
+    private void LocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
+    {
+        await RunAsync(OpenAddressAsync);
+        StateHasChanged();
+    });
+
+    private Task SelectAsync(TreeNode node)
+    {
+        Go(node, null);
+        return Task.CompletedTask;
+    }
+
+    private void Go(TreeNode node, string? tabName) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters("/", new Dictionary<string, object?> { ["node"] = node.Path.Length == 0 ? null : node.Path, ["tab"] = tabName }));
+
+    private async Task ToggleAsync(TreeNode node)
+    {
+        if (node.IsLazy) await LoadAsync(node);
+        node.IsExpanded = !node.IsExpanded && node.CanExpand;
+        // What was selected would be out of sight
+        if (!node.IsExpanded && selected != null && selected.Ancestors().Contains(node)) Go(node, null);
+    }
+
+    private async Task LoadAsync(TreeNode node)
+    {
+        var databases = await Repository.GetDatabasesAsync(node.Instances[0].InstanceID);
+        if (!node.IsLazy) return; // Loaded by something else in the meantime
+        TreeBuilder.AddDatabases(node, databases.Rows.Cast<System.Data.DataRow>().Select(r => ((int)r["DatabaseID"], (string)r["name"], (string)r["Status"])));
+    }
+
+    private Task SetTagsAsync(IReadOnlySet<int> value)
+    {
+        checkedTags = value;
+        return RunAsync(RefreshAsync);
+    }
+
+    private Task SetGroupByAsync(IReadOnlyList<string> value)
+    {
+        groupBy = value;
+        return RunAsync(RefreshAsync);
+    }
+
+    private void SetZone(ChangeEventArgs e)
+    {
+        if (TimeZoneInfo.TryFindSystemTimeZoneById(e.Value as string ?? string.Empty, out var chosen)) zone = chosen;
+    }
+
+    private async Task SetThemeAsync(string? value)
+    {
+        if (!Themes.Contains(value)) return;
+        theme = value!;
+        await Repository.SaveUserAsync(user!.TimeZone, theme);
+    }
+
+    private async Task SaveZoneAsync()
+    {
+        // The Windows app only knows time zones by their Windows names
+        var id = TimeZoneInfo.TryConvertIanaIdToWindowsId(zone.Id, out var windowsId) ? windowsId : zone.Id;
+        await Repository.SaveUserAsync(id, user!.Theme);
+        user = user with { TimeZone = id };
+    }
+
+    /// <summary>Does something that uses the repository, and says so if it fails.  The details are only for the log.</summary>
+    private async Task RunAsync(Func<Task> action)
+    {
+        loading = true;
+        try
+        {
+            await action();
+        }
+        catch (SessionEndedException ex)
+        {
+            (message, ended) = (ex.Message + "  Continue to sign in again.", true);
+        }
+        catch (DBADashWeb.Security.InstanceAccessException ex)
+        {
+            message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 229 or 230)
+        {
+            Logger.LogWarning(ex, "Permission denied in the repository");
+            message = "You don't have permission to see this.";
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page was closed
+        }
+        catch (Exception ex)
+        {
+            var reference = Guid.NewGuid().ToString("N")[..8];
+            Logger.LogError(ex, "Page error {ErrorReference}", reference);
+            message = $"Something went wrong.  The details are in the web app's log.  Reference: {reference}";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static string Title(TreeNode node) => node.Kind switch
+    {
+        NodeKind.Root or NodeKind.InstanceFolder or NodeKind.Instance or NodeKind.AzureServer => node.Text,
+        _ => string.Join(" \\ ", node.Ancestors().Reverse().SkipWhile(n => n.Kind is NodeKind.Root or NodeKind.InstanceFolder).Select(n => n.Text).Append(node.Text))
+    };
+
+    private static string Covers(TreeNode node) => node.Kind == NodeKind.Database
+        ? $"{node.Text} on {node.Instances[0].DisplayName}"
+        : node.Instances.Count == 1 ? node.Instances[0].DisplayName : $"{node.Instances.Count:N0} instances";
+
+    private string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, zone).ToString("yyyy-MM-dd HH:mm");
+}

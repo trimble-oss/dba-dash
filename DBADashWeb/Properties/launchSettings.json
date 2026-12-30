@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "DBADashWeb": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:55743;http://localhost:55744"
+    }
+  }
+}

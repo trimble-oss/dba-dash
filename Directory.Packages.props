@@ -33,6 +33,8 @@
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <PackageVersion Include="Markdig.SyntaxHighlighting" Version="1.1.7" />
     <PackageVersion Include="Meziantou.Framework.Win32.CredentialManager" Version="3.0.14" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="System.Net.Http.WinHttpHandler" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
