@@ -17,12 +17,6 @@ namespace DBADashGUI.Performance
     /// </summary>
     public sealed class QueryHashDetailControl : DetailControlBase
     {
-        public enum HashKind
-        {
-            QueryHash,
-            PlanHash
-        }
-
         public HashKind Kind { get; }
 
         /// <summary>The hash as a 0x hex string.</summary>

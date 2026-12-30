@@ -270,7 +270,7 @@ namespace DBADashGUI.Performance
                 {
                     actions[link.Key] = () => Main.MainFormInstance?.SetDateRangeUtc(from, to);
                 }
-                else if (Enum.TryParse<Main.Tabs>(link.Tab, out var tab))
+                else if (Enum.TryParse<Tabs>(link.Tab, out var tab))
                 {
                     actions[link.Key] = () => Main.MainFormInstance?.Instance_Selected(Main.MainFormInstance,
                         new Main.InstanceSelectedEventArgs { InstanceID = instanceId, Tab = tab, SearchFromRoot = true });

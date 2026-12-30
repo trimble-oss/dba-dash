@@ -74,7 +74,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "query",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -104,7 +104,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "query_text",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -134,7 +134,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "finding",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },

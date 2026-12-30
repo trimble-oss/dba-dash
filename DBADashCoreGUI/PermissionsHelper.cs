@@ -934,7 +934,7 @@ namespace DBADashGUI
             {
                 serviceAccount = GetServiceAccountName(Connections[0].SourceConnection);
             }
-            CommonShared.ShowCodeViewer(GetScript(serviceAccount), "Permissions Helper script", CodeEditor.CodeEditorModes.SQL);
+            CommonShared.ShowCodeViewer(GetScript(serviceAccount), "Permissions Helper script", CodeEditorModes.SQL);
         }
 
         private void ViewRepositoryDBScript_Click(object sender, LinkLabelLinkClickedEventArgs e)

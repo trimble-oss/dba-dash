@@ -14,7 +14,7 @@ namespace DBADashGUI
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public CodeEditor.CodeEditorModes Language
+        public CodeEditorModes Language
         {
             get => Syntax;
             set => Syntax = value;

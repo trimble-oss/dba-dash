@@ -1,4 +1,5 @@
 using DBADashGUI.Grids;
+using DBADashGUI.SchemaCompare;
 using System.Data;
 using System.IO;
 using System.Windows.Forms;
@@ -627,9 +628,9 @@ namespace DBADash.Viewers.GUI.Test
         [TestMethod]
         public void CodeEditor_PlainTextFollowsTheDarkTheme()
         {
-            Assert.IsFalse(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.None));
-            Assert.IsFalse(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.SQL));
-            Assert.IsTrue(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.XML));
+            Assert.IsFalse(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(CodeEditorModes.None));
+            Assert.IsFalse(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(CodeEditorModes.SQL));
+            Assert.IsTrue(DBADashGUI.SchemaCompare.CodeEditor.UsesLightHighlighting(CodeEditorModes.XML));
         }
 
         /// <summary>

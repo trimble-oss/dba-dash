@@ -22,6 +22,7 @@ namespace DBADashGUI
             string json = JsonConvert.SerializeObject(this, Formatting.Indented, new JsonSerializerSettings
             {
                 TypeNameHandling = TypeNameHandling.Objects,
+                SerializationBinder = new MetricsViewBinder(),
                 TypeNameAssemblyFormatHandling = TypeNameAssemblyFormatHandling.Simple,
                 MaxDepth = 1
             });
@@ -33,6 +34,7 @@ namespace DBADashGUI
             return JsonConvert.DeserializeObject<MetricsSavedView>(json, new JsonSerializerSettings
             {
                 TypeNameHandling = TypeNameHandling.Objects,
+                SerializationBinder = new MetricsViewBinder(),
                 ObjectCreationHandling = ObjectCreationHandling.Replace
             });
         }

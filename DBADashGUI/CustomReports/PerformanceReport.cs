@@ -4,7 +4,7 @@ namespace DBADashGUI.CustomReports
 {
     internal class PerformanceReport
     {
-        public static SystemReport Instance => new()
+        public static SystemReport Instance => new InsightsReport
         {
             ReportName = "Performance",
             Description = "System performance charts (CPU, IO, Waits, Blocking, Object Execution)",

@@ -393,4 +393,5 @@ These come from the DMV rather than the implementation:
 | Tables | `dbo.QueryStatements`, `dbo.QueryStats`, `dbo.QueryStatsCollection`, `dbo.QueryStats_60MIN`, `dbo.QueryStatsCollection_60MIN`, `dbo.QueryStatsPlans` |
 | Purge and deletion | `dbo.PurgeQueryStatements`, `dbo.PurgeQueryText`, `dbo.QueryStats_Del`, `dbo.QueryStats_60MIN_Del`, `dbo.QueryStatsCollection_Del`, `dbo.QueryStatsCollection_60MIN_Del` |
 | Reports | `dbo.QueryStats_Get`, `dbo.QueryStatsCharts_Get`, `dbo.QueryStatementText`, `dbo.QueryStatementBatchText_Get`, `dbo.QueryStatsPlan_Get`, `dbo.QueryStatsPlan_Add` |
-| GUI | `DBADashGUI/CustomReports/QueryStatsReport.cs`, `QueryStatsChartsReport.cs`, `QueryStatsPlanLinkColumnInfo.cs`, `LinkColumnInfo.cs`; the Query Stats tab in `Main.cs` |
+| Report definitions | `DBADash.ReportModel/SystemReports/QueryStatsReport.cs`, `QueryStatsChartsReport.cs`; the links in `DBADash.ReportModel/Links` |
+| GUI | `DBADashGUI/CustomReports/LinkNavigator.cs`, `QueryStatsPlanNavigator.cs`; the Query Stats tab in `Main.cs` |

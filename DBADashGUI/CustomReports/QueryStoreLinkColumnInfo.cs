@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace DBADashGUI.CustomReports
 {
-    internal class QueryStoreLinkColumnInfo : LinkColumnInfo
+    internal class QueryStoreLinkColumnInfo : NavigableLinkColumnInfo
     {
         public enum QueryStoreLinkColumnType
         {

@@ -32,6 +32,7 @@
     <ProjectReference Include="..\DBADashConfig\DBADashConfig.csproj" />
     <ProjectReference Include="..\DBADashAI\DBADashAI.csproj" />
     <ProjectReference Include="..\DBADash\DBADash.csproj" />
+    <ProjectReference Include="..\DBADash.ReportModel\DBADash.ReportModel.csproj" />
     <!-- PlanAnalysisTests check the collector's plan reader against the plan viewer's parser -->
     <ProjectReference Include="..\DBADash.QueryPlan\DBADash.QueryPlan.csproj" />
   </ItemGroup>

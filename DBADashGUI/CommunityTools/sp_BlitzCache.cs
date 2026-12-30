@@ -227,7 +227,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Query Text",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -238,7 +238,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "SET Options",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -249,7 +249,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Missing Indexes",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -260,7 +260,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Implicit Conversion Info",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -271,7 +271,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Cached Execution Parameters",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -282,7 +282,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Remove Plan Handle From Cache",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -303,7 +303,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "AI Prompt",
-                                        TextHandling = CodeEditor.CodeEditorModes.XML
+                                        TextHandling = CodeEditorModes.XML
                                     }
                                 }
                             },
@@ -314,7 +314,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "AI Advice",
-                                        TextHandling = CodeEditor.CodeEditorModes.XML
+                                        TextHandling = CodeEditorModes.XML
                                     }
                                 }
                             },

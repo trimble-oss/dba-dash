@@ -46,7 +46,7 @@ namespace DBADashGUI.Grids
                 }
 
                 CommonShared.ShowCodeViewer(text, Path.GetFileName(path),
-                    GridSerializer.IsXmlText(path) ? CodeEditor.CodeEditorModes.XML : CodeEditor.CodeEditorModes.Json,
+                    GridSerializer.IsXmlText(path) ? CodeEditorModes.XML : CodeEditorModes.Json,
                     format: false, unformattedLabel: "as written in the file");
             }
             catch (Exception ex)

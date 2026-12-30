@@ -1691,11 +1691,11 @@ namespace DBADashGUI.Performance
                     break;
 
                 case "colQueryPlanHash":
-                    ShowHashDetail(row, QueryHashDetailControl.HashKind.PlanHash);
+                    ShowHashDetail(row, HashKind.PlanHash);
                     break;
 
                 case "colQueryHash":
-                    ShowHashDetail(row, QueryHashDetailControl.HashKind.QueryHash);
+                    ShowHashDetail(row, HashKind.QueryHash);
                     break;
 
                 case "colPlanHandle":
@@ -1843,9 +1843,9 @@ namespace DBADashGUI.Performance
         /// The hash's detail window: its Query Stats, Running Queries and Query Store.  Opens on Query Stats, or on Query
         /// Store where the instance doesn't collect query stats and the session's database has Query Store on.
         /// </summary>
-        private static void ShowHashDetail(DataRowView row, QueryHashDetailControl.HashKind kind)
+        private static void ShowHashDetail(DataRowView row, HashKind kind)
         {
-            var hash = Convert.ToString(row[kind == QueryHashDetailControl.HashKind.QueryHash ? "query_hash" : "query_plan_hash"].DBNullToNull());
+            var hash = Convert.ToString(row[kind == HashKind.QueryHash ? "query_hash" : "query_plan_hash"].DBNullToNull());
             if (string.IsNullOrWhiteSpace(hash)) return;
             var isQueryStoreOn = row["is_query_store_on"] != DBNull.Value && Convert.ToBoolean(row["is_query_store_on"]);
             DetailForm.OpenHash(kind, Convert.ToInt32(row["InstanceID"]), hash,

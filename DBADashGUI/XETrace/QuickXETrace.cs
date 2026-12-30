@@ -417,7 +417,7 @@ namespace DBADashGUI.XETrace
                         {
                             BeginInvoke(new Action(() => Main.MainFormInstance?.Instance_Selected(this,
                                 new Main.InstanceSelectedEventArgs
-                                { InstanceID = pinnedInstanceId, Tab = Main.Tabs.AdhocTrace, SearchFromRoot = true })));
+                                { InstanceID = pinnedInstanceId, Tab = Tabs.AdhocTrace, SearchFromRoot = true })));
                         }
                         return;
                     }
@@ -1750,7 +1750,7 @@ namespace DBADashGUI.XETrace
             var viewAll = new ToolStripMenuItem("View all trace history...");
             viewAll.Click += (_, _) => Main.MainFormInstance?.Instance_Selected(this,
                 new Main.InstanceSelectedEventArgs
-                { InstanceID = _context.InstanceID, Tab = Main.Tabs.XETraceSessions, SearchFromRoot = true });
+                { InstanceID = _context.InstanceID, Tab = Tabs.XETraceSessions, SearchFromRoot = true });
             tsHistory.DropDownItems.Add(viewAll);
             tsHistory.DropDownItems.Add(new ToolStripSeparator());
 

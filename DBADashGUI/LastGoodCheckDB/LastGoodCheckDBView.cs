@@ -142,7 +142,7 @@ namespace DBADashGUI.LastGoodCheckDB
 
         #region Custom links
 
-        private sealed class ConfigureLink : LinkColumnInfo
+        private sealed class ConfigureLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

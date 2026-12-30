@@ -207,14 +207,14 @@ namespace DBADashSharedGUI
         /// button's tooltip.  Null for <see cref="CodeEditorForm.DefaultUnformattedLabel"/>.
         /// </param>
         /// <returns>The viewer, for a caller that has more to show in it once it's open - set its Code while it isn't disposed.</returns>
-        public static CodeViewer ShowCodeViewer(string sql, string title = "", CodeEditor.CodeEditorModes Language = CodeEditor.CodeEditorModes.SQL,
+        public static CodeViewer ShowCodeViewer(string sql, string title = "", CodeEditorModes Language = CodeEditorModes.SQL,
             bool? format = null, string unformattedLabel = null)
         {
             // Turn off syntax highlighting if it's likely to be problematic.  XML and JSON are left to the editor, which
             // checks the text it shows: formatted, a single long line no longer is one.
-            if (Language != CodeEditor.CodeEditorModes.None && !CodeEditor.CanFormat(Language) && ShouldDisableSyntaxHighlighting(sql))
+            if (Language != CodeEditorModes.None && !CodeEditor.CanFormat(Language) && ShouldDisableSyntaxHighlighting(sql))
             {
-                Language = CodeEditor.CodeEditorModes.None;
+                Language = CodeEditorModes.None;
             }
 
             CodeViewer frmCodeViewer = new()

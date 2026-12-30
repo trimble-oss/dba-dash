@@ -20,7 +20,7 @@ namespace DBADashGUI.AgentJobs
             }
         };
 
-        private sealed class RunDurationLink : LinkColumnInfo
+        private sealed class RunDurationLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -34,7 +34,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class MessageLink : LinkColumnInfo
+        private sealed class MessageLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -43,7 +43,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class ViewStepsLink : LinkColumnInfo
+        private sealed class ViewStepsLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -180,9 +180,9 @@ namespace DBADashGUI.AgentJobs
                     { DBNull.Value, "All Steps" },
                 },
                 MenuBar = true,
-                Image = Properties.Resources.List_NumberedHS
+                Icon = ReportIcon.List
             },
-            Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, image: Properties.Resources.Filter_16x)
+            Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, icon: ReportIcon.Filter)
         };
 
         private static SystemReport StepsInstance => new()

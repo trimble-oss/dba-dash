@@ -252,8 +252,8 @@ namespace DBADashGUI.XETrace
             }
             // SQL-text columns render as SQL; a plan/deadlock column that isn't valid XML-of-that-kind shows as raw XML.
             var mode = PlanColumns.Contains(key) || DeadlockColumns.Contains(key)
-                ? CodeEditor.CodeEditorModes.XML
-                : CodeEditor.CodeEditorModes.SQL;
+                ? CodeEditorModes.XML
+                : CodeEditorModes.SQL;
             Common.ShowCodeViewer(text, header, mode);
         }
 

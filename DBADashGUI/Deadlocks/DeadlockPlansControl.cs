@@ -400,7 +400,7 @@ namespace DBADashGUI.Deadlocks
             var sql = _grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value as string;
             if (string.IsNullOrWhiteSpace(sql)) return;
 
-            using var frm = new CodeEditorForm { Code = sql, Syntax = CodeEditor.CodeEditorModes.SQL };
+            using var frm = new CodeEditorForm { Code = sql, Syntax = CodeEditorModes.SQL };
             frm.EditEnabled = false;
             frm.ShowDialog();
         }

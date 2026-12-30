@@ -89,7 +89,7 @@ namespace DBADashGUI.DBADashAlerts
             var notes = (string)selectedRows.Select(r => (string)r.Cells["Notes"].Value.DBNullToNull()).FirstOrDefault(notes => !string.IsNullOrEmpty(notes));
             using var frm = new CodeEditorForm();
             frm.Code = notes;
-            frm.Syntax = CodeEditor.CodeEditorModes.Markdown;
+            frm.Syntax = CodeEditorModes.Markdown;
             if (frm.ShowDialog() != DialogResult.OK) return;
             if (MessageBox.Show($@"Update notes for {selectedRows.Count} rows?", @"Update Notes", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             foreach (var row in selectedRows.OfType<DataGridViewRow>())
@@ -498,7 +498,7 @@ namespace DBADashGUI.DBADashAlerts
                                 Alias = "Rule Notes",
                                 Link = new TextLinkColumnInfo()
                                 {
-                                    TextHandling = CodeEditor.CodeEditorModes.Markdown,
+                                    TextHandling = CodeEditorModes.Markdown,
                                     TargetColumn = "RuleNotes"
                                 }
                             } },
@@ -588,7 +588,7 @@ namespace DBADashGUI.DBADashAlerts
                                 Alias = "Rule Notes",
                                 Link = new TextLinkColumnInfo()
                                 {
-                                    TextHandling = CodeEditor.CodeEditorModes.Markdown,
+                                    TextHandling = CodeEditorModes.Markdown,
                                     TargetColumn = "RuleNotes"
                                 }
                             } },

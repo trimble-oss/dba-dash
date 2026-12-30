@@ -212,7 +212,7 @@ namespace DBADashGUI.CustomReports
                 BackColorDark = string.IsNullOrEmpty(txtBackColorDark.Text) || statusFormat || !chkConfigureDark.Checked ? Color.Empty : pnlBackColorDark.BackColor,
                 ForeColorDark = string.IsNullOrEmpty(txtForeColorDark.Text) || statusFormat || !chkConfigureDark.Checked ? Color.Empty : pnlForeColorDark.BackColor,
                 CaseSensitive = chkCaseSensitive.Checked,
-                Font = statusFormat ? null : selectedFont
+                Font = statusFormat ? null : CellHighlightingExtensions.DescribeFont(selectedFont)
             };
             return rule;
         }
@@ -274,7 +274,7 @@ namespace DBADashGUI.CustomReports
                         break;
 
                     case "SetFont":
-                        var font = (Font)e.Value;
+                        var font = CellHighlightingExtensions.ParseFont(e.Value as string);
                         e.Value = readOnly ? string.Empty : font == null ? "{Default}" : font.GetDescription();
                         break;
                 }
@@ -344,7 +344,7 @@ namespace DBADashGUI.CustomReports
             txtBackColorDark.Text = rule.BackColorDark == Color.Empty ? string.Empty : rule.BackColorDark.ToHexString();
             tabFormatting.SelectedTab = rule.Status == null ? tabCustom : tabStatus;
             chkCaseSensitive.Checked = rule.CaseSensitive;
-            SetSelectedFont(rule.Font);
+            SetSelectedFont(rule.GetFont());
             bttnClearFont.Enabled = selectedFont != null;
         }
 
@@ -357,10 +357,10 @@ namespace DBADashGUI.CustomReports
                 RefreshGrid();
                 return;
             }
-            var frm = new FontDialog() { Font = rule.Font ?? dgv.DefaultCellStyle.Font };
+            var frm = new FontDialog() { Font = rule.GetFont() ?? dgv.DefaultCellStyle.Font };
             if (frm.ShowDialog() == DialogResult.OK)
             {
-                rule.Font = frm.Font;
+                rule.SetFont(frm.Font);
                 RefreshGrid();
             }
         }
@@ -517,14 +517,14 @@ namespace DBADashGUI.CustomReports
                     {
                         dgv.Rows[idx].Cells["Preview"].Style.BackColor = backColor;
                         dgv.Rows[idx].Cells["Preview"].Style.ForeColor = foreColor;
-                        dgv.Rows[idx].Cells["Preview"].Style.Font = CellHighlightingRules.Value.Rules[idx].Font ?? dgv.DefaultCellStyle.Font;
+                        dgv.Rows[idx].Cells["Preview"].Style.Font = CellHighlightingRules.Value.Rules[idx].GetFont() ?? dgv.DefaultCellStyle.Font;
                         dgv.Rows[idx].Cells["Status"].Style = dgv.DefaultCellStyle;
                         dgv.Rows[idx].ReadOnly = false;
                     }
 
                     dgv.Rows[idx].Cells["ForeColor"].Style.ForeColor = foreColor;
                     dgv.Rows[idx].Cells["BackColor"].Style.ForeColor = backColor;
-                    dgv.Rows[idx].Cells["SetFont"].Style.Font = CellHighlightingRules.Value.Rules[idx].Font ?? dgv.DefaultCellStyle.Font;
+                    dgv.Rows[idx].Cells["SetFont"].Style.Font = CellHighlightingRules.Value.Rules[idx].GetFont() ?? dgv.DefaultCellStyle.Font;
                 }
                 catch (Exception ex)
                 {

@@ -251,14 +251,14 @@ namespace DBADashGUI.CustomReports
         private static bool IsInsights(DataTable table) =>
             table.Columns.Count == 2 && table.Columns.Contains(InsightSeverityColumn) && table.Columns.Contains(InsightColumn);
 
-        /// <summary>The run of <see cref="CustomReport.InsightsProvider"/> in progress - cancelled when another starts</summary>
+        /// <summary>The run of <see cref="InsightsReport.InsightsProvider"/> in progress - cancelled when another starts</summary>
         private CancellationTokenSource insightsCts;
 
         /// <summary>The dates the report was last refreshed for, so cards loaded again on their own match the charts</summary>
         private (DateTime FromUtc, DateTime ToUtc) insightsRange;
 
         /// <summary>
-        /// Run the report's <see cref="CustomReport.InsightsProvider"/>, if it has one, and show its cards when they're ready.  Started with the
+        /// Run the report's <see cref="InsightsReport.InsightsProvider"/>, if it has one, and show its cards when they're ready.  Started with the
         /// refresh, on the UI thread, so whatever the provider starts before its first await - the Performance tab's detailed read - is under
         /// way before the charts ask for the same figures.  Its queries run in the background, so the charts never wait for it.  A newer run (a
         /// refresh, or another instance) supersedes it.
@@ -269,7 +269,7 @@ namespace DBADashGUI.CustomReports
             var old = Interlocked.Exchange(ref insightsCts, null);
             try { old?.Cancel(); }
             catch (ObjectDisposedException) { }
-            var provider = Report?.InsightsProvider;
+            var provider = (Report as InsightsReport)?.InsightsProvider;
             var ctx = context;
             if (provider == null || ctx == null) return;
             // Not the last instance's cards while this one's load
@@ -530,7 +530,7 @@ namespace DBADashGUI.CustomReports
             if (target == null) return;
             tsSwitchReport.Text = target.Text;
             tsSwitchReport.ToolTipText = target.ToolTipText;
-            tsSwitchReport.Image = target.Image;
+            tsSwitchReport.Image = target.Icon.GetImage();
         }
 
         /// <summary>
@@ -569,7 +569,7 @@ namespace DBADashGUI.CustomReports
 
             // The report's own view, not one derived from it: a plain report in another's view would get its extras too - the
             // script beside Table Indexes' grid
-            var viewType = report.ViewType ?? typeof(CustomReportView);
+            var viewType = report.GetViewType();
             if (childReportView != null && childReportView.GetType() != viewType)
             {
                 HideChildReport();
@@ -1065,7 +1065,7 @@ namespace DBADashGUI.CustomReports
                     i += 1;
                 }
 
-                var frm = new CodeViewer() { Code = sb.ToString(), Language = CodeEditor.CodeEditorModes.SQL };
+                var frm = new CodeViewer() { Code = sb.ToString(), Language = CodeEditorModes.SQL };
                 frm.ShowDialog();
             }
             catch (Exception ex)
@@ -1404,7 +1404,7 @@ namespace DBADashGUI.CustomReports
                     ShowParamPrompt(false); // Show grid
                     LoadResultsCombo();
                     // A report with a provider shows its cards when they're ready - started with the refresh
-                    if (Report?.InsightsProvider == null) ShowInsights((reportDS as ReportDataSet)?.Insights);
+                    if ((Report as InsightsReport)?.InsightsProvider == null) ShowInsights((reportDS as ReportDataSet)?.Insights);
                     if (reportDS.Tables.Count > 0)
                     {
                         ShowTable();
@@ -3600,9 +3600,9 @@ namespace DBADashGUI.CustomReports
                     {
                         var lbl = new ToolStripLabel(picker.Name + ":") { Tag = pickerTag, ToolTipText = picker.Description.WrapToolTip() };
                         txtItem.ToolTipText = picker.Description.WrapToolTip();
-                        if (picker.Image != null)
+                        if (picker.Icon != ReportIcon.None)
                         {
-                            lbl.Image = picker.Image;
+                            lbl.Image = picker.Icon.GetImage();
                             lbl.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
                         }
                         toolStrip1.Items.Insert(baseIdx + 1, lbl);
@@ -3618,15 +3618,15 @@ namespace DBADashGUI.CustomReports
                 else if (picker.MultiSelect)
                 {
                     var pickerMenu = new ToolStripDropDownButton(picker.Name) { Tag = pickerTag, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = picker.Description.WrapToolTip() };
-                    if (picker.Image != null)
+                    if (picker.Icon != ReportIcon.None)
                     {
-                        pickerMenu.Image = picker.Image;
+                        pickerMenu.Image = picker.Icon.GetImage();
                         pickerMenu.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
                     }
                     var selectedValues = param.UseDefaultValue
                         ? null
                         : param.Param.Value?.ToString()?.Split(',').Select(s => s.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    foreach (var itm in picker.PickerItems ?? new Dictionary<object, string>())
+                    foreach (var itm in picker.GetItems() ?? new Dictionary<object, string>())
                     {
                         var isChecked = selectedValues == null || selectedValues.Contains(itm.Key.ToString());
                         var item = new ToolStripMenuItem(itm.Value)
@@ -3655,9 +3655,9 @@ namespace DBADashGUI.CustomReports
                 else
                 {
                     var pickerMenu = new ToolStripMenuItem(picker.Name) { Tag = pickerTag, ToolTipText = picker.Description.WrapToolTip() };
-                    if (picker.Image != null)
+                    if (picker.Icon != ReportIcon.None)
                     {
-                        pickerMenu.Image = picker.Image;
+                        pickerMenu.Image = picker.Icon.GetImage();
                         pickerMenu.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
                     }
                     var isNonDefault = !param.UseDefaultValue && picker.DefaultValue != null
@@ -3666,7 +3666,7 @@ namespace DBADashGUI.CustomReports
                     {
                         pickerMenu.Font = new Font(pickerMenu.Font, FontStyle.Bold);
                     }
-                    foreach (var itm in picker.PickerItems ?? new Dictionary<object, string>())
+                    foreach (var itm in picker.GetItems() ?? new Dictionary<object, string>())
                     {
                         var isChecked = (param.UseDefaultValue && string.IsNullOrEmpty(itm.Key.ToString())) || (!param.UseDefaultValue && param.Param.Value != null && param.Param.Value.ToString() == itm.Key.ToString());
                         var item = new ToolStripMenuItem(itm.Value)

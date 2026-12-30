@@ -28,7 +28,7 @@ namespace DBADashGUI.DBADashAlerts
             {
                 using var codeViewer = new CodeEditorForm();
                 codeViewer.Code = value?.ToString();
-                codeViewer.Syntax = CodeEditor.CodeEditorModes.Markdown;
+                codeViewer.Syntax = CodeEditorModes.Markdown;
                 return editorService.ShowDialog(codeViewer) != DialogResult.OK ? value : codeViewer.Code;
             }
 

@@ -294,7 +294,7 @@ namespace DBADashGUI.Changes
 
         #region Custom links
 
-        private sealed class KBListLink : LinkColumnInfo
+        private sealed class KBListLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -306,7 +306,7 @@ namespace DBADashGUI.Changes
             }
         }
 
-        private sealed class ProductUpdateReferenceLink : LinkColumnInfo
+        private sealed class ProductUpdateReferenceLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -315,7 +315,7 @@ namespace DBADashGUI.Changes
             }
         }
 
-        private sealed class LifecycleUrlLink : LinkColumnInfo
+        private sealed class LifecycleUrlLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

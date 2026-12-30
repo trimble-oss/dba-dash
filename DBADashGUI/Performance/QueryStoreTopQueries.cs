@@ -326,7 +326,7 @@ namespace DBADashGUI.Performance
                         Link = new TextLinkColumnInfo()
                         {
                             TargetColumn = "query_sql_text",
-                            TextHandling = CodeEditor.CodeEditorModes.SQL
+                            TextHandling = CodeEditorModes.SQL
                         }
                     }
                 },

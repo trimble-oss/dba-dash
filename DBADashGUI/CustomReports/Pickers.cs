@@ -170,7 +170,7 @@ namespace DBADashGUI.CustomReports
 
         private void Save_Click(object sender, EventArgs e)
         {
-            Report.Pickers = PickerList.Where(p => p.PickerItems?.Count > 0 || p.IsText).ToList();
+            Report.Pickers = PickerList.Where(p => p.GetItems()?.Count > 0 || p.IsText).ToList();
             Report.Pickers = Report.Pickers.Count != 0 ? Report.Pickers : null;
             Report.Update();
             this.DialogResult = DialogResult.OK;

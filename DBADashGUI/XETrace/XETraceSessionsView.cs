@@ -1,4 +1,5 @@
 using DBADashGUI.CustomReports;
+using DBADashGUI.SchemaCompare;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -293,7 +294,7 @@ namespace DBADashGUI.XETrace
                             Link = new TextLinkColumnInfo
                             {
                                 TargetColumn = "GeneratedDDL",
-                                TextHandling = SchemaCompare.CodeEditor.CodeEditorModes.SQL
+                                TextHandling = CodeEditorModes.SQL
                             }
                         },
                         ["View Data"] = new()

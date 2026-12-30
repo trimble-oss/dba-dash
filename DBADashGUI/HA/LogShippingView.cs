@@ -264,7 +264,7 @@ namespace DBADashGUI.LogShipping
         /// <summary>
         /// Drill down from the instance summary to a single instance, narrowing both result sets in place.
         /// </summary>
-        private sealed class LogShippingInstanceDrillDownLink : LinkColumnInfo
+        private sealed class LogShippingInstanceDrillDownLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -290,7 +290,7 @@ namespace DBADashGUI.LogShipping
         /// Opens the threshold configuration dialog for the clicked row.  When <see cref="DatabaseLevel"/> is set
         /// the database threshold is configured, otherwise the instance-level threshold.
         /// </summary>
-        private sealed class LogShippingConfigureThresholdLink : LinkColumnInfo
+        private sealed class LogShippingConfigureThresholdLink : NavigableLinkColumnInfo
         {
             public bool DatabaseLevel { get; init; }
 
@@ -328,7 +328,7 @@ namespace DBADashGUI.LogShipping
             {
                 Rules = new List<CellHighlightingRule>
                 {
-                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = valueWhenConfigured, RelativeFontStyle = FontStyle.Bold },
+                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = valueWhenConfigured, RelativeFontStyle = ReportFontStyle.Bold },
                 }
             };
 

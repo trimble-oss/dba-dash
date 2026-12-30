@@ -26,7 +26,7 @@ namespace DBADashGUI.ElasticJobs
             }
         };
 
-        private sealed class MessageLink : LinkColumnInfo
+        private sealed class MessageLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -36,7 +36,7 @@ namespace DBADashGUI.ElasticJobs
         }
 
         /// <summary>The executions of the job execution's steps against each target</summary>
-        private sealed class ViewTargetsLink : LinkColumnInfo
+        private sealed class ViewTargetsLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -181,9 +181,9 @@ namespace DBADashGUI.ElasticJobs
                     { DBNull.Value, "Job & Targets" },
                 },
                 MenuBar = true,
-                Image = Properties.Resources.List_NumberedHS
+                Icon = ReportIcon.List
             },
-            Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, image: Properties.Resources.Filter_16x)
+            Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, icon: ReportIcon.Filter)
         };
 
         private static SystemReport TargetsInstance => new()
@@ -204,7 +204,7 @@ namespace DBADashGUI.ElasticJobs
             Params = ReportParams,
             Pickers = new List<Picker>
             {
-                Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, image: Properties.Resources.Filter_16x)
+                Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, icon: ReportIcon.Filter)
             }
         };
     }

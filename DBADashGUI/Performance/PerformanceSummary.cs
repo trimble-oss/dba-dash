@@ -373,8 +373,8 @@ namespace DBADashGUI.Performance
                 var avgCPUstatus = (DBADashStatus.DBADashStatusEnum)row["AvgCPUStatus"];
                 var maxCPUstatus = (DBADashStatus.DBADashStatusEnum)row["MaxCPUStatus"];
 
-                DBADashStatus.SetProgressBarColor(avgCPUstatus, ref pAvgCPU);
-                DBADashStatus.SetProgressBarColor(maxCPUstatus, ref pMaxCPU);
+                DBADashStatusColors.SetProgressBarColor(avgCPUstatus, ref pAvgCPU);
+                DBADashStatusColors.SetProgressBarColor(maxCPUstatus, ref pMaxCPU);
 
                 foreach (var pcCol in pcCols)
                 {

@@ -178,7 +178,7 @@ namespace DBADashGUI.Deadlocks
 
             _xmlText = new CodeEditor
             {
-                Mode = CodeEditor.CodeEditorModes.XML,
+                Mode = CodeEditorModes.XML,
                 IsReadOnly = true,
                 WordWrap = false
             };
@@ -841,7 +841,7 @@ namespace DBADashGUI.Deadlocks
             var sql = _processGrid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value as string;
             if (string.IsNullOrWhiteSpace(sql)) return;
 
-            using var frm = new CodeEditorForm { Code = sql, Syntax = CodeEditor.CodeEditorModes.SQL };
+            using var frm = new CodeEditorForm { Code = sql, Syntax = CodeEditorModes.SQL };
             frm.EditEnabled = false;
             frm.ShowDialog();
         }
@@ -1176,7 +1176,7 @@ namespace DBADashGUI.Deadlocks
         {
             if (string.IsNullOrWhiteSpace(e.Statement)) return;
 
-            using var frm = new CodeEditorForm { Code = e.Statement, Syntax = CodeEditor.CodeEditorModes.SQL };
+            using var frm = new CodeEditorForm { Code = e.Statement, Syntax = CodeEditorModes.SQL };
             frm.EditEnabled = false;
             frm.ShowDialog();
         }
@@ -1195,7 +1195,7 @@ namespace DBADashGUI.Deadlocks
                        $"Version: {DeadlockSignature.VersionNumber}{Environment.NewLine}{Environment.NewLine}" +
                        signature.Components.Replace("\n", Environment.NewLine);
 
-            using var frm = new CodeEditorForm { Code = text, Syntax = CodeEditor.CodeEditorModes.None };
+            using var frm = new CodeEditorForm { Code = text, Syntax = CodeEditorModes.None };
             frm.EditEnabled = false;
             frm.Text = "Deadlock Signature";
             frm.ShowDialog(this);

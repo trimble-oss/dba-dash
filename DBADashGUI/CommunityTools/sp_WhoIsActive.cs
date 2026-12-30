@@ -64,7 +64,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "sql_text",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -75,7 +75,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "sql_command",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -86,7 +86,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "additional_info",
-                                        TextHandling = CodeEditor.CodeEditorModes.XML
+                                        TextHandling = CodeEditorModes.XML
                                     }
                                 }
                             },
@@ -97,7 +97,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "locks",
-                                        TextHandling = CodeEditor.CodeEditorModes.XML
+                                        TextHandling = CodeEditorModes.XML
                                     }
                                 }
                             },
@@ -108,7 +108,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "memory_info",
-                                        TextHandling = CodeEditor.CodeEditorModes.XML
+                                        TextHandling = CodeEditorModes.XML
                                     }
                                 }
                             },

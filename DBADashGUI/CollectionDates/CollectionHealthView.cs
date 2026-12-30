@@ -56,7 +56,7 @@ namespace DBADashGUI.CollectionDates
         /// The thresholds for the collection on the row - for its instance, or every instance where the grid shows each
         /// collection.  Refreshes the report once they're saved.
         /// </summary>
-        private sealed class ThresholdsLink : LinkColumnInfo
+        private sealed class ThresholdsLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

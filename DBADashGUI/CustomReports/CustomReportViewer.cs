@@ -93,7 +93,7 @@ namespace DBADashGUI.CustomReports
             var report = Context?.Report;
             if (report == null) return;
 
-            var desiredType = report.ViewType ?? typeof(CustomReportView);
+            var desiredType = report.GetViewType();
             if (!typeof(CustomReportView).IsAssignableFrom(desiredType)) desiredType = typeof(CustomReportView);
 
             if (customReportView1 != null && customReportView1.GetType() == desiredType) return;

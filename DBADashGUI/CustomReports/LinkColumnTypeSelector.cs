@@ -20,7 +20,7 @@ namespace DBADashGUI.CustomReports
 
             BindingSource bs = new()
             {
-                DataSource = Enum.GetValues(typeof(CodeEditor.CodeEditorModes))
+                DataSource = Enum.GetValues(typeof(CodeEditorModes))
             };
             cboLanguage.DataSource = bs;
             this.ApplyTheme();
@@ -61,7 +61,7 @@ namespace DBADashGUI.CustomReports
             cboTargetColumn.Items.AddRange(ColumnList.ToArray<object>());
             cboInstanceIDCol.Items.AddRange(ColumnList.ToArray<object>());
             cboDatabaseNameCol.Items.AddRange(ColumnList.ToArray<object>());
-            cboTab.Items.AddRange(Enum.GetValues<Main.Tabs>().Cast<object>().OrderBy(t => t.ToString()).ToArray());
+            cboTab.Items.AddRange(Enum.GetValues<Tabs>().Cast<object>().OrderBy(t => t.ToString()).ToArray());
             cboReport.Text = Context.Report.ProcedureName;
             cboTargetColumn.Text = LinkColumn;
             txtLinkColumn.Text = LinkColumn;
@@ -121,7 +121,7 @@ namespace DBADashGUI.CustomReports
                 LinkColumnInfo = new TextLinkColumnInfo()
                 {
                     TargetColumn = cboTargetColumn.Text,
-                    TextHandling = (CodeEditor.CodeEditorModes)cboLanguage.SelectedItem
+                    TextHandling = (CodeEditorModes)cboLanguage.SelectedItem
                 };
             }
             else if (optDrillDown.Checked)
@@ -148,7 +148,7 @@ namespace DBADashGUI.CustomReports
                 {
                     DatabaseColumn = cboDatabaseNameCol.Text,
                     InstanceColumn = cboInstanceIDCol.Text,
-                    Tab = Enum.Parse<Main.Tabs>(cboTab.Text, true)
+                    Tab = Enum.Parse<Tabs>(cboTab.Text, true)
                 };
             }
             else

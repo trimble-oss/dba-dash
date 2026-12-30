@@ -83,11 +83,11 @@ namespace DBADashGUI.Viewers
 
             if (!string.IsNullOrEmpty(queryHash))
             {
-                DetailForm.OpenHash(QueryHashDetailControl.HashKind.QueryHash, _context.InstanceID, queryHash, _context.DatabaseName);
+                DetailForm.OpenHash(HashKind.QueryHash, _context.InstanceID, queryHash, _context.DatabaseName);
             }
             else if (!string.IsNullOrEmpty(queryPlanHash))
             {
-                DetailForm.OpenHash(QueryHashDetailControl.HashKind.PlanHash, _context.InstanceID, queryPlanHash, _context.DatabaseName);
+                DetailForm.OpenHash(HashKind.PlanHash, _context.InstanceID, queryPlanHash, _context.DatabaseName);
             }
         }
     }

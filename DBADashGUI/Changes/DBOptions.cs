@@ -173,7 +173,7 @@ namespace DBADashGUI.CustomReports
         /// <summary>
         /// Creates a drill-down link that builds the filter dynamically from row values.
         /// </summary>
-        private static SystemDrillDownLinkColumnInfo DrillDownLinkDynamic(Func<DataGridViewRow, string> filterBuilder) => new()
+        private static SystemDrillDownLinkColumnInfo DrillDownLinkDynamic(Func<IDrillDownSource, string> filterBuilder) => new()
         {
             ReportFactory = () => DetailInstance,
             DrillDownMode = DrillDownMode.ExistingWindow,
@@ -254,7 +254,7 @@ namespace DBADashGUI.CustomReports
                                 {
                                     Alias = "Old Compat\nLevel",
                                     Description = "Use the latest compatibility level to benefit from new performance improvements",
-                                    Link = DrillDownLinkDynamic(row => $"compatibility_level < {Convert.ToInt32(row.Cells["Max Supported Compatibility Level"].Value)}"),
+                                    Link = DrillDownLinkDynamic(row => row.TryGetValue("Max Supported Compatibility Level", out var level, out _) ? $"compatibility_level < {Convert.ToInt32(level)}" : null),
                                     Highlighting = CountStatusRuleSet("Old Compat Level", DBADashStatus.DBADashStatusEnum.Warning),
                                 }
                             },
@@ -271,7 +271,7 @@ namespace DBADashGUI.CustomReports
                                 {
                                     Alias = "Max VLF\nCount",
                                     Description = "Too many virtual log files (VLF) can slow down log backups and database recovery",
-                                    Link = DrillDownLinkDynamic(row => row.Cells["Max VLF Count"].Value == DBNull.Value ? null : $"VLFCount >= {Math.Min(MAX_VLF_WARNING_THRESHOLD + 1, Convert.ToInt32(row.Cells["Max VLF Count"].Value))}"),
+                                    Link = DrillDownLinkDynamic(row => row.TryGetValue("Max VLF Count", out var vlfs, out _) ? $"VLFCount >= {Math.Min(MAX_VLF_WARNING_THRESHOLD + 1, Convert.ToInt32(vlfs))}" : null),
                                     Highlighting = new CellHighlightingRuleSet("Max VLF Count")
                                     {
                                         Rules = new List<CellHighlightingRule>

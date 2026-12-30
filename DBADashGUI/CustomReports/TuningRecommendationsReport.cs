@@ -202,7 +202,7 @@ namespace DBADashGUI.CustomReports
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "query_sql_text",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     },
                                     DisplayIndex = 2
                                 }
@@ -260,7 +260,7 @@ namespace DBADashGUI.CustomReports
                                 {
                                     Visible = true,
                                     Alias = "Script",
-                                    Link = new TextLinkColumnInfo { TargetColumn = "script", TextHandling = CodeEditor.CodeEditorModes.SQL },
+                                    Link = new TextLinkColumnInfo { TargetColumn = "script", TextHandling = CodeEditorModes.SQL },
                                     DisplayIndex = 18
                                 }
                             },

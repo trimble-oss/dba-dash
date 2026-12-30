@@ -89,7 +89,7 @@ namespace DBADashGUI.Performance
         /// The tab to show - e.g. <see cref="DetailControlBase.QueryStoreTab"/>.  If omitted, Query Stats, or Query Store
         /// where the instance doesn't collect query stats.
         /// </param>
-        public static void OpenHash(QueryHashDetailControl.HashKind kind, int instanceId, string hash, string databaseName = null,
+        public static void OpenHash(HashKind kind, int instanceId, string hash, string databaseName = null,
             bool? queryStoreOn = null, string tab = null)
         {
             if (instanceId <= 0 || string.IsNullOrWhiteSpace(hash) || !QueryHashDetailControl.NormalizeHash(hash).IsHex()) return;

@@ -1,3 +1,4 @@
+using DBADashGUI.SchemaCompare;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DBADash.Viewers.GUI.Test
@@ -17,7 +18,7 @@ namespace DBADash.Viewers.GUI.Test
             using var viewer = new DBADashGUI.CodeViewer
             {
                 Code = "<a><b>1</b></a>",
-                Language = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.XML
+                Language = CodeEditorModes.XML
             };
 
             StringAssert.Contains(viewer.Code, "<b>1</b>");
@@ -30,15 +31,15 @@ namespace DBADash.Viewers.GUI.Test
             using var viewer = new DBADashGUI.CodeViewer
             {
                 Code = "<?query Proc1   ?>",
-                Language = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.XML
+                Language = CodeEditorModes.XML
             };
 
             StringAssert.Contains(viewer.Code, "Proc1");
         }
 
-        private const DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes Xml = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.XML;
-        private const DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes Json = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.Json;
-        private const DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes Sql = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.SQL;
+        private const CodeEditorModes Xml = CodeEditorModes.XML;
+        private const CodeEditorModes Json = CodeEditorModes.Json;
+        private const CodeEditorModes Sql = CodeEditorModes.SQL;
 
         /// <summary>
         /// XML is formatted unless asked not to be - View File Text shows a file as written - and Format switches
