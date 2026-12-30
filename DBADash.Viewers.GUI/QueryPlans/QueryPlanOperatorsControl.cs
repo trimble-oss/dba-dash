@@ -25,25 +25,22 @@ namespace DBADashGUI.QueryPlans
     /// </summary>
     public sealed class QueryPlanOperatorsControl : UserControl
     {
-        private const string NodeIdColumn = "NodeId";
+        private const string NodeIdColumn = PlanOperatorGrid.NodeId;
         private const string ShowColumn = "Show";
-        private const string OperatorColumn = "Operator";
-        private const string CostPercentColumn = "CostPercent";
-        private const string EstimateErrorColumn = "EstimateError";
-        private const string ElapsedColumn = "Elapsed";
-        private const string CpuColumn = "Cpu";
-        private const string InsightsColumn = "Insights";
-        private const string RowsInColumn = "RowsIn";
-        private const string SeekPredicateColumn = "SeekPredicate";
-        private const string PredicateColumn = "Predicate";
-        private const string RowsOutColumn = "RowsOut";
-        private const string RowsDiffColumn = "RowsDiff";
+        private const string OperatorColumn = PlanOperatorGrid.Operator;
+        private const string CostPercentColumn = PlanOperatorGrid.CostPercent;
+        private const string EstimateErrorColumn = PlanOperatorGrid.EstimateError;
+        private const string ElapsedColumn = PlanOperatorGrid.Elapsed;
+        private const string CpuColumn = PlanOperatorGrid.Cpu;
+        private const string InsightsColumn = PlanOperatorGrid.Insights;
+        private const string RowsInColumn = PlanOperatorGrid.RowsIn;
+        private const string SeekPredicateColumn = PlanOperatorGrid.SeekPredicate;
+        private const string PredicateColumn = PlanOperatorGrid.Predicate;
+        private const string RowsOutColumn = PlanOperatorGrid.RowsOut;
+        private const string RowsDiffColumn = PlanOperatorGrid.RowsDiff;
 
         // Hidden: the worst severity among a row's insights, for the colour of its count.
-        private const string SeverityColumn = "WorstSeverity";
-
-        /// <summary>Longest predicate shown in a cell.  The whole of it is on the properties panel.</summary>
-        private const int MaxPredicateLength = 300;
+        private const string SeverityColumn = PlanOperatorGrid.WorstSeverity;
 
         private readonly DBADashDataGridView _grid = new()
         {
@@ -89,7 +86,7 @@ namespace DBADashGUI.QueryPlans
 
         private const string AnyOperator = "(Any Operator)";
 
-        private readonly DataTable _table = NewTable();
+        private readonly DataTable _table = PlanOperatorGrid.NewTable();
         private readonly DataView _view;
 
         /// <summary>
@@ -349,95 +346,52 @@ namespace DBADashGUI.QueryPlans
 
         // ---------------------------------------------------------------- columns and rows
 
-        private static DataTable NewTable()
-        {
-            var table = new DataTable();
-            table.Columns.Add(NodeIdColumn, typeof(int));
-            table.Columns.Add(OperatorColumn, typeof(string));
-            table.Columns.Add("LogicalOp", typeof(string));
-            table.Columns.Add("Category", typeof(string));
-            table.Columns.Add("Object", typeof(string));
-            table.Columns.Add("Index", typeof(string));
-            table.Columns.Add(CostPercentColumn, typeof(double));
-            table.Columns.Add("OperatorCost", typeof(double));
-            table.Columns.Add("SubtreeCost", typeof(double));
-            table.Columns.Add("EstimatedRows", typeof(double));
-            table.Columns.Add("EstimatedExecutions", typeof(double));
-            table.Columns.Add("EstimatedRowsAll", typeof(double));
-            table.Columns.Add("ActualRows", typeof(double));
-            table.Columns.Add("ActualExecutions", typeof(long));
-            table.Columns.Add("RowsRead", typeof(long));
-            table.Columns.Add(RowsInColumn, typeof(double));
-            table.Columns.Add(RowsOutColumn, typeof(double));
-            table.Columns.Add(RowsDiffColumn, typeof(double));
-            table.Columns.Add(EstimateErrorColumn, typeof(double));
-            table.Columns.Add(ElapsedColumn, typeof(long));
-            table.Columns.Add(CpuColumn, typeof(long));
-            table.Columns.Add("LogicalReads", typeof(long));
-            table.Columns.Add("PhysicalReads", typeof(long));
-            table.Columns.Add("MemoryUsed", typeof(long));
-            table.Columns.Add("Mode", typeof(string));
-            table.Columns.Add("Parallel", typeof(string));
-            table.Columns.Add(InsightsColumn, typeof(int));
-            table.Columns.Add("SeekPredicate", typeof(string));
-            table.Columns.Add("Predicate", typeof(string));
-            table.Columns.Add(SeverityColumn, typeof(int));
-            return table;
-        }
-
         private void AddColumns()
         {
-            AddColumn(NodeIdColumn, "Node", "N0", "Showplan's node id for the operator.");
-
-            _grid.Columns.Add(new DataGridViewLinkColumn
+            foreach (var column in PlanOperatorGrid.Columns)
             {
-                Name = ShowColumn,
-                HeaderText = "",
-                Text = "Show",
-                UseColumnTextForLinkValue = true,
-                Width = 50,
-                SortMode = DataGridViewColumnSortMode.NotSortable,
-                ToolTipText = "Select this operator on the plan.  Double clicking a row does the same."
-            });
+                switch (column.Name)
+                {
+                    case InsightsColumn:
+                        _grid.Columns.Add(new DataGridViewLinkColumn
+                        {
+                            Name = InsightsColumn,
+                            DataPropertyName = InsightsColumn,
+                            HeaderText = column.Header,
+                            ValueType = typeof(int),
+                            TrackVisitedState = false,
+                            SortMode = DataGridViewColumnSortMode.Programmatic,
+                            ToolTipText = column.ToolTip,
+                            DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.TopRight }
+                        });
+                        break;
 
-            AddTextColumn(OperatorColumn, "Operator", null);
-            AddTextColumn("LogicalOp", "Logical Operation", null);
-            AddTextColumn("Category", "Category", "The colour family the operator is drawn in on the plan.");
-            AddTextColumn("Object", "Object", "The table, view or function the operator reads or writes.");
-            AddTextColumn("Index", "Index", null);
-            AddColumn(CostPercentColumn, "Cost %", "0.0", "The operator's own estimated cost as a share of the statement's - the figure SSMS shows on the node.");
-            AddColumn("OperatorCost", "Est. Cost", "#,##0.####", "The operator's own estimated cost: its subtree cost less its inputs'.");
-            AddColumn("SubtreeCost", "Est. Subtree Cost", "#,##0.####", "The estimated cost of the operator and everything feeding it.");
-            AddColumn("EstimatedRows", "Est. Rows", "#,##0.##", "Rows the optimizer expected per execution.");
-            AddColumn("EstimatedExecutions", "Est. Executions", "#,##0.##", "How many times the optimizer expected the operator to run.");
-            AddColumn("EstimatedRowsAll", "Est. Rows (All)", "#,##0.##", "Rows the optimizer expected across all the executions it expected.");
-            AddColumn("ActualRows", "Actual Rows", "N0", "Rows the operator returned, across every execution.");
-            AddColumn("ActualExecutions", "Actual Executions", "N0", null);
-            AddColumn("RowsRead", "Rows Read", "N0", "Rows read before the residual predicate was applied.  Many more than Actual Rows means rows read and thrown away.");
-            AddColumn(RowsInColumn, "Rows In", "N0", "Rows the operator's inputs handed it - zero for an operator with no inputs, such as a scan or seek.  Actual on an actual plan, estimated for all executions on an estimated one.");
-            AddColumn(RowsOutColumn, "Rows Out", "N0", "Rows the operator handed on, counted the same way as Rows In.");
-            AddColumn(RowsDiffColumn, "Rows Diff", "+#,##0;-#,##0;0", "Rows Out less Rows In: positive where the operator introduced rows - a scan or seek reading them, or a join multiplying them - and negative where it removed them.  Sort largest first to find where the plan's rows come from.");
-            AddColumn(EstimateErrorColumn, "Estimate Error", null, "How far the row estimate was out, as a multiple either way, comparing actual rows with the estimate for the executions that happened.");
-            AddColumn(ElapsedColumn, "Elapsed (ms)", "N0", null);
-            AddColumn(CpuColumn, "CPU (ms)", "N0", null);
-            AddColumn("LogicalReads", "Logical Reads", "N0", null);
-            AddColumn("PhysicalReads", "Physical Reads", "N0", null);
-            AddColumn("MemoryUsed", "Memory Used (KB)", "N0", "Memory grant the operator used.");
-            AddTextColumn("Mode", "Mode", "Row or batch mode: as it ran on an actual plan, as the optimizer expected on an estimated one.");
-            AddTextColumn("Parallel", "Parallel", null);
-            _grid.Columns.Add(new DataGridViewLinkColumn
-            {
-                Name = InsightsColumn,
-                DataPropertyName = InsightsColumn,
-                HeaderText = "Insights",
-                ValueType = typeof(int),
-                TrackVisitedState = false,
-                SortMode = DataGridViewColumnSortMode.Programmatic,
-                ToolTipText = "Warnings, missing indexes and DBA Dash's own findings about the operator - what the properties panel shows for it.  Click to go to the operator on the plan, where the panel shows them in full.",
-                DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.TopRight }
-            });
-            AddLinkColumn(SeekPredicateColumn, "Seek Predicate", "The part of the predicate that navigated the index.  Click to open it in full.");
-            AddLinkColumn(PredicateColumn, "Predicate", "The residual predicate, tested against every row the operator reads.  Click to open it in full.");
+                    case SeekPredicateColumn or PredicateColumn:
+                        AddLinkColumn(column.Name, column.Header, column.ToolTip);
+                        break;
+
+                    case var _ when column.Type == typeof(string):
+                        AddTextColumn(column.Name, column.Header, column.ToolTip);
+                        break;
+
+                    default:
+                        AddColumn(column.Name, column.Header, column.Format, column.ToolTip);
+                        break;
+                }
+
+                if (column.Name != NodeIdColumn) continue;
+
+                _grid.Columns.Add(new DataGridViewLinkColumn
+                {
+                    Name = ShowColumn,
+                    HeaderText = "",
+                    Text = "Show",
+                    UseColumnTextForLinkValue = true,
+                    Width = 50,
+                    SortMode = DataGridViewColumnSortMode.NotSortable,
+                    ToolTipText = "Select this operator on the plan.  Double clicking a row does the same."
+                });
+            }
 
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = SeverityColumn, DataPropertyName = SeverityColumn, Visible = false });
         }
@@ -476,53 +430,7 @@ namespace DBADashGUI.QueryPlans
         private void BuildRows(PlanStatement statement)
         {
             _rows.Clear();
-
-            var includeDatabase = statement.Operators
-                .SelectMany(op => op.Objects)
-                .Select(o => o.Database)
-                .Where(database => !string.IsNullOrEmpty(database))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count() > 1;
-
-            foreach (var op in statement.Operators)
-            {
-                var runtime = op.Runtime;
-                var insights = PlanInsights.ForOperator(op, statement);
-
-                _rows.Add((op.NodeId, new object[]
-                {
-                    op.NodeId,
-                    op.DisplayName,
-                    op.LogicalOp,
-                    PlanOperatorClassifier.CategoryName(op.Category),
-                    ObjectNames(op, includeDatabase),
-                    IndexNames(op),
-                    op.CostPercent * 100,
-                    op.OperatorCost,
-                    op.EstimatedTotalSubtreeCost,
-                    op.EstimateRows,
-                    op.EstimatedExecutions,
-                    op.EstimatedTotalRows,
-                    Value(op.ActualRows),
-                    runtime is null ? DBNull.Value : runtime.ActualExecutions,
-                    Value(runtime?.ActualRowsRead),
-                    op.RowsIn,
-                    op.RowsForDisplay,
-                    op.RowsDiff,
-                    Value(op.RowEstimateError),
-                    Value(op.ElapsedMs(_timeMode)),
-                    Value(op.CpuMs(_timeMode)),
-                    Value(runtime?.ActualLogicalReads),
-                    Value(runtime?.ActualPhysicalReads),
-                    Value(runtime?.UsedMemoryGrantKb),
-                    runtime?.ActualExecutionMode ?? op.EstimatedExecutionMode,
-                    op.IsParallel ? "Yes" : string.Empty,
-                    insights.Count,
-                    Predicate(op.SeekPredicate),
-                    Predicate(op.Predicate),
-                    insights.Count == 0 ? DBNull.Value : (int)insights.Max(i => i.Severity)
-                }));
-            }
+            _rows.AddRange(PlanOperatorGrid.Rows(statement, _timeMode));
 
             var timeNote = _timeMode == OperatorTimeMode.Own
                 ? "The operator's own time, with the time of its inputs taken out."
@@ -531,60 +439,14 @@ namespace DBADashGUI.QueryPlans
             _grid.Columns[CpuColumn]!.ToolTipText = timeNote;
         }
 
-        // A Clustered Update names every index it maintains; the table is usually the same for all.
-        // The database is left off when every object is in the same one, where it is the same words on
-        // every row and pushes the table name out of the column.
-        private static string ObjectNames(PlanOperator op, bool includeDatabase) =>
-            string.Join(", ", op.Objects.Select(o =>
-                {
-                    var name = includeDatabase
-                        ? o.QualifiedTableName
-                        : string.Join(".", new[] { o.Schema, o.Table }.Where(part => !string.IsNullOrEmpty(part)));
-                    return string.IsNullOrEmpty(o.Alias) || o.Alias == o.Table || name.Length == 0 ? name : name + " AS " + o.Alias;
-                })
-                .Where(name => name.Length > 0)
-                .Distinct());
-
-        private static string IndexNames(PlanOperator op) =>
-            string.Join(", ", op.Objects.Select(o => o.Index).Where(index => !string.IsNullOrEmpty(index)).Distinct());
-
-        private static string Predicate(string predicate) =>
-            string.IsNullOrWhiteSpace(predicate) ? string.Empty : SingleLine(predicate);
-
-        // Collapsed onto one line and cut short, so a predicate laid out over many lines fits a row.
-        private static string SingleLine(string value)
-        {
-            var collapsed = string.Join(' ', value.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
-            return collapsed.Length <= MaxPredicateLength ? collapsed : collapsed[..MaxPredicateLength] + "…";
-        }
-
-        private static object Value<T>(T? value) where T : struct => value is { } v ? v : DBNull.Value;
-
         /// <summary>
         /// Hide the columns no operator has a value for - an estimated plan has no actuals, and most
         /// plans have no memory consumers or parallelism - so the width goes to the columns that say something.
         /// </summary>
         private void HideEmptyColumns(PlanStatement statement)
         {
-            var ops = statement.Operators.ToList();
-            var actual = ops.Any(op => op.HasRuntime);
-
-            foreach (var name in new[] { "ActualRows", "ActualExecutions", EstimateErrorColumn })
-            {
-                _grid.Columns[name]!.Visible = actual;
-            }
-
-            _grid.Columns["Object"]!.Visible = ops.Any(op => op.Objects.Count > 0);
-            _grid.Columns["Index"]!.Visible = ops.Any(op => op.Objects.Any(o => !string.IsNullOrEmpty(o.Index)));
-            _grid.Columns["RowsRead"]!.Visible = ops.Any(op => op.Runtime?.ActualRowsRead is not null);
-            _grid.Columns[ElapsedColumn]!.Visible = ops.Any(op => op.ElapsedMs(_timeMode) is not null);
-            _grid.Columns[CpuColumn]!.Visible = ops.Any(op => op.CpuMs(_timeMode) is not null);
-            _grid.Columns["LogicalReads"]!.Visible = ops.Any(op => op.Runtime?.ActualLogicalReads is not null);
-            _grid.Columns["PhysicalReads"]!.Visible = ops.Any(op => op.Runtime?.ActualPhysicalReads is not null);
-            _grid.Columns["MemoryUsed"]!.Visible = ops.Any(op => op.Runtime?.UsedMemoryGrantKb is > 0);
-            _grid.Columns["Parallel"]!.Visible = ops.Any(op => op.IsParallel);
-            _grid.Columns["SeekPredicate"]!.Visible = ops.Any(op => !string.IsNullOrWhiteSpace(op.SeekPredicate));
-            _grid.Columns["Predicate"]!.Visible = ops.Any(op => !string.IsNullOrWhiteSpace(op.Predicate));
+            var empty = PlanOperatorGrid.EmptyColumns(statement, _timeMode);
+            foreach (var column in PlanOperatorGrid.Columns) _grid.Columns[column.Name]!.Visible = !empty.Contains(column.Name);
         }
 
         // Sized once per statement, so a column the reader drags keeps its width until the next one.

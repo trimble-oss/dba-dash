@@ -81,6 +81,12 @@ namespace DBADash.QueryPlan.Skia
             set => _style.FadeOffPath = value;
         }
 
+        /// <summary>
+        /// Draw the operator icons from pictures that are already in the palette's colours, rather than recolouring them as they
+        /// are drawn.  For an SVG canvas, which leaves out anything drawn through a colour filter or a layer.
+        /// </summary>
+        public bool RecolourIconsFirst { get; set; }
+
         public void Render(SKCanvas canvas, PlanViewController controller)
         {
             ArgumentNullException.ThrowIfNull(canvas);
@@ -373,6 +379,12 @@ namespace DBADash.QueryPlan.Skia
             if (svg is not null)
             {
                 var area = new SKRect(chip.Left + inset, chip.Top + inset, chip.Right - inset, chip.Bottom - inset);
+                if (RecolourIconsFirst)
+                {
+                    DrawPicture(canvas, svg.PictureIn(Faded(Palette.IconSymbol, fade), Faded(Palette.IconAccent, fade)), area, null, 0);
+                    return;
+                }
+
                 using var twoTone = TwoTone(Faded(Palette.IconSymbol, fade), Faded(Palette.IconAccent, fade));
                 DrawPicture(canvas, svg.Picture, area, twoTone, 0);
                 return;
@@ -455,6 +467,13 @@ namespace DBADash.QueryPlan.Skia
                 .PostConcat(SKMatrix.CreateTranslation(
                     area.MidX - (bounds.Width * scale / 2),
                     area.MidY - (bounds.Height * scale / 2)));
+
+            // Without a paint, which would make it a layer: an SVG canvas leaves those out too.
+            if (RecolourIconsFirst)
+            {
+                canvas.DrawPicture(picture, in matrix);
+                return;
+            }
 
             using var paint = new SKPaint { IsAntialias = true };
             // Not disposed with the paint: the caller owns the filter.

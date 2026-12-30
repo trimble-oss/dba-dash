@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Xml.Linq;
 using DBADash.QueryPlan.Model;
 using SkiaSharp;
 using Svg.Skia;
@@ -57,6 +59,33 @@ namespace DBADash.QueryPlan.Skia
 
         /// <summary>The drawing, in the SVG's own coordinates - see <see cref="SKPicture.CullRect"/>.</summary>
         internal SKPicture Picture => Svg.Picture!;
+
+        private readonly ConcurrentDictionary<(SKColor Symbol, SKColor Accent), Lazy<SKSvg>> _recoloured = new();
+
+        /// <summary>
+        /// A tinted icon's drawing already in the colours it is wanted in, for a canvas that can't recolour one as it draws
+        /// it - see <see cref="PlanRenderer.RecolourIconsFirst"/>.  Kept, as there are only a theme's colours to have it in.
+        /// </summary>
+        internal SKPicture PictureIn(SKColor symbol, SKColor accent) => _recoloured.GetOrAdd((symbol, accent), key => new Lazy<SKSvg>(() =>
+        {
+            // The same two tones as PlanRenderer.TwoTone: black marks in the symbol colour, pure red ones in the accent.
+            var root = XElement.Parse(Source);
+            if (root.Attribute("fill") is null) root.SetAttributeValue("fill", "#000");
+            foreach (var attribute in root.DescendantsAndSelf().Attributes().Where(a => a.Name.LocalName is "fill" or "stroke"))
+            {
+                attribute.Value = attribute.Value.Trim().ToLowerInvariant() switch
+                {
+                    "none" => "none",
+                    "red" or "#f00" or "#ff0000" => Html(key.Accent),
+                    _ => Html(key.Symbol)
+                };
+            }
+
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(root.ToString(SaveOptions.DisableFormatting)));
+            return SKSvg.CreateFromStream(stream);
+        })).Value.Picture!;
+
+        private static string Html(SKColor colour) => $"#{colour.Red:x2}{colour.Green:x2}{colour.Blue:x2}";
     }
 
     /// <summary>

@@ -186,10 +186,10 @@ namespace DBADash.Reports
                 try
                 {
                     var id = $"chart{images.Count + 1}@dbadash";
-                    var (png, legend) = chart.Render(width, height);
-                    images.Add(new DailyReportImage { ContentId = id, Png = png });
+                    var image = chart.Render(width, height);
+                    images.Add(new DailyReportImage { ContentId = id, Png = image.Png });
                     html.Append($"<img src=\"cid:{id}\" width=\"{width}\" height=\"{height}\" alt=\"{DailyReportRenderer.Enc(title)}\" style=\"display:block;width:100%;max-width:{width}px;height:auto;border:0\">");
-                    AppendLegend(legend, html);
+                    AppendLegend(image.Legend, html);
                 }
                 catch (Exception ex)
                 {
@@ -209,7 +209,7 @@ namespace DBADash.Reports
             if (allItems.Count == 0) return;
             var legend = allItems.Take(MaxLegendItems).ToList();
             var more = allItems.Count > legend.Count ? $"<div style=\"padding:4px 8px 0 8px;font-size:12px;text-align:center\">and {allItems.Count - legend.Count} more</div>" : string.Empty;
-            static string Share(ReportChartLegendItem item) => item.Share?.ToString("0.0%", CultureInfo.InvariantCulture);
+            static string Share(ReportChartLegendItem item) => (item.Value == null ? "" : DailyReportRenderer.Enc(item.Value) + " &nbsp;") + item.Share?.ToString("0.0%", CultureInfo.InvariantCulture);
             static string Swatch(ReportChartLegendItem item) => $"<span style=\"color:{item.HtmlColor}\">&#9632;</span>";
             if (legend.All(i => i.Name.Length <= MaxInlineLegendLength))
             {
@@ -223,7 +223,7 @@ namespace DBADash.Reports
             {
                 var name = item.Name.Length > MaxLegendLength ? item.Name[..MaxLegendLength] + "…" : item.Name;
                 html.Append($"<tr><td width=\"14\" valign=\"top\">{Swatch(item)}</td><td valign=\"top\" style=\"word-break:break-word\">{DailyReportRenderer.Enc(name)}</td>");
-                if (item.Share.HasValue) html.Append($"<td width=\"50\" valign=\"top\" align=\"right\" style=\"padding-right:14px\"><b>{Share(item)}</b></td>");
+                if (item.Share.HasValue) html.Append($"<td width=\"{(item.Value == null ? 50 : 130)}\" valign=\"top\" align=\"right\" style=\"padding-right:14px\"><b>{Share(item)}</b></td>");
                 html.Append("</tr>");
             }
             html.Append("</table>").Append(more);

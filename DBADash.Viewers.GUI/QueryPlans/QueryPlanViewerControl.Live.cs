@@ -320,7 +320,7 @@ namespace DBADashGUI.QueryPlans
             _xmlStale = true;
             ShowXmlIfStale();
 
-            SetSummary(Summarise(statement, _graphControl.PlanLayout));
+            SetSummary(PlanGrids.Summarise(statement, _graphControl.PlanLayout.Nodes.Count - 1));
 
             // The matches again, on the new operators - without going to the first one as typing does, which would move
             // the view on every refresh.
