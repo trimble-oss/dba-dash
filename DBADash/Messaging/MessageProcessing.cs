@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 namespace DBADash.Messaging
 {
@@ -374,6 +375,38 @@ namespace DBADash.Messaging
             cmd.Parameters.AddWithValue("@RecvReqDlgHandle", handle);
             await cn.OpenAsync();
             await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>The code and description from the body of a Service Broker error message, or all of it if they can't be found</summary>
+        public static string ServiceBrokerXMLErrorToSimpleString(string xml)
+        {
+            try
+            {
+                var _byteOrderMarkUtf8 = Encoding.UTF8.GetString(Encoding.UTF8.GetPreamble());
+                if (xml.StartsWith(_byteOrderMarkUtf8))
+                {
+                    xml = xml.Remove(0, _byteOrderMarkUtf8.Length);
+                }
+                var errorElement = XElement.Parse(xml);
+                XNamespace ns = "http://schemas.microsoft.com/SQL/ServiceBroker/Error";
+                var codeElement = errorElement.Element(ns + "Code");
+                var descriptionElement = errorElement.Element(ns + "Description");
+
+                // If we have a code & description, return a formatted string
+                if (codeElement != null && descriptionElement != null)
+                {
+                    // Return the concatenated Code and Description
+                    return $"{codeElement.Value} {descriptionElement.Value}";
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Error parsing XML error message");
+                // If an exception occurs (e.g., invalid XML), return the full text
+            }
+
+            // Return the full text if elements are missing or an exception occurred
+            return xml;
         }
 
         public static async Task SendMessageToService(byte[] payload, int agentID, Guid messageGroup, string connectionString, int LifeTime, CancellationToken cancellationToken = default)

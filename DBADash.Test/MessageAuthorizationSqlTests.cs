@@ -335,6 +335,26 @@ AND NOT (p.class IN(1,3,6) AND p.permission_name IN(N'SELECT',N'EXECUTE',N'UNMAS
             Assert.AreEqual(0, unexpected.Count, "Review these grants for a way round the messaging checks: " + string.Join(", ", unexpected));
         }
 
+        /// <summary>Ending a conversation is only for ones with the service, from the side that started them.</summary>
+        [TestMethod]
+        public void EndConversationIsOnlyForTheSendersSide()
+        {
+            var payload = new CollectionMessage { ConnectionID = Guid.NewGuid().ToString() }.Serialize();
+            Assert.IsNull(Send(payload, "MessagingOnly"));
+            using var cn = Open();
+            using var target = new SqlCommand($"SELECT TOP(1) conversation_handle FROM dbo.DBADashServiceTargetQueue{AgentID} WHERE message_body = @Payload", cn);
+            target.Parameters.Add("@Payload", System.Data.SqlDbType.VarBinary, -1).Value = payload;
+            var handle = (Guid)target.ExecuteScalar();
+            int Connected(string side) => Query($"SELECT CAST(conversation_id AS NVARCHAR(36)) FROM sys.conversation_endpoints WHERE state = 'CO' AND is_initiator = {side} AND conversation_id = (SELECT conversation_id FROM sys.conversation_endpoints WHERE conversation_handle = '{handle}')").Count;
+
+            Assert.IsNull(Run(cn, "MessagingOnly", $"EXEC Messaging.EndConversation @ConversationHandle = '{handle}'", payload));
+            Assert.AreEqual(1, Connected("0"), "The service's side");
+
+            var sender = Query($"SELECT CAST(conversation_handle AS NVARCHAR(36)) FROM sys.conversation_endpoints WHERE is_initiator = 1 AND conversation_id = (SELECT conversation_id FROM sys.conversation_endpoints WHERE conversation_handle = '{handle}')").Single();
+            Assert.IsNull(Run(cn, "MessagingOnly", $"EXEC Messaging.EndConversation @ConversationHandle = '{sender}'", payload));
+            Assert.AreEqual(0, Connected("1"), "The sender's side");
+        }
+
         /// <summary>
         /// Nothing is granted on MessagingInternal or the Service Broker objects.  EXECUTE on MessagingInternal would allow
         /// any message to be sent, as would RECEIVE on the initiator queue - see Messaging.Setup.
@@ -361,7 +381,7 @@ AND (	(p.class = 3 AND p.major_id = SCHEMA_ID(N'MessagingInternal'))
         /// <summary>
         /// The modules that run as another user.  A module that runs as owner can do anything dbo can, so each must be
         /// checked so it can't be used to send a message.  Report.ProcedureInsights only reads report data (its dynamic SQL
-        /// is parameterised).  Signed modules are elevated the same way - there aren't any.
+        /// is parameterised).  Messaging.EndConversation only ends the sender's side of a conversation with the service.  Signed modules are elevated the same way - there aren't any.
         /// </summary>
         [TestMethod]
         public void OnlyReviewedModulesRunAsAnotherUser()
@@ -374,7 +394,7 @@ UNION ALL
 SELECT CONCAT(N'Signed: ',class_desc COLLATE DATABASE_DEFAULT,N' ',major_id)
 FROM sys.crypt_properties");
 
-            CollectionAssert.AreEquivalent(new[] { "Messaging.ReceiveReplyFromServiceToGUI", "MessagingInternal.SendMessage", "Report.ProcedureInsights" }, modules, string.Join(", ", modules));
+            CollectionAssert.AreEquivalent(new[] { "Messaging.EndConversation", "Messaging.ReceiveReplyFromServiceToGUI", "MessagingInternal.SendMessage", "Report.ProcedureInsights" }, modules, string.Join(", ", modules));
         }
 
         /// <summary>No role or user is made a member of a fixed database role (db_owner, db_ddladmin...) - only dbo.</summary>
