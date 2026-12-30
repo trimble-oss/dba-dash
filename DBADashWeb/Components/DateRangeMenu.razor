@@ -1,0 +1,67 @@
+<details class="menu" @ref="menu">
+    <summary title="Date range">
+        <span class="@(Value == DateRangeSelection.Default ? null : "changed")">@Value.Text</span>
+    </summary>
+    <div class="menu-body date-menu">
+        <div class="date-ranges">
+            @foreach (var (text, span) in DateRangeSelection.Ranges)
+            {
+                <button type="button" class="@(Value.Span == span ? "checked" : null)" @onclick="() => PickAsync(DateRangeSelection.Last(span))">@text</button>
+            }
+        </div>
+        <form class="custom-range" @onsubmit="CustomAsync">
+            <label>From <input type="datetime-local" @bind="from" required /></label>
+            <label>To <input type="datetime-local" @bind="to" required /></label>
+            @if (error != null)
+            {
+                <p class="error" role="alert">@error</p>
+            }
+            <button type="submit" class="primary">Use these dates</button>
+        </form>
+    </div>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public DateRangeSelection Value { get; set; } = DateRangeSelection.Default;
+    [Parameter] public EventCallback<DateRangeSelection> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+
+    private Microsoft.AspNetCore.Components.ElementReference menu;
+    private DateTime from;
+    private DateTime to;
+    private string? error;
+    [Inject] private PageScript Script { get; set; } = null!;
+
+    private (DateRangeSelection, TimeZoneInfo)? shown;
+
+    protected override void OnParametersSet()
+    {
+        if (shown == (Value, Zone)) return; // Something else on the page changed.  Keep dates that are being typed.
+        shown = (Value, Zone);
+        var range = Value.At(DateTime.UtcNow);
+        (from, to) = (Minute(range.FromUtc), Minute(range.ToUtc));
+    }
+
+    private DateTime Minute(DateTime utc)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(utc, Zone);
+        return local.AddTicks(-(local.Ticks % TimeSpan.TicksPerMinute));
+    }
+
+    private async Task PickAsync(DateRangeSelection value)
+    {
+        error = null;
+        await Script.CloseAsync(menu);
+        await ValueChanged.InvokeAsync(value);
+    }
+
+    private async Task CustomAsync()
+    {
+        if (DateRangeSelection.Between(from, to, Zone) is not { } value)
+        {
+            error = "To must be after From.";
+            return;
+        }
+        await PickAsync(value);
+    }
+}

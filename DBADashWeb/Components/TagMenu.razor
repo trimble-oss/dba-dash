@@ -1,0 +1,65 @@
+@* Tag filter and grouping.  Works as it does in the Windows app: values of one tag are alternatives, and different tags must all match. *@
+<details class="menu">
+    <summary><span class="@(Checked.Count > 0 ? "changed" : null)">Tags@(Checked.Count > 0 ? $" ({Checked.Count})" : null)</span></summary>
+    <div class="menu-body tag-menu">
+        @if (Tags.Count == 0)
+        {
+            <p>There are no tags.</p>
+        }
+        else
+        {
+            <button type="button" disabled="@(Checked.Count == 0)" @onclick="() => CheckedChanged.InvokeAsync(new HashSet<int>())">Clear</button>
+        }
+        @foreach (var group in Tags.GroupBy(t => t.Name))
+        {
+            <details open="@group.Any(t => Checked.Contains(t.TagID))">
+                <summary>@group.Key</summary>
+                @foreach (var tag in group)
+                {
+                    <label><input type="checkbox" checked="@Checked.Contains(tag.TagID)" @onchange="e => ToggleAsync(tag.TagID, e.Value is true)" /> @tag.Value</label>
+                }
+            </details>
+        }
+    </div>
+</details>
+<details class="menu">
+    <summary><span class="@(GroupBy.Count > 0 ? "changed" : null)">Group</span></summary>
+    <div class="menu-body group-menu">
+        @for (var i = 0; i <= Math.Min(GroupBy.Count, Levels - 1); i++)
+        {
+            var level = i;
+            <label>
+                @(level == 0 ? "Group by" : "Then by")
+                <select value="@(GroupBy.ElementAtOrDefault(level) ?? string.Empty)" @onchange="e => GroupAsync(level, e.Value as string)">
+                    <option value="">[None]</option>
+                    @foreach (var name in Tags.Select(t => t.Name).Distinct().Where(n => !GroupBy.Take(level).Contains(n)))
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+        }
+    </div>
+</details>
+
+@code {
+    private const int Levels = 3; // As many as dbo.Instances_Get has
+
+    [Parameter, EditorRequired] public IReadOnlyList<Tag> Tags { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlySet<int> Checked { get; set; } = new HashSet<int>();
+    [Parameter] public EventCallback<IReadOnlySet<int>> CheckedChanged { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<string> GroupBy { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> GroupByChanged { get; set; }
+
+    private Task ToggleAsync(int tagID, bool isChecked)
+    {
+        var value = Checked.ToHashSet();
+        if (isChecked) value.Add(tagID);
+        else value.Remove(tagID);
+        return CheckedChanged.InvokeAsync(value);
+    }
+
+    // The levels below may have the tag that was picked, so they start again
+    private Task GroupAsync(int level, string? name) =>
+        GroupByChanged.InvokeAsync(GroupBy.Take(level).Concat(string.IsNullOrEmpty(name) ? [] : [name]).ToList());
+}

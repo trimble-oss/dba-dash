@@ -1,0 +1,46 @@
+@* The tree's icons.  Drawn here rather than loaded, so they take the theme's colours. *@
+<svg class="icon icon-@Kind.ToString().ToLowerInvariant()" viewBox="0 0 16 16" aria-hidden="true">
+    @switch (Kind)
+    {
+        case NodeKind.Root:
+            <path d="M8 1 1 7h2v7h4v-4h2v4h4V7h2z" />
+            break;
+        case NodeKind.Instance:
+        case NodeKind.AzureServer:
+            <path d="M3 1h10v4H3zM3 6h10v4H3zM3 11h10v4H3z" /><path class="detail" d="M5 2.5h2v1H5zM5 7.5h2v1H5zM5 12.5h2v1H5z" />
+            break;
+        case NodeKind.Database:
+        case NodeKind.AzureDatabase:
+            <path d="M8 1C4.7 1 2.5 2 2.5 3.3v9.4C2.5 14 4.7 15 8 15s5.5-1 5.5-2.3V3.3C13.5 2 11.3 1 8 1z" /><ellipse class="detail" cx="8" cy="3.5" rx="4" ry="1.2" />
+            break;
+        case NodeKind.ElasticPool:
+            <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z" /><circle class="detail" cx="8" cy="8" r="3" />
+            break;
+        case NodeKind.Configuration:
+            <path d="M7 1h2l.4 2 1.6.7 1.7-1.1 1.4 1.4L13 5.700l.6 1.600 2 .4v2l-2 .4-.6 1.600 1.100 1.700-1.400 1.400-1.700-1.100-1.600.6L9 15H7l-.4-2-1.600-.6-1.700 1.100-1.400-1.400L3 10.400l-.6-1.600L.5 8.500v-2l1.900-.4L3 4.500 1.900 2.800l1.400-1.400L5 2.500 6.600 2z" /><circle class="detail" cx="8" cy="8" r="2.200" />
+            break;
+        case NodeKind.Checks:
+            <path d="M6.500 13 1.500 8l1.800-1.800 3.200 3.200 6.200-6.200L14.500 5z" />
+            break;
+        case NodeKind.HADR:
+            <path d="M8 1 2 3.500V8c0 3.500 2.500 6 6 7 3.500-1 6-3.500 6-7V3.500z" />
+            break;
+        case NodeKind.Storage:
+            <path d="M1 5h14v6H1z" /><circle class="detail" cx="12.500" cy="8" r="1" />
+            break;
+        case NodeKind.Jobs:
+        case NodeKind.ElasticJobs:
+            <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z" /><path class="detail" d="M7.300 4h1.400v3.700l2.600 1.500-.7 1.200-3.300-1.900z" />
+            break;
+        case NodeKind.Tags:
+            <path d="M1 1h6l8 8-6 6-8-8z" /><circle class="detail" cx="4" cy="4" r="1.200" />
+            break;
+        default:
+            <path d="M1 3h5l1.500 2H15v8.500H1z" />
+            break;
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public NodeKind Kind { get; set; }
+}
