@@ -1,3 +1,4 @@
+using DBADash;
 using Microsoft.Extensions.Configuration;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -20,7 +21,6 @@ public static class AiHttpsHosting
     public const string ServiceUrlHttpsConfigurationKey = "Security:ServiceUrlHttps";
 
     private const string DefaultCertificateSection = "Kestrel:Certificates:Default";
-    private const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
 
     public static bool IsCustomHostingConfigured(IConfiguration configuration) =>
         !string.IsNullOrWhiteSpace(configuration["Urls"])
@@ -131,7 +131,7 @@ public static class AiHttpsHosting
 
     /// <summary>
     /// Picks the store certificate the way Kestrel does: CurrentUser and My unless set,
-    /// valid certificates only unless AllowInvalid, then <see cref="SelectServerCertificate"/>.
+    /// valid certificates only unless AllowInvalid, then <see cref="HttpsCertificate.SelectServerCertificate"/>.
     /// </summary>
     private static string? FindStoreThumbprint(IConfiguration section)
     {
@@ -149,39 +149,13 @@ public static class AiHttpsHosting
         var matches = store.Certificates.Find(X509FindType.FindBySubjectName, section["Subject"]!, validOnly: !allowInvalid);
         try
         {
-            return SelectServerCertificate(matches)?.Thumbprint;
+            return HttpsCertificate.SelectServerCertificate(matches)?.Thumbprint;
         }
         finally
         {
             foreach (var match in matches)
                 match.Dispose();
         }
-    }
-
-    /// <summary>
-    /// Kestrel's choice among store matches: server authentication allowed, a private key, then the latest expiry.
-    /// </summary>
-    public static X509Certificate2? SelectServerCertificate(IEnumerable<X509Certificate2> candidates) =>
-        candidates
-            .Where(IsAllowedForServerAuthentication)
-            .Where(certificate => certificate.HasPrivateKey)
-            .OrderByDescending(certificate => certificate.NotAfter)
-            .FirstOrDefault();
-
-    private static bool IsAllowedForServerAuthentication(X509Certificate2 certificate)
-    {
-        var hasEnhancedKeyUsage = false;
-        foreach (var extension in certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>())
-        {
-            hasEnhancedKeyUsage = true;
-            foreach (var usage in extension.EnhancedKeyUsages)
-            {
-                if (usage.Value == ServerAuthenticationOid)
-                    return true;
-            }
-        }
-
-        return !hasEnhancedKeyUsage;
     }
 
     // Kestrel accepts * and + as "any host", which Uri cannot parse.

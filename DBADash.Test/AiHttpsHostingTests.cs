@@ -178,8 +178,8 @@ namespace DBADash.Test
             using var newerWithKey = CreateCertificate("aiserver.example", DateTimeOffset.UtcNow.AddDays(90), serverAuth: true);
             using var newerPublicOnly = X509CertificateLoader.LoadCertificate(newerWithKey.RawData);
 
-            Assert.AreEqual(usable.Thumbprint, AiHttpsHosting.SelectServerCertificate(new[] { usable, newerClientOnly, newerPublicOnly })?.Thumbprint);
-            Assert.AreEqual(newerWithKey.Thumbprint, AiHttpsHosting.SelectServerCertificate(new[] { usable, newerWithKey })?.Thumbprint);
+            Assert.AreEqual(usable.Thumbprint, HttpsCertificate.SelectServerCertificate(new[] { usable, newerClientOnly, newerPublicOnly })?.Thumbprint);
+            Assert.AreEqual(newerWithKey.Thumbprint, HttpsCertificate.SelectServerCertificate(new[] { usable, newerWithKey })?.Thumbprint);
         }
 
         [TestMethod]

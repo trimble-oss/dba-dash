@@ -727,10 +727,10 @@ private static string GetPlainText(string value)
         AiCertificateListItem match = null;
         if (!string.IsNullOrWhiteSpace(selectedThumbprint))
         {
-            var normalized = AiHttpsCertificate.NormalizeThumbprint(selectedThumbprint);
+            var normalized = HttpsCertificate.NormalizeThumbprint(selectedThumbprint);
             foreach (AiCertificateListItem item in cboAiCertificate.Items)
             {
-                if (item.Thumbprint != null && string.Equals(AiHttpsCertificate.NormalizeThumbprint(item.Thumbprint), normalized, StringComparison.OrdinalIgnoreCase))
+                if (item.Thumbprint != null && string.Equals(HttpsCertificate.NormalizeThumbprint(item.Thumbprint), normalized, StringComparison.OrdinalIgnoreCase))
                 {
                     match = item;
                     break;
@@ -800,7 +800,7 @@ private static string GetPlainText(string value)
             return "The selected certificate expired on " + selected.NotAfter.Value.ToString("d") + ".";
         }
 
-        if (selected.Certificate != null && !AiHttpsCertificate.HostMatches(selected.Certificate, uri.Host))
+        if (selected.Certificate != null && !HttpsCertificate.HostMatches(selected.Certificate, uri.Host))
         {
             return "The certificate name does not match " + uri.Host + ". GUI clients that rely on Windows trust will reject it. Clients can still connect while the repository thumbprint matches this certificate.";
         }

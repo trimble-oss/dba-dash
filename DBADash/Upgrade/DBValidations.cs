@@ -119,6 +119,14 @@ namespace DBADash
 
         public static (Version Version, bool DeployInProgress) GetDBVersion(string connectionString)
         {
+            using var cn = new SqlConnection(connectionString);
+            cn.Open();
+            return GetDBVersion(cn);
+        }
+
+        /// <param name="cn">An open connection, which is left open</param>
+        public static (Version Version, bool DeployInProgress) GetDBVersion(SqlConnection cn)
+        {
             var sql = @"
 DECLARE @DeployInProgress BIT = 0
 IF EXISTS(  SELECT 1
@@ -156,10 +164,7 @@ BEGIN
 	RAISERROR('Invalid database',11,1)
 END
 ";
-            using var cn = new SqlConnection(connectionString);
             using var cmd = new SqlCommand(sql, cn);
-
-            cn.Open();
             using var rdr = cmd.ExecuteReader();
             string version = null;
             var deployInProgress = false;

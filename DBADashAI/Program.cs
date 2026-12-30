@@ -166,7 +166,7 @@ else if (ShouldListenOnHttps(builder.Configuration, registrationServiceUrl, list
         registrationServiceUrl!,
         certificateDirectory);
     if (Uri.TryCreate(registrationServiceUrl, UriKind.Absolute, out var serviceUri)
-        && !AiHttpsCertificate.HostMatches(certificate, serviceUri.Host))
+        && !HttpsCertificate.HostMatches(certificate, serviceUri.Host))
     {
         Log.Warning(
             "HTTPS certificate {Thumbprint} does not match {Host}. Clients that require a trusted name will fail until the certificate name matches. Clients still accept this certificate while the repository thumbprint matches it.",

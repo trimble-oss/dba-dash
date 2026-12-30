@@ -264,39 +264,38 @@ namespace DBADash
             cmd.Parameters.AddWithValue("DBADashAgentID", id);
             cn.Open();
             using var rdr = cmd.ExecuteReader();
-            if (rdr.Read())
+            return rdr.Read() ? FromRecord(rdr) : throw new ArgumentException("Agent not found");
+        }
+
+        /// <summary>The agent in a row of dbo.DBADashAgent_Get</summary>
+        public static DBADashAgent FromRecord(System.Data.IDataRecord rdr)
+        {
+            var allowedScripts = rdr["AllowedScripts"].ToString() ?? string.Empty;
+            var allowedCustomProcs = rdr["AllowedCustomProcs"].ToString() ?? string.Empty;
+            return new DBADashAgent()
             {
-                var allowedScripts = rdr["AllowedScripts"].ToString() ?? string.Empty;
-                var allowedCustomProcs = rdr["AllowedCustomProcs"].ToString() ?? string.Empty;
-                return new DBADashAgent()
-                {
-                    AgentServiceName = rdr["AgentServiceName"].ToString(),
-                    AgentHostName = rdr["AgentHostName"].ToString(),
-                    AgentPath = rdr["AgentPath"].ToString(),
-                    AgentVersion = rdr["AgentVersion"].ToString(),
-                    ServiceSQSQueueUrl = rdr["ServiceSQSQueueURL"].ToString(),
-                    S3Path = rdr["S3Path"] == DBNull.Value ? null : rdr["S3Path"].ToString(),
-                    MessagingEnabled = rdr["MessagingEnabled"] != DBNull.Value && (bool)rdr["MessagingEnabled"],
-                    KillSessionEnabled = rdr["KillSessionEnabled"] != DBNull.Value && (bool)rdr["KillSessionEnabled"],
-                    PlanForcingEnabled = rdr["PlanForcingEnabled"] != DBNull.Value && (bool)rdr["PlanForcingEnabled"],
-                    AdhocXEMaxDurationSeconds = rdr["AdhocXEMaxDurationSeconds"] != DBNull.Value
-                        ? (int)rdr["AdhocXEMaxDurationSeconds"]
-                        : CollectionConfig.DefaultAdhocXEMaxDurationSeconds,
-                    AllowedScriptsCSV = allowedScripts,
-                    AllowedCustomProcsCSV = allowedCustomProcs,
-                    ManageXESessions = rdr["ManageXESessions"] == DBNull.Value ? null : rdr["ManageXESessions"].ToString(),
-                    WatchXESessions = rdr["WatchXESessions"] == DBNull.Value ? null : rdr["WatchXESessions"].ToString(),
-                    AdhocXEEnabled = rdr["AdhocXEEnabled"] != DBNull.Value && (bool)rdr["AdhocXEEnabled"],
-                    ScheduleChangesEnabled = rdr["ScheduleChangesEnabled"] != DBNull.Value && (bool)rdr["ScheduleChangesEnabled"],
-                    ConnectionChangesEnabled = rdr["ConnectionChangesEnabled"] != DBNull.Value && (bool)rdr["ConnectionChangesEnabled"],
-                    PublicKey = rdr["PublicKey"] == DBNull.Value ? null : (string)rdr["PublicKey"],
-                    PublicKeyCreatedUtc = rdr["PublicKeyCreated"] == DBNull.Value ? null : DateTime.SpecifyKind((DateTime)rdr["PublicKeyCreated"], DateTimeKind.Utc)
-                };
-            }
-            else
-            {
-                throw new ArgumentException("Agent not found");
-            }
+                AgentServiceName = rdr["AgentServiceName"].ToString(),
+                AgentHostName = rdr["AgentHostName"].ToString(),
+                AgentPath = rdr["AgentPath"].ToString(),
+                AgentVersion = rdr["AgentVersion"].ToString(),
+                ServiceSQSQueueUrl = rdr["ServiceSQSQueueURL"].ToString(),
+                S3Path = rdr["S3Path"] == DBNull.Value ? null : rdr["S3Path"].ToString(),
+                MessagingEnabled = rdr["MessagingEnabled"] != DBNull.Value && (bool)rdr["MessagingEnabled"],
+                KillSessionEnabled = rdr["KillSessionEnabled"] != DBNull.Value && (bool)rdr["KillSessionEnabled"],
+                PlanForcingEnabled = rdr["PlanForcingEnabled"] != DBNull.Value && (bool)rdr["PlanForcingEnabled"],
+                AdhocXEMaxDurationSeconds = rdr["AdhocXEMaxDurationSeconds"] != DBNull.Value
+                    ? (int)rdr["AdhocXEMaxDurationSeconds"]
+                    : CollectionConfig.DefaultAdhocXEMaxDurationSeconds,
+                AllowedScriptsCSV = allowedScripts,
+                AllowedCustomProcsCSV = allowedCustomProcs,
+                ManageXESessions = rdr["ManageXESessions"] == DBNull.Value ? null : rdr["ManageXESessions"].ToString(),
+                WatchXESessions = rdr["WatchXESessions"] == DBNull.Value ? null : rdr["WatchXESessions"].ToString(),
+                AdhocXEEnabled = rdr["AdhocXEEnabled"] != DBNull.Value && (bool)rdr["AdhocXEEnabled"],
+                ScheduleChangesEnabled = rdr["ScheduleChangesEnabled"] != DBNull.Value && (bool)rdr["ScheduleChangesEnabled"],
+                ConnectionChangesEnabled = rdr["ConnectionChangesEnabled"] != DBNull.Value && (bool)rdr["ConnectionChangesEnabled"],
+                PublicKey = rdr["PublicKey"] == DBNull.Value ? null : (string)rdr["PublicKey"],
+                PublicKeyCreatedUtc = rdr["PublicKeyCreated"] == DBNull.Value ? null : DateTime.SpecifyKind((DateTime)rdr["PublicKeyCreated"], DateTimeKind.Utc)
+            };
         }
 
         private int Update(string connectionString)

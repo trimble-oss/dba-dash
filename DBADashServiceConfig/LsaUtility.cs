@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class LsaUtility
 {
     [DllImport("advapi32.dll", PreserveSig = true)]

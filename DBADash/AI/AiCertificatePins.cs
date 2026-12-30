@@ -25,7 +25,7 @@ namespace DBADash
             if (string.IsNullOrWhiteSpace(thumbprint))
                 _pins.TryRemove(key, out _);
             else
-                _pins[key] = AiHttpsCertificate.NormalizeThumbprint(thumbprint);
+                _pins[key] = HttpsCertificate.NormalizeThumbprint(thumbprint);
         }
 
         public string? Get(Uri? requestUri) =>
