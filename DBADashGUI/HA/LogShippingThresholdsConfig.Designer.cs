@@ -316,8 +316,7 @@
             this.chkExcludePeriod.Size = new System.Drawing.Size(220, 21);
             this.chkExcludePeriod.TabIndex = 53;
             this.chkExcludePeriod.Text = "New Database Exclude Period";
-            this.toolTip1.SetToolTip(this.chkExcludePeriod, "Databases in restoring state are detected as log shipping databases after this th" +
-        "reshold");
+            this.toolTip1.SetToolTip(this.chkExcludePeriod, "Grace period for new databases (minutes since the database was created).  Until it ends, new databases show as OK once they are within the thresholds, but are not highlighted as warning or critical");
             this.chkExcludePeriod.UseVisualStyleBackColor = true;
             this.chkExcludePeriod.CheckedChanged += new System.EventHandler(this.ChkExcludePeriod_CheckedChanged);
             // 

@@ -4,7 +4,6 @@ WITH Summary AS (
 	SELECT LSS.InstanceID,
 		   LSS.InstanceDisplayName,
 		   ISNULL(MIN(NULLIF(LSS.Status,3)),3) AS Status,
-		   CASE ISNULL(MIN(NULLIF(LSS.Status,3)),3) WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 3 THEN 'N/A' WHEN 4 THEN 'OK' ELSE 'N/A' END AS StatusDescription,
 		   /* Conflicts have no DatabaseID - they are not log shipped, so they are counted in CriticalCount only */
 		   SUM(CASE WHEN LSS.IsMissing=0 AND LSS.DatabaseID IS NOT NULL AND LSS.Status<>3 THEN 1 ELSE 0 END) AS LogShippedDBCount,
 		   SUM(CASE WHEN LSS.Status=2 THEN 1 ELSE 0 END) AS WarningCount,
@@ -30,7 +29,11 @@ WITH Summary AS (
 		   SUM(CASE WHEN LSS.IsMissing=1 AND LSS.Status<>3 THEN 1 ELSE 0 END) AS MissingCount,
 		   SUM(CASE WHEN LSS.IsNewDatabase=1 THEN 1 ELSE 0 END) AS NewDatabaseCount,
 		   /* Counted whatever the status (unless excluded) to highlight databases that might no longer need to be log shipped */
-		   SUM(CASE WHEN LSS.IsNotOnPrimary=1 AND LSS.IsExcluded=0 THEN 1 ELSE 0 END) AS NotOnPrimaryCount
+		   SUM(CASE WHEN LSS.IsNotOnPrimary=1 AND LSS.IsExcluded=0 THEN 1 ELSE 0 END) AS NotOnPrimaryCount,
+		   /* New databases that are not OK yet.  N/A status until the new database exclude period ends */
+		   SUM(CASE WHEN LSS.IsAwaitingRestore=1 THEN 1 ELSE 0 END) AS AwaitingRestoreCount,
+		   SUM(CASE WHEN LSS.IsCatchingUp=1 THEN 1 ELSE 0 END) AS CatchingUpCount,
+		   SUM(CASE WHEN LSS.Status=4 THEN 1 ELSE 0 END) AS OKCount
 	FROM dbo.LogShippingStatus LSS
 	LEFT JOIN dbo.LogRestoreThresholds T ON LSS.InstanceID = T.InstanceID AND T.DatabaseID=-1
 	/*
@@ -47,7 +50,8 @@ WITH Summary AS (
 SELECT	InstanceID,
 		InstanceDisplayName,
 		Status,
-		StatusDescription,
+		CONCAT(CASE Status WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 3 THEN 'N/A' WHEN 4 THEN 'OK' ELSE 'N/A' END,
+				CASE WHEN AwaitingRestoreCount+CatchingUpCount>0 THEN CONCAT(' (',AwaitingRestoreCount+CatchingUpCount,' Initializing)') ELSE '' END) AS StatusDescription,
 		LogShippedDBCount,
 		WarningCount,
 		CriticalCount,
@@ -81,7 +85,10 @@ SELECT	InstanceID,
 		ShowInSummary,
 		MissingCount,
 		NewDatabaseCount,
-		NotOnPrimaryCount
+		NotOnPrimaryCount,
+		AwaitingRestoreCount,
+		CatchingUpCount,
+		OKCount
 FROM Summary
 OUTER APPLY dbo.SecondsToHumanDuration(MaxTimeSinceLast*60.0) AS MaxTimeSinceLastHD
 OUTER APPLY dbo.SecondsToHumanDuration(MinTimeSinceLast*60.0) AS MinTimeSinceLastHD

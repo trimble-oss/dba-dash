@@ -71,7 +71,9 @@ SELECT LSS.InstanceID,
 	LSS.ShowInSummary,
 	LSS.IsNewDatabase,
 	LSS.create_date,
-	LSS.IsNotOnPrimary
+	LSS.IsNotOnPrimary,
+	LSS.IsAwaitingRestore,
+	LSS.IsCatchingUp
 INTO #LogShippingStatus
 FROM dbo.LogShippingStatus LSS
 WHERE EXISTS(SELECT 1 FROM #Instances I WHERE I.InstanceID = LSS.InstanceID)
@@ -106,7 +108,11 @@ AND (LSS.ShowInSummary=1 OR @ShowHidden=1)
 		   SUM(CASE WHEN LSS.IsMissing=1 AND LSS.Status<>3 THEN 1 ELSE 0 END) AS MissingCount,
 		   SUM(CASE WHEN LSS.IsNewDatabase=1 THEN 1 ELSE 0 END) AS NewDatabaseCount,
 		   /* Counted whatever the status (unless excluded) to highlight databases that might no longer need to be log shipped */
-		   SUM(CASE WHEN LSS.IsNotOnPrimary=1 AND LSS.IsExcluded=0 THEN 1 ELSE 0 END) AS NotOnPrimaryCount
+		   SUM(CASE WHEN LSS.IsNotOnPrimary=1 AND LSS.IsExcluded=0 THEN 1 ELSE 0 END) AS NotOnPrimaryCount,
+		   /* New databases that are not OK yet.  N/A status until the new database exclude period ends */
+		   SUM(CASE WHEN LSS.IsAwaitingRestore=1 THEN 1 ELSE 0 END) AS AwaitingRestoreCount,
+		   SUM(CASE WHEN LSS.IsCatchingUp=1 THEN 1 ELSE 0 END) AS CatchingUpCount,
+		   SUM(CASE WHEN LSS.Status=4 THEN 1 ELSE 0 END) AS OKCount
 	FROM #LogShippingStatus LSS
 	LEFT JOIN dbo.LogRestoreThresholds T ON LSS.InstanceID = T.InstanceID AND T.DatabaseID=-1
 	/*
@@ -122,7 +128,8 @@ AND (LSS.ShowInSummary=1 OR @ShowHidden=1)
 SELECT S.InstanceID,
        S.InstanceDisplayName,
        S.Status,
-       CASE S.Status WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 3 THEN 'N/A' WHEN 4 THEN 'OK' ELSE 'N/A' END AS StatusDescription,
+       CONCAT(CASE S.Status WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 3 THEN 'N/A' WHEN 4 THEN 'OK' ELSE 'N/A' END,
+			CASE WHEN S.AwaitingRestoreCount+S.CatchingUpCount>0 THEN CONCAT(' (',S.AwaitingRestoreCount+S.CatchingUpCount,' Initializing)') ELSE '' END) AS StatusDescription,
        S.LogShippedDBCount,
        S.WarningCount,
        S.CriticalCount,
@@ -157,7 +164,10 @@ SELECT S.InstanceID,
        S.MissingCount,
        S.NewDatabaseCount,
        pri.PrimaryInstances,
-       S.NotOnPrimaryCount
+       S.NotOnPrimaryCount,
+       S.AwaitingRestoreCount,
+       S.CatchingUpCount,
+       S.OKCount
 FROM Summary S
 /* Primary instance(s) configured for the instance in dbo.LogShippingPairs.  NULL if not configured.  FOR XML PATH rather than STRING_AGG for SQL 2016 */
 OUTER APPLY(SELECT STUFF((SELECT ', ' + PI.InstanceDisplayName
