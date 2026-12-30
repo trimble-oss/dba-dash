@@ -912,82 +912,20 @@ namespace DBADashGUI.Charts
         /// <summary>
         /// The row of a chart's source table that a clicked point was drawn from, or null when the point
         /// cannot be traced back to a single row - an aggregated pie slice, or a chart whose series are
-        /// whole columns rather than rows.
-        ///
-        /// Matched on value rather than on the point's position in its series: rows the chart could not
-        /// plot are dropped as the series is built, so the nth point is not reliably the nth row.
+        /// whole columns rather than rows.  Null for an overlay's point too, as it came from another table.
+        /// See <see cref="ChartSourceRows"/>.
         /// </summary>
         public static DataRow FindSourceRow(DataTable dt, ChartConfigurationBase config, ChartPoint point)
         {
             if (dt == null || point == null) return null;
             try
             {
-                return config switch
-                {
-                    PieChartConfiguration pie => FindPieSourceRow(dt, pie, point),
-                    ChartConfiguration cartesian => FindCartesianSourceRow(dt, cartesian, point),
-                    _ => null
-                };
+                return new ChartSourceRows(dt, config).Find(point);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"ChartHelper.FindSourceRow error: {ex}");
                 return null;
-            }
-        }
-
-        /// <summary>
-        /// Each pie slice is a series named for its category, so the clicked slice names the row it came
-        /// from.  A pie built from MetricColumns has no category column and so no row to find.
-        /// </summary>
-        private static DataRow FindPieSourceRow(DataTable dt, PieChartConfiguration config, ChartPoint point)
-        {
-            var category = point.Context?.Series?.Name;
-            if (string.IsNullOrEmpty(category)) return null;
-            if (string.IsNullOrWhiteSpace(config.CategoryColumn) || !dt.Columns.Contains(config.CategoryColumn)) return null;
-
-            var nullLabel = string.IsNullOrWhiteSpace(config.NullCategoryLabel) ? "(null)" : config.NullCategoryLabel;
-            return dt.Rows.Cast<DataRow>().FirstOrDefault(r =>
-            {
-                var value = r[config.CategoryColumn];
-                var label = value == null || value == DBNull.Value ? nullLabel : value.ToString();
-                return string.Equals(label, category, StringComparison.Ordinal);
-            });
-        }
-
-        /// <summary>
-        /// A cartesian point carries its X value, which is what identifies its row: ticks on a time axis,
-        /// the value itself on a numeric one, the category's position otherwise.  Nearest rather than exact
-        /// on the first two - a tick count is larger than a double holds exactly, so the value that comes
-        /// back from the chart is a few ticks off the one that went in.
-        /// </summary>
-        private static DataRow FindCartesianSourceRow(DataTable dt, ChartConfiguration config, ChartPoint point)
-        {
-            // An overlay's point came from another table, so whichever row of this one shares its X value isn't it
-            if (IsOverlaySeries(point.Context?.Series)) return null;
-            if (string.IsNullOrWhiteSpace(config.XColumn) || !dt.Columns.Contains(config.XColumn)) return null;
-            var x = point.Coordinate.SecondaryValue;
-            if (double.IsNaN(x)) return null;
-
-            switch (DetectXAxisKind(dt, config.XColumn))
-            {
-                case XAxisKind.DateTime:
-                    // A second is far below the gap between two points on any bucketed chart, and far above
-                    // the error in the round trip through a double.
-                    return FindNearestRow(dt, r => TryConvertToDateTime(r[config.XColumn], out var d) ? d.Ticks : (double?)null,
-                        x, TimeSpan.TicksPerSecond);
-
-                case XAxisKind.Numeric:
-                    return FindNearestRow(dt, r => TryConvertToDouble(r[config.XColumn], out var d) ? d : (double?)null,
-                        x, Math.Max(1e-6, Math.Abs(x) * 1e-9));
-
-                default:
-                    var categories = BuildCategoriesFromTable(dt, config.XColumn);
-                    var index = (int)Math.Round(x);
-                    if (index < 0 || index >= categories.Length) return null;
-                    var category = categories[index];
-                    return dt.Rows.Cast<DataRow>()
-                        .FirstOrDefault(r => string.Equals(r[config.XColumn]?.ToString(), category, StringComparison.Ordinal));
             }
         }
 

@@ -337,11 +337,8 @@ namespace DBADashGUI.Performance
         }
 
         /// <summary>
-        /// The compare columns for the median baseline.  The summary is read for each of the baseline weeks, and each
-        /// compare_ value is the median of the weeks' values for that object (where the object had activity in the week).
-        /// The diff columns are then worked out from those medians, as the summary does for a single compare period.
-        /// The weeks can be one day instead, where the median is just its value, and can be another instance's, where an object is the one with the
-        /// same database, schema, name and type.
+        /// The compare columns for the median baseline, from the summary for each of the baseline weeks - see <see cref="ObjectExecutionBaseline"/>.
+        /// The weeks can be one day instead, where the median is just its value, and can be another instance's.
         /// </summary>
         private void AddBaselineCompare(DataTable dt)
         {
@@ -351,51 +348,7 @@ namespace DBADashGUI.Performance
                 .Select(w => GetObjectExecutionStatsSummary(w.From, w.To, false, source.InstanceID, ComparePeriods.FilterUtcOffset(ComparePeriods.Baseline, fromUtc, w.From)))
                 .ToList();
 
-            string KeyOf(DataRow row) => source.IsOtherInstance
-                ? string.Join('\0', row["DB"], row["SchemaName"], row["ObjectName"], row["ObjectType"])
-                : $"{row["InstanceID"]}|{row["ObjectID"]}";
-            static bool IsMeasure(DataColumn c) =>
-                !c.ColumnName.StartsWith("compare_", StringComparison.Ordinal) && !c.ColumnName.StartsWith("diff_", StringComparison.Ordinal) &&
-                c.ColumnName is not ("InstanceID" or "ObjectID" or "ConnectionID") &&
-                c.DataType is var t && (t == typeof(double) || t == typeof(decimal) || t == typeof(long) || t == typeof(int) || t == typeof(float));
-
-            var measures = weeks.SelectMany(w => w.Columns.Cast<DataColumn>()).Where(IsMeasure).Select(c => c.ColumnName).Distinct().ToList();
-            foreach (var name in measures.Append("diff_avg_duration_pct").Append("diff_avg_cpu_pct"))
-            {
-                var compareName = name.StartsWith("diff_", StringComparison.Ordinal) ? name : "compare_" + name;
-                // The summary always has compare_ columns, as integers for the counts.  A median can be fractional, so each is replaced as a double
-                if (dt.Columns.Contains(compareName)) dt.Columns.Remove(compareName);
-                dt.Columns.Add(compareName, typeof(double));
-            }
-
-            // Names are unique for an instance, unless the repository's collation is case sensitive - then it's the one that was used most
-            var weekRows = weeks.Select(w => w.AsEnumerable()
-                .GroupBy(KeyOf, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.MaxBy(r => Convert.ToInt64(r["execution_count"])), StringComparer.OrdinalIgnoreCase)).ToList();
-            foreach (DataRow row in dt.Rows)
-            {
-                var key = KeyOf(row);
-                if (source.IsOtherInstance && weekRows.Select(wr => wr.GetValueOrDefault(key)).FirstOrDefault(r => r != null) is { } match)
-                {
-                    baselineObjectIDs[Convert.ToInt64(row["ObjectID"])] = Convert.ToInt64(match["ObjectID"]);
-                }
-                foreach (var name in measures)
-                {
-                    var values = weekRows.Select(wr => wr.TryGetValue(key, out var wRow) && wRow.Table.Columns.Contains(name) && wRow[name] != DBNull.Value
-                        ? Convert.ToDouble(wRow[name]) : (double?)null).Where(v => v.HasValue).Select(v => v!.Value).ToList();
-                    row["compare_" + name] = values.Count == 0 ? DBNull.Value : ComparePeriods.Median(values);
-                }
-                AddDiff(row, "avg_duration_sec", "diff_avg_duration_pct");
-                AddDiff(row, "avg_cpu_sec", "diff_avg_cpu_pct");
-            }
-
-            static void AddDiff(DataRow row, string measure, string diffName)
-            {
-                if (row["compare_" + measure] == DBNull.Value || row[measure] == DBNull.Value) return;
-                var compare = Convert.ToDouble(row["compare_" + measure]);
-                if (compare == 0) return;
-                row[diffName] = (Convert.ToDouble(row[measure]) - compare) / compare;
-            }
+            foreach (var (id, baselineID) in ObjectExecutionBaseline.Add(dt, weeks, source.IsOtherInstance)) baselineObjectIDs[id] = baselineID;
         }
 
         /// <param name="baselineInstanceID">Read another instance instead of the one in context, for the same database and object by name.  0: the context's</param>

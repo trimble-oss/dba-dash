@@ -1,3 +1,4 @@
+using DBADash;
 using DBADashGUI.Controls;
 using DBADashGUI.Theme;
 using System;
@@ -64,7 +65,7 @@ namespace DBADashGUI.Performance
         public static void OpenObject(int instanceId, long objectId = 0, int databaseId = 0, string databaseName = null,
             string schemaName = null, string objectName = null, string tab = null)
         {
-            var parts = SplitName(objectName);
+            var parts = SqlObjectName.Split(objectName);
             // The instance is needed up front - for its name, its messaging and Query Store support - before the lookup
             if (instanceId <= 0 || (objectId <= 0 && parts.ObjectName == null)) return;
             schemaName = parts.SchemaName ?? schemaName;
@@ -138,49 +139,6 @@ namespace DBADashGUI.Performance
         {
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
-        }
-
-        /// <summary>
-        /// Splits a qualified name into its parts, counting back from the object name so that a one, two or three part
-        /// name is handled the same way.  A dot inside [brackets] or "quotes" is part of the name rather than a separator,
-        /// so [dbo].[usp.Get] is one schema and one object; the delimiters are removed, and ]] or "" inside them is read as
-        /// one ] or ".
-        /// </summary>
-        private static (string DatabaseName, string SchemaName, string ObjectName) SplitName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return (null, null, null);
-            var parts = new List<string>();
-            var part = new System.Text.StringBuilder();
-            char? closing = null; // The delimiter that ends the part being read, while inside one
-            for (var i = 0; i < name.Length; i++)
-            {
-                var c = name[i];
-                if (closing.HasValue)
-                {
-                    if (c != closing) part.Append(c);
-                    else if (i + 1 < name.Length && name[i + 1] == closing) part.Append(name[++i]); // Escaped
-                    else closing = null;
-                }
-                else if (c == '[') closing = ']';
-                else if (c == '"') closing = '"';
-                else if (c == '.')
-                {
-                    parts.Add(part.ToString());
-                    part.Clear();
-                }
-                else part.Append(c);
-            }
-            parts.Add(part.ToString());
-
-            string Part(int partsFromEnd)
-            {
-                var index = parts.Count - partsFromEnd;
-                if (index < 0) return null;
-                var value = parts[index].Trim();
-                return value.Length == 0 ? null : value;
-            }
-
-            return (Part(3), Part(2), Part(1));
         }
 
         /// <summary>The items open in this window, with their tabs, in tab order.</summary>

@@ -113,13 +113,15 @@ namespace DBADash.Reports
             var blocking = await LoadAsync("dbo.BlockingSnapshots_Get", ("@InstanceID", instanceID), ("@FromDate", fromUtc), ("@ToDate", toUtc), ("@UTCOffset", UtcOffset), ("@DatabaseID", databaseID));
             var deadlocks = await LoadAsync("dbo.Deadlocks_Get", ("@InstanceID", instanceID), ("@FromDate", fromUtc), ("@ToDate", toUtc), ("@DateGroupingMin", group), ("@DatabaseID", databaseID));
 
-            // Both against the one axis
+            // Both against the one axis.  The period is of the deadlocks counted, and is only known if they are collected rather than from the counter
             var events = new DataTable();
             events.Columns.Add("Time", typeof(DateTime));
             events.Columns.Add("BlockedSessions", typeof(double));
             events.Columns.Add("Deadlocks", typeof(double));
+            events.Columns.Add("FromDate", typeof(DateTime));
+            events.Columns.Add("ToDate", typeof(DateTime));
             foreach (DataRow row in blocking.Rows) events.Rows.Add(row["SnapshotDateUTC"], row["BlockedSessionCount"], DBNull.Value);
-            foreach (var row in deadlocks.Rows.Cast<DataRow>().Where(r => Convert.ToDouble(r["DeadlockCount"]) > 0)) events.Rows.Add(row["SnapshotDate"], DBNull.Value, row["DeadlockCount"]);
+            foreach (var row in deadlocks.Rows.Cast<DataRow>().Where(r => Convert.ToDouble(r["DeadlockCount"]) > 0)) events.Rows.Add(row["SnapshotDate"], DBNull.Value, row["DeadlockCount"], row["FromDate"], row["ToDate"]);
 
             return new ReportChart("Blocking", lockWaits, NewConfig("Time", group) with
             {

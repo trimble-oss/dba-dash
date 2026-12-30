@@ -20,6 +20,9 @@ namespace DBADash.Reports
     /// <summary>A report's chart and the data to draw it with.  Dates are in the report's time zone</summary>
     public record ReportChart(string Title, DataTable Table, ChartConfigurationBase Config, IReadOnlyList<ChartOverlayData> Overlays = null)
     {
+        /// <summary>Which of the layout's charts it is, or null if it isn't from a layout</summary>
+        public int? LayoutIndex { get; init; }
+
         /// <summary>Drawn at twice the size, so it's sharp on a high DPI screen</summary>
         private const int Scale = 2;
         private const float FontSize = 12;
@@ -37,13 +40,16 @@ namespace DBADash.Reports
             if (options.InstanceID.HasValue) set.Add("@InstanceID");
             if (options.DatabaseID.HasValue) set.Add("@DatabaseID");
             return (layout.Charts ?? new List<ReportChartLayout>())
-                .Where(c => IsFor(c, Table(c.TableIndex)) && (c.HideWhenParameterSet == null || !set.Contains(c.HideWhenParameterSet)))
-                .Select(c => new ReportChart(
+                .Select((chart, index) => (Chart: chart, Index: index))
+                .Where(c => IsFor(c.Chart, Table(c.Chart.TableIndex)) && (c.Chart.HideWhenParameterSet == null || !set.Contains(c.Chart.HideWhenParameterSet)))
+                .Select(c => FromLayout(c.Chart) with { LayoutIndex = c.Index })
+                .ToList();
+
+            ReportChart FromLayout(ReportChartLayout c) => new(
                     c.Title,
                     Table(c.TableIndex),
                     c.Cartesian == null ? c.Pie : c.BindXAxisToDateRange ? BindXAxis(c.Cartesian, Table(c.TableIndex), from, to) : c.Cartesian,
-                    c.Overlays?.Where(o => o.Overlay != null && Table(o.TableIndex) != null).Select(o => new ChartOverlayData(o.Overlay, Table(o.TableIndex))).ToList()))
-                .ToList();
+                    c.Overlays?.Where(o => o.Overlay != null && Table(o.TableIndex) != null).Select(o => new ChartOverlayData(o.Overlay, Table(o.TableIndex))).ToList());
         }
 
         /// <summary>
@@ -70,7 +76,8 @@ namespace DBADash.Reports
         /// <param name="background">What the chart is drawn on</param>
         /// <param name="withPoints">Include what tooltips need</param>
         /// <param name="scale">Pixels in the image for each of the size asked for.  Text is sharpest at what the screen has</param>
-        public ReportChartImage Render(int width, int height, System.Drawing.Color? text = null, System.Drawing.Color? background = null, bool withPoints = false, double scale = Scale)
+        /// <param name="canOpen">Whether there is something to open for a row.  Null if nothing can be</param>
+        public ReportChartImage Render(int width, int height, System.Drawing.Color? text = null, System.Drawing.Color? background = null, bool withPoints = false, double scale = Scale, Func<DataRow, bool> canOpen = null)
         {
             var back = background is { } color ? Skia(color) : SKColors.White;
             var style = new ChartTextStyle
@@ -106,7 +113,8 @@ namespace DBADash.Reports
             chart.DrawOnCanvas(surface.Canvas);
             using var image = surface.Snapshot();
             using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            return new ReportChartImage(data.ToArray(), GetLegend(series), withPoints ? GetPoints(series, chart, width, height) : null);
+            var rows = new List<DataRow>();
+            return new ReportChartImage(data.ToArray(), GetLegend(series), withPoints ? GetPoints(series, chart, width, height, canOpen, rows) : null, rows);
         }
 
         /// <summary>
@@ -131,8 +139,16 @@ namespace DBADash.Reports
         private static double SliceValue(PieSeries<ObservableValue> slice) => slice.Values?.Sum(v => v.Value ?? 0) ?? 0;
 
         /// <summary>Where the points were drawn, and what the app's tooltips say about them.  Only known once the chart has been drawn</summary>
-        private static ReportChartPoints GetPoints(List<ISeries> series, InMemorySkiaSharpChart chart, int width, int height)
+        /// <param name="rows">Has what each point that can be opened is of added to it</param>
+        private ReportChartPoints GetPoints(List<ISeries> series, InMemorySkiaSharpChart chart, int width, int height, Func<DataRow, bool> canOpen, List<DataRow> rows)
         {
+            var sources = canOpen == null ? null : new ChartSourceRows(Table, Config, Overlays);
+            int? Id(ISeries of, double x, double y)
+            {
+                if (sources?.Find(of, x, y) is not { } row || !canOpen(row)) return null;
+                rows.Add(row);
+                return rows.Count - 1;
+            }
             var core = ((IChartView)chart).CoreChart;
             var points = series.Select((s, i) => (Series: s, Index: i, Points: s.Fetch(core).Where(p => !p.IsEmpty).ToList())).ToList();
             var groups = new List<ReportChartPointGroup>();
@@ -153,7 +169,7 @@ namespace DBADash.Reports
                         double Pixel(double y) => Math.Round(cartesian.ScaleDataToPixels(new LiveChartsCore.Drawing.LvcPointD(group.Key, y), 0, axis).Y, 1);
                         var (from, to) = point.StackedValue is { } stack ? (stack.Start, stack.End) : s is IBarSeries ? (0, value) : (value, value);
                         var (y1, y2) = (Pixel(from), Pixel(to));
-                        items.Add(new ReportChartPoint(index, axis < yAxes.Count && yAxes[axis].Labeler is { } labeler ? labeler(value) : value.ToString("N2"), Math.Min(y1, y2), Math.Max(y1, y2)));
+                        items.Add(new ReportChartPoint(index, axis < yAxes.Count && yAxes[axis].Labeler is { } labeler ? labeler(value) : value.ToString("N2"), Math.Min(y1, y2), Math.Max(y1, y2), Id(s, group.Key, value)));
                     }
                     if (items.Count == 0) continue;
                     var x = Math.Round(cartesian.ScaleDataToPixels(new LiveChartsCore.Drawing.LvcPointD(group.Key, 0), 0, 0).X, 1);
@@ -169,7 +185,7 @@ namespace DBADash.Reports
                         if (point.Context.HoverArea is not SemicircleHoverArea area) continue;
                         // Radius is the width of the whole pie
                         pie ??= new ReportChartPie(area.CenterX, area.CenterY, area.InnerRadius, area.Radius / 2, new List<ReportChartSlice>());
-                        pie.Slices.Add(new ReportChartSlice(index, s.GetPrimaryToolTipText(point), area.StartAngle, area.EndAngle));
+                        pie.Slices.Add(new ReportChartSlice(index, s.GetPrimaryToolTipText(point), area.StartAngle, area.EndAngle, Id(s, 0, 0)));
                     }
                 }
             }
