@@ -57,6 +57,20 @@ public class AccessTests
     }
 
     [TestMethod]
+    public async Task Actions_ComeFromEveryMatchingProfile()
+    {
+        var (web, dbas) = (Web.Copy(), Dbas.Copy());
+        (web.Actions, dbas.Actions) = (["Read", "Later"], ["Collect"]);
+        var access = (await ResolveAsync(Resolver(web, dbas), Person("a@example.com", ("groups", "web"), ("groups", "dba"))))!;
+
+        Assert.AreEqual("web_read", access.DatabaseUser);
+        Assert.IsTrue(access.Has(InstanceAction.Read) && access.Has(InstanceAction.Collect));
+        CollectionAssert.AreEqual(new[] { "Web", "DBAs" }, access.ActionProfiles.Select(p => p.Name).ToList());
+        Assert.IsFalse((await ResolveAsync(Resolver(Web, Dbas), Person("a@example.com", ("groups", "web"))))!.Has(InstanceAction.Read), "They have to be given");
+        Assert.IsTrue(InstanceAction.All.All((await ResolveAsync(Resolver(), Person("a@example.com", ("groups", "admins"))))!.Has));
+    }
+
+    [TestMethod]
     public async Task ClaimsFromTheProvider_CannotGiveAccess()
     {
         var person = Person("a@example.com", (ClaimTypes.Role, "dba"), ("Access", "DBAs"), ("DatabaseUser", "web_app"));
@@ -89,6 +103,8 @@ public class AccessTests
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("")], DatabaseUser = "u", AllInstances = true }));
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], AllInstances = true }), "No database user");
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "DBO", AllInstances = true }));
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "webmessaging", AllInstances = true }), "Only for sending messages");
+        Assert.IsTrue(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", AllInstances = true, Actions = ["Later"] }), "From a newer version");
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", TagScopes = [[]] }));
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", TagScopes = [["Team"]] }));
     }

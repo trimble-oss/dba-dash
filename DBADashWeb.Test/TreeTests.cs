@@ -1,3 +1,4 @@
+using DBADashWeb.Reports;
 using DBADashWeb.Tree;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -64,6 +65,16 @@ public class TreeTests
         var checks = sql1.Children.Single(c => c.Kind == NodeKind.Checks);
         CollectionAssert.Contains(TabRules.For(checks, true).ToList(), "Security");
         CollectionAssert.DoesNotContain(TabRules.For(checks, false).ToList(), "Security");
+    }
+
+    [TestMethod]
+    public void QueryStoreTabs_AreForInstancesThatCanBeRead()
+    {
+        static bool HasTabs(InstanceRow row) => TabRules.For(TreeBuilder.Build("DBADashDB", [row], []).Children.Single(c => c.Kind == NodeKind.Instance), false).Contains(QueryStoreReports.TopQueriesTab);
+
+        Assert.IsTrue(HasTabs(Sql1 with { CanRead = true, MajorVersion = 13 }));
+        Assert.IsFalse(HasTabs(Sql1 with { CanRead = true, MajorVersion = 12 }), "It has no Query Store");
+        Assert.IsFalse(HasTabs(Sql1 with { MajorVersion = 16 }));
     }
 
     [TestMethod]

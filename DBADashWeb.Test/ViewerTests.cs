@@ -164,6 +164,17 @@ public class ViewerTests
         }
     }
 
+    [TestMethod]
+    public void Plan_TablesCanHaveTheirDefinitions()
+    {
+        using var plain = OpenPlan("AccessHashJoin");
+        using var view = new PlanView(plain.Statement, withDefinitions: true);
+        static RunResult Tables(PlanView v) => v.Lists.First(l => l.Name == PlanView.TablesTab).Grid;
+        Assert.IsFalse(Tables(plain).Links.ContainsKey(PlanView.DefinitionColumn));
+        Assert.IsTrue(Tables(view).Links.ContainsKey(PlanView.DefinitionColumn));
+        Assert.IsTrue(Tables(view).Rows.All(r => (string)r["Table"] == PlanTables.In(view.Statement)[(int)r[PlanView.IndexColumn]].SchemaQualifiedName));
+    }
+
     /// <summary>All of the plans that the parser is tested with can be shown</summary>
     [TestMethod]
     public void Plans_CanAllBeShown()

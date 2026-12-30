@@ -1,0 +1,94 @@
+@using DBADashWeb.Reports
+@implements IDisposable
+@inject Repository Repository
+@inject PageErrors Errors
+@* Asks before something is changed on an instance: what, and where.  Cancel has the focus, so that Enter doesn't do it. *@
+
+<div class="backdrop"></div>
+<div class="viewer confirm" role="alertdialog" aria-modal="true" aria-labelledby="change-title" aria-describedby="change-effect" @onkeydown="KeyAsync">
+    <div class="viewer-bar"><h3 id="change-title">@Change.Title</h3></div>
+    <div class="confirm-body">
+        <dl>
+            <dt>Instance</dt><dd><strong>@Change.Instance</strong></dd>
+            @foreach (var (name, value) in Change.Details)
+            {
+                <dt>@name</dt><dd>@(value.Length > MaxLength ? value[..MaxLength] + "…" : value)</dd>
+            }
+        </dl>
+        <p id="change-effect">@Change.Effect</p>
+        @if (steps is { Count: > 1 })
+        {
+            <label>Start from
+                <select @bind="step">
+                    @for (var i = 0; i < steps.Count; i++)
+                    {
+                        <option value="@i">@(i + 1). @steps[i]</option>
+                    }
+                </select>
+            </label>
+        }
+        @if (Change.HasNotes)
+        {
+            <label>Notes <input type="text" maxlength="500" placeholder="Optional.  Kept in the log" @bind="notes" /></label>
+        }
+        <p class="faint">This is logged with your name.</p>
+        @if (error != null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+    </div>
+    <div class="confirm-buttons">
+        <button type="button" @ref="cancel" @onclick="OnClose">Cancel</button>
+        <button type="button" class="primary" disabled="@(Change.LoadSteps != null && steps == null)" @onclick="ConfirmAsync">@Change.Button</button>
+    </div>
+</div>
+
+@code {
+    private const int MaxLength = 300;
+
+    [Parameter, EditorRequired] public InstanceChange Change { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>With the step to start from or the notes, if there are any</summary>
+    [Parameter] public EventCallback<string?> OnConfirm { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private ElementReference cancel;
+    private IReadOnlyList<string>? steps;
+    private int step;
+    private string? notes;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Change.LoadSteps == null) return;
+        try
+        {
+            steps = await Change.LoadSteps(Repository, closed.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await cancel.FocusAsync();
+    }
+
+    private Task KeyAsync(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    /// <summary>The first step is where it starts anyway</summary>
+    private Task ConfirmAsync() => OnConfirm.InvokeAsync(steps != null && step > 0 ? steps[step] : string.IsNullOrWhiteSpace(notes) ? null : notes.Trim());
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        closed.Dispose();
+    }
+}

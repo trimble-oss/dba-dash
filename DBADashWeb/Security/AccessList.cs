@@ -17,8 +17,8 @@ public interface IAccessStore
     /// <summary>The last changes, newest first</summary>
     Task<IReadOnlyList<AccessChange>> GetHistoryAsync(CancellationToken token);
 
-    /// <summary>The database users that people can be given the permissions of</summary>
-    Task<IReadOnlyList<string>> GetLevelsAsync(CancellationToken token);
+    /// <summary>The database users that the web app can be: the permission levels it can give people, and the ones it can send messages as</summary>
+    Task<IReadOnlyList<string>> GetDatabaseUsersAsync(CancellationToken token);
 
     /// <summary>Replaces the profiles, if they haven't been changed since a version</summary>
     Task<AccessVersion> SaveAsync(IReadOnlyList<AccessProfile> profiles, string change, string changedBy, int basedOnVersionID, CancellationToken token);

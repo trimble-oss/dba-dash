@@ -35,7 +35,7 @@ public partial class RepositorySqlTests
     [TestMethod]
     public async Task PermissionLevels_AreTheUsersTheAppCanBe()
     {
-        var levels = await new AccessStore(connections).GetLevelsAsync(default);
+        var levels = await new AccessStore(connections).GetDatabaseUsersAsync(default);
 
         CollectionAssert.IsSubsetOf(new[] { "WebReadOnly", "WebCustomReports", "WebSecurityReports", "web_read" }, levels.ToList());
         CollectionAssert.DoesNotContain(levels.ToList(), "dbo");

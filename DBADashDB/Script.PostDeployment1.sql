@@ -93,6 +93,14 @@ GRANT SELECT ON SCHEMA::dbo TO McpUser;
    able to write the user action log - including those with read-only app access.  App has EXECUTE on dbo already. */
 GRANT EXECUTE ON OBJECT::dbo.UserActionLog_Add TO AppReadOnly;
 GRANT EXECUTE ON OBJECT::dbo.UserActionLog_Upd TO AppReadOnly;
+/* The web app logs a change to an instance as a user that only has the role for that change (below) */
+GRANT EXECUTE ON OBJECT::dbo.KillSessionLog_Add TO AllowKillSession;
+GRANT EXECUTE ON OBJECT::dbo.KillSessionLog_Upd TO AllowKillSession;
+GRANT EXECUTE ON OBJECT::dbo.PlanForcingLog_Add TO AllowPlanForcing;
+GRANT EXECUTE ON OBJECT::dbo.PlanForcingLog_Upd TO AllowPlanForcing;
+GRANT EXECUTE ON OBJECT::dbo.UserActionLog_Add TO AllowJobExecution;
+GRANT EXECUTE ON OBJECT::dbo.UserActionLog_Upd TO AllowJobExecution;
+GRANT EXECUTE ON TYPE::dbo.IDs TO AllowJobExecution;
 /* Connections are removed and added from the GUI by ManageConnections members, who might only have read-only app access -
    the instance is marked deleted or restored with a soft delete only proc. */
 GRANT EXECUTE ON OBJECT::dbo.Instance_SetActive TO ManageConnections;
@@ -195,6 +203,38 @@ END
 GRANT IMPERSONATE ON USER::WebReadOnly TO WebApp;
 GRANT IMPERSONATE ON USER::WebCustomReports TO WebApp;
 GRANT IMPERSONATE ON USER::WebSecurityReports TO WebApp;
+/*	What the web app sends messages to the DBA Dash service as: collecting now, live query plans, Query Store and object scripts.  Not a permission
+	level.  The web app can't use it until someone runs this, and everything that needs it is turned off again if it is revoked:
+		GRANT IMPERSONATE ON USER::WebMessaging TO WebApp
+	WebApp isn't given it here, so that upgrading doesn't let the web app do anything on the monitored instances. */
+IF USER_ID('WebMessaging') IS NULL
+BEGIN
+	CREATE USER WebMessaging WITHOUT LOGIN;
+	ALTER ROLE Messaging ADD MEMBER WebMessaging;
+END
+/*	The same for each kind of change the web app can make on the monitored instances: starting and stopping SQL Agent jobs, killing sessions, and forcing
+	plans.  Each is a user of its own, so that whoever looks after the repository can allow one without the others:
+		GRANT IMPERSONATE ON USER::WebJobs TO WebApp
+		GRANT IMPERSONATE ON USER::WebKillSession TO WebApp
+		GRANT IMPERSONATE ON USER::WebPlanForcing TO WebApp */
+IF USER_ID('WebJobs') IS NULL
+BEGIN
+	CREATE USER WebJobs WITHOUT LOGIN;
+	ALTER ROLE Messaging ADD MEMBER WebJobs;
+	ALTER ROLE AllowJobExecution ADD MEMBER WebJobs;
+END
+IF USER_ID('WebKillSession') IS NULL
+BEGIN
+	CREATE USER WebKillSession WITHOUT LOGIN;
+	ALTER ROLE Messaging ADD MEMBER WebKillSession;
+	ALTER ROLE AllowKillSession ADD MEMBER WebKillSession;
+END
+IF USER_ID('WebPlanForcing') IS NULL
+BEGIN
+	CREATE USER WebPlanForcing WITHOUT LOGIN;
+	ALTER ROLE Messaging ADD MEMBER WebPlanForcing;
+	ALTER ROLE AllowPlanForcing ADD MEMBER WebPlanForcing;
+END
 
 /************/
 MERGE INTO [dbo].[SysConfigOptions] AS [Target]

@@ -8,6 +8,7 @@
 @using System.Text
 @implements IDisposable
 @inject Repository Repository
+@inject InstanceMessenger Messenger
 @inject PageScript Script
 @inject PageErrors Errors
 @inject DrawingQueue Queue
@@ -18,6 +19,10 @@
         <h3>@Target.Title</h3>
         <span class="summary">@view?.Summary</span>
         <span class="space"></span>
+        @if (Target.IsLive)
+        {
+            <button type="button" title="Get the plan again, with what the query has done since" disabled="@loading" @onclick="LoadAsync">Refresh</button>
+        }
         @if (!string.IsNullOrWhiteSpace(xml))
         {
             <button type="button" title="Save the plan, to open in SSMS or the Windows app" @onclick="DownloadAsync">Download</button>
@@ -32,7 +37,7 @@
     {
         <p class="note">@message</p>
     }
-    else if (view == null && error == null)
+    else if (loading && view == null)
     {
         <p class="loading">Loading…</p>
     }
@@ -172,6 +177,10 @@
 {
     <TextViewer Title="@open.Title" Text="@open.Text" OnClose="() => text = null" />
 }
+@if (table is { } of)
+{
+    <DefinitionViewer @key="of" Instance="Target.Instance!" Database="@of.Database" Schema="@of.Schema" Table="@of.Name" OnClose="() => table = null" />
+}
 
 @code {
     private const string PlanTab = "Plan", QueryTab = "Query", XmlTab = "XML";
@@ -197,6 +206,8 @@
     private int width = Array.FindIndex(PlanLayoutChoices.OperatorWidths, w => w.Width == PlanNodeWidth.Normal);
     private int spacing = Array.FindIndex(PlanLayoutChoices.ColumnSpacings, s => s.Spacing == PlanColumnSpacing.Normal);
     private (string Title, string Text)? text;
+    private PlanTable? table;
+    private bool loading;
     private string? message;
     private string? error;
 
@@ -204,11 +215,20 @@
 
     private static IEnumerable<(string Name, int Count)> Tabs(PlanView view) => [(PlanTab, 0), .. view.Lists.Select(l => (l.Name, l.Count)), (QueryTab, 0), (XmlTab, 0)];
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
     {
+        (loading, error) = (true, null);
         try
         {
-            xml = await Target.Load(Repository, closed.Token);
+            var loaded = await Target.Load(new PlanSource(Repository, Messenger), closed.Token);
+            if (string.IsNullOrWhiteSpace(loaded) && view != null)
+            {
+                message = Target.Missing + "  This is how it was the last time.";
+                return;
+            }
+            (xml, message) = (loaded, null);
             if (string.IsNullOrWhiteSpace(xml))
             {
                 message = Target.Missing;
@@ -237,7 +257,9 @@
                 return;
             }
             await AddColorsAsync([opened.Grid], opened.First);
-            (plan, summaries, statements, view) = (opened.Plan, opened.All, opened.Grid, opened.First);
+            if (view != null) replaced.Add(view); // It could be being drawn
+            (plan, summaries, statements, view, find) = (opened.Plan, opened.All, opened.Grid, opened.First, null);
+            if (view != null && Tabs(view).All(t => t.Name != tab)) tab = PlanTab;
             if (view == null) message = "There are no statements in this plan.";
             else if (Target.Tab is { } wanted && view.Lists.Any(l => l.Name == wanted)) tab = wanted;
         }
@@ -253,9 +275,13 @@
         {
             Fail(ex);
         }
+        finally
+        {
+            loading = false;
+        }
     }
 
-    private PlanView NewView(PlanStatement statement) => new(statement, PlanLayoutChoices.OperatorWidths[width].Width, PlanLayoutChoices.ColumnSpacings[spacing].Spacing);
+    private PlanView NewView(PlanStatement statement) => new(statement, PlanLayoutChoices.OperatorWidths[width].Width, PlanLayoutChoices.ColumnSpacings[spacing].Spacing, Target.Instance != null);
 
     private async Task ArrangeAsync(int newWidth, int newSpacing)
     {
@@ -326,6 +352,9 @@
                 break;
             case (PlanView.MissingIndexesTab, _):
                 Open("Missing Index", shown.ScriptFor(shown.Statement.MissingIndexes[index]));
+                break;
+            case (PlanView.TablesTab, PlanView.DefinitionColumn):
+                table = PlanTables.In(shown.Statement)[index];
                 break;
             case (PlanView.ExpressionsTab, "Name"):
                 Open("Expression " + shown.Statement.Expressions[index].DisplayName, PlanScripts.Expression(shown.Statement.Expressions[index]));

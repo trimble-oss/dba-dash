@@ -31,6 +31,12 @@ public sealed partial class WebReport : SystemReport
     /// <summary>Loads what else there is to say about what the report shows.  It is shown without waiting for it</summary>
     public Func<Repository, ReportScope, ILogger, CancellationToken, Task<ReportExtras>>? LoadExtras { get; init; }
 
+    /// <summary>Reads its only result from the instance, instead of running a procedure in the repository</summary>
+    public Func<InstanceMessenger, ReportRequest, ReportScope, CancellationToken, Task<DataTable>>? Read { get; init; }
+
+    /// <summary>Whether to wait for the person to say that they want it, as it is work for the instance</summary>
+    public bool RunsWhenAsked { get; init; }
+
     /// <summary>What clicking a point of the charts opens.  A chart has the first that its data is right for</summary>
     public IReadOnlyList<LinkColumnInfo> PointLinks { get; set; } = [];
 

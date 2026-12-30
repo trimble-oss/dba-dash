@@ -117,6 +117,29 @@ public sealed class RunningQueriesBehaviour : ReportBehaviour
     /// <summary>The session ID opens the session, where that isn't what is shown</summary>
     public override bool HasLink(ReportRequest request, string column) => column != "session_id" || !IsOneTime(request) || !IsSession(request);
 
+    public override DateTime? SnapshotOf(ReportRequest request) => request.Values.GetValueOrDefault("@SnapshotDate") as DateTime?;
+
+    /// <summary>A session isn't in most of them</summary>
+    public override bool HasNeighbours(ReportRequest request) => IsOneTime(request) && !IsSession(request);
+
+    public override bool CanCollect(ReportRequest request) => IsOneTime(request);
+
+    public override async Task<SnapshotMove> MoveAsync(Repository repository, ReportRequest request, SnapshotTo to, Func<DateTime, string> format, CancellationToken token)
+    {
+        var (instanceID, shown) = ((int)request.Values["@InstanceID"]!, (DateTime)request.Values["@SnapshotDate"]!);
+        if (IsSession(request))
+        {
+            var session = Convert.ToInt32(request.Values["@SessionID"]);
+            var (seen, latest) = await repository.GetLatestSnapshotsAsync(instanceID, session, token);
+            if (seen == null) return new SnapshotMove(null, $"Session {session} isn't in any of the snapshots that are kept.");
+            return new SnapshotMove(seen == shown ? null : request.With("@SnapshotDate", seen),
+                seen < latest ? $"Session {session} isn't in the latest snapshot, {format(latest.Value)}.  This is the last one that it was in." : seen == shown ? "This is the latest snapshot." : null);
+        }
+        return await repository.GetSnapshotAsync(instanceID, shown, to, token) is { } other && other != shown
+            ? new SnapshotMove(request.With("@SnapshotDate", other))
+            : new SnapshotMove(null, to == SnapshotTo.Previous ? "There are no snapshots before this one." : "This is the latest snapshot.");
+    }
+
     private static bool IsOneTime(ReportRequest request) => request.Values.GetValueOrDefault("@SnapshotDate") is DateTime;
 
     private static bool IsSession(ReportRequest request) => request.Values.GetValueOrDefault("@SessionID") is not (null or DBNull);

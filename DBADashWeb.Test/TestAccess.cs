@@ -22,7 +22,10 @@ internal sealed class TestAccess(params AccessProfile[] profiles) : IAccessStore
 
     public Task<IReadOnlyList<AccessChange>> GetHistoryAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<AccessChange>>([]);
 
-    public Task<IReadOnlyList<string>> GetLevelsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<string>>(["web_read", "web_app"]);
+    public Task<IReadOnlyList<string>> GetDatabaseUsersAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<string>>(["web_read", "web_app", .. CanSend ? InstanceAction.All.Select(a => a.DatabaseUser).Distinct() : []]);
+
+    /// <summary>Whether the web app has been allowed to send messages</summary>
+    public bool CanSend { get; init; } = true;
 
     public Task<AccessVersion> SaveAsync(IReadOnlyList<AccessProfile> profiles, string change, string changedBy, int basedOnVersionID, CancellationToken token) =>
         Task.FromResult(Version = new AccessVersion(basedOnVersionID + 1, profiles));

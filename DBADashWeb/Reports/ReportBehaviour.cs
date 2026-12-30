@@ -7,6 +7,10 @@ using System.Data;
 
 namespace DBADashWeb.Reports;
 
+/// <param name="Request">For the other snapshot, or null if there isn't one</param>
+/// <param name="Note">Something to say about it</param>
+public sealed record SnapshotMove(ReportRequest? Request, string? Note = null);
+
 /// <summary>What a tab does besides running its procedure and showing the result: a chart of a row that is chosen, or something to compare the rows to.</summary>
 public abstract class ReportBehaviour
 {
@@ -52,6 +56,18 @@ public abstract class ReportBehaviour
 
     /// <summary>Is it the row that the chart is of?</summary>
     public virtual bool IsCurrent(ReportRequest request, DataRow row) => false;
+
+    /// <summary>When what is shown was collected, in UTC, for a report of one snapshot that there are others to move to</summary>
+    public virtual DateTime? SnapshotOf(ReportRequest request) => null;
+
+    /// <summary>Is there a snapshot before and after it, or only the latest to go to?</summary>
+    public virtual bool HasNeighbours(ReportRequest request) => false;
+
+    /// <summary>The same for another snapshot</summary>
+    public virtual Task<SnapshotMove> MoveAsync(Repository repository, ReportRequest request, SnapshotTo to, Func<DateTime, string> format, CancellationToken token) => throw new NotSupportedException();
+
+    /// <summary>Is the report's collection any use with what was chosen?</summary>
+    public virtual bool CanCollect(ReportRequest request) => true;
 
     /// <summary>Would the requests give the same rows?</summary>
     public bool HasSameRows(ReportRequest a, ReportRequest b)

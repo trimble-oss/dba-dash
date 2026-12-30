@@ -3,6 +3,7 @@ using DBADash.Reports;
 using DBADashGUI;
 using DBADashGUI.CustomReports;
 using DBADashWeb.Data;
+using DBADashWeb.Tree;
 using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -28,12 +29,23 @@ public abstract record LinkTarget
     /// <param name="Load">Gets the plan, or null if there isn't one</param>
     /// <param name="Missing">What to say then</param>
     /// <param name="Tab">What to open it on</param>
-    public sealed record Plan(string Title, Func<Repository, CancellationToken, Task<string?>> Load, string Missing, string? Tab = null) : LinkTarget;
+    /// <param name="Instance">Where its tables are, or null if that isn't known</param>
+    /// <param name="IsLive">Whether it is of a query that could still be running, so there can be more to see by loading it again</param>
+    public sealed record Plan(string Title, Func<PlanSource, CancellationToken, Task<string?>> Load, string Missing, string? Tab = null, InstanceRow? Instance = null, bool IsLive = false) : LinkTarget;
+
+    /// <summary>Runs collections on an instance</summary>
+    public sealed record Collect(int InstanceID, IReadOnlyList<string> Collections) : LinkTarget;
+
+    /// <summary>Changes something on an instance, if the person confirms it</summary>
+    public sealed record Change(InstanceChange What) : LinkTarget;
 
     /// <param name="Load">Gets the graph, or null if there isn't one</param>
     /// <param name="Missing">What to say then</param>
     public sealed record Deadlock(string Title, Func<Repository, CancellationToken, Task<string?>> Load, string Missing) : LinkTarget;
 }
+
+/// <summary>Where plans come from</summary>
+public sealed record PlanSource(Repository Repository, InstanceMessenger Messenger);
 
 /// <summary>Follows the links of a report's columns.</summary>
 public static partial class ReportLinks
@@ -55,6 +67,9 @@ public static partial class ReportLinks
         DeadlockGraphLookupLinkColumnInfo lookup => table.Columns.Contains(lookup.InstanceIDColumn) && table.Columns.Contains(lookup.EventTimeColumn) && table.Columns.Contains(lookup.DeadlockHashColumn),
         QueryStatsPlanLinkColumnInfo stats => table.Columns.Contains(stats.StatementIDColumn) && table.Columns.Contains(stats.PlanHashColumn),
         RunningQueryPlanLink => RunningQueryPlanLink.Columns.All(table.Columns.Contains),
+        InstanceActionLink action => action.Columns.All(table.Columns.Contains),
+        QueryStoreLink => table.Columns.Contains("DB"),
+        QueryStorePlanLink => table.Columns.Contains("DB") && table.Columns.Contains("plan_id"),
         BlockingLink => BlockingLink.Columns.All(table.Columns.Contains),
         ObjectChartLink => table.Columns.Contains("ObjectID") && table.Columns.Contains("InstanceID"),
         ObjectPointLink => table.Columns.Contains("ObjectID") && table.Columns.Contains("object_name"),
@@ -97,6 +112,7 @@ public static partial class ReportLinks
     public static LinkTarget? Open(LinkColumnInfo link, string column, DataRow row, ReportRun run, ReportCatalogue catalogue)
     {
         var values = new DataRowDrillDownSource(row);
+        InstanceRow? Instance() => (Value("InstanceID") as int? ?? run.Scope.InstanceID) is { } id ? run.Scope.Find(id) : null;
         object? Value(string? name) => name != null && values.TryGetValue(name, out var value, out _) ? value : null;
         switch (link)
         {
@@ -119,7 +135,7 @@ public static partial class ReportLinks
             case RunningQueriesSessionDetailLinkColumnInfo session when Value(session.SnapshotDateColumn) is DateTime snapshot && Value(session.InstanceColumn) is int instanceID && Value(session.SessionIdColumn) is { } sessionID:
                 return new LinkTarget.Report(TabReports.RunningQueries(instanceID, ToUtc(snapshot, session.SnapshotDateColumn, row, run), Convert.ToInt32(sessionID, CultureInfo.InvariantCulture)));
             case QueryPlanLinkColumnInfo plan:
-                return Value(plan.TargetColumn) is string { Length: > 0 } planXml ? new LinkTarget.Plan("Query Plan", (_, _) => Task.FromResult<string?>(planXml), string.Empty) : null;
+                return Value(plan.TargetColumn) is string { Length: > 0 } planXml ? new LinkTarget.Plan("Query Plan", (_, _) => Task.FromResult<string?>(planXml), string.Empty, Instance: Instance()) : null;
             case DeadlockGraphLinkColumnInfo graph:
                 return Value(graph.TargetColumn) is string { Length: > 0 } graphXml ? new LinkTarget.Deadlock("Deadlock", (_, _) => Task.FromResult<string?>(graphXml), string.Empty) : null;
             case DeadlockGraphLookupLinkColumnInfo lookup when Value(lookup.InstanceIDColumn) is int instanceID && Value(lookup.EventTimeColumn) is DateTime eventTime && Value(lookup.DeadlockHashColumn) is byte[] hash:
@@ -129,11 +145,22 @@ public static partial class ReportLinks
             case QueryStatsPlanLinkColumnInfo stats:
                 if (Value(stats.StatementIDColumn) is not { } statement || ReportParameters.Bytes(Value(stats.PlanHashColumn)) is not { } planHash) return stats.NoPlanMessage == null ? null : new LinkTarget.Message(stats.NoPlanMessage);
                 var statementID = Convert.ToInt64(statement, CultureInfo.InvariantCulture);
-                return new LinkTarget.Plan(string.Equals(Value(column) as string, "Example", StringComparison.Ordinal) ? "Query Plan (example)" : "Query Plan", (repository, token) => repository.GetQueryStatsPlanAsync(statementID, planHash, token),
-                    "This plan wasn't captured with the statistics.  The Windows app can get it from the instance, if it is still in the plan cache.", stats.OpenMissingIndexes ? Viewers.PlanView.MissingIndexesTab : null);
+                return new LinkTarget.Plan(string.Equals(Value(column) as string, "Example", StringComparison.Ordinal) ? "Query Plan (example)" : "Query Plan", (from, token) => from.Repository.GetQueryStatsPlanAsync(statementID, planHash, token),
+                    "This plan wasn't captured with the statistics.  The Windows app can get it from the instance, if it is still in the plan cache.", stats.OpenMissingIndexes ? Viewers.PlanView.MissingIndexesTab : null, Instance());
             case RunningQueryPlanLink when Value("has_plan") is true && Value("InstanceID") is int instanceID && Value("SnapshotDateUTC") is DateTime snapshot && ReportParameters.Bytes(Value("plan_handle")) is { } handle && ReportParameters.Bytes(Value("query_plan_hash")) is { } hash && Value("statement_start_offset") is int start && Value("statement_end_offset") is int end:
                 var query = new RunningQueryPlan(instanceID, ToUtc(snapshot, "SnapshotDateUTC", row, run), handle, hash, start, end);
-                return new LinkTarget.Plan($"Query Plan - session {Value("session_id")}", (repository, token) => repository.GetRunningQueryPlanAsync(query, token), "This plan is no longer available.");
+                return new LinkTarget.Plan($"Query Plan - session {Value("session_id")}", (from, token) => from.Repository.GetRunningQueryPlanAsync(query, token), "This plan is no longer available.", Instance: Instance());
+            case LivePlanLink when Value("InstanceID") is int instanceID && Value("session_id") is { } running && Value("start_time_utc") is DateTime startedAt:
+                var (session_id, startedUtc) = (Convert.ToInt32(running, CultureInfo.InvariantCulture), ToUtc(startedAt, "start_time_utc", row, run));
+                return new LinkTarget.Plan($"Live Query Plan - session {session_id}", (from, token) => from.Messenger.GetLivePlanAsync(instanceID, session_id, startedUtc, token), "The live query plan was not found.  The query may have completed.", Instance: Instance(), IsLive: true);
+            case CollectLink when Value("InstanceID") is int collectOn && Value("Reference") is string collection:
+                return new LinkTarget.Collect(collectOn, [collection]);
+            case ChangeLink change:
+                return Instance() is { } changed ? new LinkTarget.Change(change.Create(row, changed, name => Value(name) is DateTime date ? ToUtc(date, name, row, run) : null)) : null;
+            case QueryStoreLink store:
+                return QueryStoreReports.Open(run, store.Parameter, row, Value(column)) is { } narrowed ? new LinkTarget.Report(narrowed) : null;
+            case QueryStorePlanLink when run.Scope.InstanceID is { } storeOn && Value("plan_id") is long planID && Value("DB") is string storeOf:
+                return new LinkTarget.Plan($"Query Plan - plan {planID}", (from, token) => from.Messenger.GetQueryStorePlanAsync(storeOn, storeOf, planID, token), "This plan isn't in Query Store any more.", Instance: Instance());
             case BlockingLink when run.Scope.InstanceID is { } blockedInstance && Value("Time") is DateTime time:
                 if (Value("Deadlocks") == null) return new LinkTarget.Report(TabReports.RunningQueries(blockedInstance, ToUtc(time, "Time", row, run), null));
                 if (!catalogue.CanSee(DeadlocksReport.Instance)) return null;

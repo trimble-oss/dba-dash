@@ -24,6 +24,9 @@ public sealed record ReportScope(TreeNode Node, DateTime FromUtc, DateTime ToUtc
 
     public string? InstanceGroupName => InstanceID == null ? null : Instances[0].IsAzure ? Instances[0].Instance : Instances[0].DisplayName;
 
+    /// <summary>One of the instances in the tree.  Reports can have links to ones that aren't in the node</summary>
+    public InstanceRow? Find(int instanceID) => Node.Root.Instances.FirstOrDefault(i => i.InstanceID == instanceID);
+
     /// <summary>The report's rules for which instances it is shown for</summary>
     public required Func<CustomReport, InstanceRow, bool> AppliesTo { get; init; }
 
@@ -44,6 +47,12 @@ public sealed record ReportRequest(CustomReport Report)
 
     /// <summary>What was followed to get to it</summary>
     public string? Title { get; init; }
+
+    /// <summary>Someone chose to run it, for a report that waits for that</summary>
+    public bool IsAsked { get; init; }
+
+    /// <summary>Is it waiting to be run?</summary>
+    public bool IsWaiting => !IsAsked && Report is WebReport { RunsWhenAsked: true };
 
     public string Name => string.IsNullOrEmpty(Title) ? Report.ReportName : Title;
 

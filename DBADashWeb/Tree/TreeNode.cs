@@ -22,6 +22,19 @@ public sealed record InstanceRow(int InstanceID, string Instance, string Display
     public bool HasFailoverCluster { get; init; }
     public bool HasElasticJobs { get; init; }
     public DateTime? PausedUntilUtc { get; init; }
+    public int MajorVersion { get; init; }
+
+    /// <summary>Whether messages can be sent to it</summary>
+    public bool HasMessaging { get; init; }
+
+    /// <summary>Whether to offer the person what is read from it, and running its collections.  It is checked again when they do</summary>
+    public bool CanRead { get; init; }
+    public bool CanCollect { get; init; }
+
+    /// <summary>The same for changes to it.  The service for the instance has to allow them too, though it only says which jobs when it is asked</summary>
+    public bool CanRunJobs { get; init; }
+    public bool CanKillSessions { get; init; }
+    public bool CanForcePlans { get; init; }
 
     public static InstanceRow From(System.Data.DataRow row)
     {
@@ -43,7 +56,9 @@ public sealed record InstanceRow(int InstanceID, string Instance, string Display
             HasServiceBroker = Flag("HasServiceBroker"),
             HasFailoverCluster = Flag("HasFailoverCluster"),
             HasElasticJobs = Flag("HasElasticJobs"),
-            PausedUntilUtc = row["CollectionsPausedUntil"] as DateTime?
+            PausedUntilUtc = row["CollectionsPausedUntil"] as DateTime?,
+            MajorVersion = Version.TryParse(row["ProductVersion"] as string, out var version) ? version.Major : 0,
+            HasMessaging = Flag("MessagingEnabled")
         };
     }
 }

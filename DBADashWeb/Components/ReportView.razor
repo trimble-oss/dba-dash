@@ -13,6 +13,9 @@
 @inject ReportRunner Runner
 @inject ReportCatalogue Catalogue
 @inject Repository Repository
+@inject CollectionRuns Collections
+@inject ChangeRuns Changes
+@inject TimeProvider Time
 @inject PageScript Script
 @inject PageErrors Errors
 @inject DrawingQueue Queue
@@ -26,6 +29,22 @@
             <button type="button" title="Back to @from" @onclick="BackAsync">‹ Back</button>
         }
         <h2 title="@current.Report.Description">@current.Name</h2>
+        @if (Behaviour?.SnapshotOf(current) is { } snapshot)
+        {
+            var hasNeighbours = Behaviour.HasNeighbours(current);
+            <span class="snapshots">
+                @if (hasNeighbours)
+                {
+                    <button type="button" title="The snapshot before this one" disabled="@loading" @onclick="() => MoveAsync(SnapshotTo.Previous)">‹ Previous</button>
+                }
+                <span class="snapshot" title="When this was collected">@FormatDate(snapshot)</span>
+                @if (hasNeighbours)
+                {
+                    <button type="button" title="The snapshot after this one" disabled="@loading" @onclick="() => MoveAsync(SnapshotTo.Next)">Next ›</button>
+                }
+                <button type="button" title="The last snapshot that was collected@(hasNeighbours ? null : " with this session in it")" disabled="@loading" @onclick="() => MoveAsync(SnapshotTo.Latest)">Get latest</button>
+            </span>
+        }
         @foreach (var picker in Pickers.Where(p => p.MenuBar && IsOffered(p)))
         {
             @PickerInput(picker)
@@ -105,7 +124,20 @@
         {
             <a href="@url" target="_blank" rel="noopener noreferrer">Help</a>
         }
-        <button type="button" disabled="@loading" @onclick="RefreshAsync">Refresh</button>
+        @if (CollectionsToRun is { Count: > 0 } collections)
+        {
+            <button type="button" title="Collect this from the instance now@(Behaviour?.SnapshotOf(current) != null ? ", and show it" : null): @string.Join(", ", collections)" disabled="@IsCollecting(collections)" @onclick="() => CollectNowAsync(collections)">
+                @if (IsCollecting(collections))
+                {
+                    <span class="spinner" aria-hidden="true"></span><text> Collecting…</text>
+                }
+                else
+                {
+                    <text>Collect now</text>
+                }
+            </button>
+        }
+        <button type="button" class="@(current.IsWaiting ? "primary" : null)" disabled="@loading" @onclick="RefreshAsync">@(current.IsWaiting ? "Run" : "Refresh")</button>
     </div>
 
     @if (error != null)
@@ -120,7 +152,7 @@
     {
         @if (loading)
         {
-            <p class="loading">Loading…</p>
+            <p class="loading">@(current.Report is WebReport { Read: not null } ? "Asking the instance…" : "Loading…")</p>
         }
     }
     else
@@ -172,7 +204,7 @@
                 {
                     <h3>@result.Result.Name</h3>
                 }
-                <ReportGrid @key="result.Index" Result="result" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(result, link.Column, link.Row)" />
+                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(result, column, row)" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(result, link.Column, link.Row)" />
             }
         }
     }
@@ -187,6 +219,10 @@
         case LinkTarget.Deadlock deadlock:
             <DeadlockViewer @key="deadlock" Target="deadlock" Dark="Dark" OnClose="BackAsync" />
             break;
+    }
+    @if (confirming is { } change)
+    {
+        <ChangeDialog @key="change" Change="change" OnClose="() => confirming = null" OnConfirm="choice => ChangeAsync(change, choice)" />
     }
 </article>
 
@@ -242,9 +278,19 @@
     private bool showTables;
     private string? error;
     private string? note;
+
+    /// <summary>What was shown when Collect now was clicked</summary>
+    private ReportRequest? collectingFrom;
     private string? filter;
     private int selectedResult = -1;
     private object? viewer;
+
+    /// <summary>What someone is being asked about</summary>
+    private InstanceChange? confirming;
+
+    /// <summary>When the report was last asked for</summary>
+    private DateTimeOffset loadedAt;
+    private readonly CancellationTokenSource closed = new();
 
     private List<Picker> Pickers = [];
     private List<Param> MenuParameters = [];
@@ -261,6 +307,13 @@
     private static (int Columns, int FirstSpan) ChartLayoutOf(ReportRun run) => ChartSpace.GetLayout(run.Layout, run.Charts.Count, run.Layout.Charts?.Count ?? 0);
 
     private (ReportRequest Request, object? Viewer) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer) : (Request, null);
+
+    protected override void OnInitialized()
+    {
+        Collections.Changed += ShowCollections;
+        Changes.Changed += ShowCollections;
+        Collections.Collected += ShowCollected;
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -279,10 +332,11 @@
                 // Where a viewer was opened or closed, the report under it is as it was
                 opened = !ReferenceEquals(step.Request, current);
                 if (opened) Open(step.Request);
-                viewer = step.Viewer;
+                (viewer, confirming) = (step.Viewer, null);
                 shownEntry = Entry;
             }
             if (!opened && shownScope == Scope && shownDark == Dark) return;
+            confirming = null;
             // What there is to choose can depend on it, and what was typed is kept
             Pickers = ReportParameters.Pickers(current.Report, Scope).ToList();
         }
@@ -343,7 +397,11 @@
 
     public void Dispose()
     {
+        Collections.Changed -= ShowCollections;
+        Changes.Changed -= ShowCollections;
+        Collections.Collected -= ShowCollected;
         self?.Dispose();
+        closed.Cancel();
         running?.Cancel();
         running?.Dispose();
     }
@@ -361,7 +419,85 @@
         }
     }
 
-    private Task RefreshAsync() => RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync(again: true);
+    private Task RefreshAsync()
+    {
+        if (current.IsWaiting)
+        {
+            current = current with { IsAsked = true };
+            History.Replace(name, new ReportStep(current, viewer));
+        }
+        return RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync(again: true);
+    }
+
+    /// <summary>The instance that it is of, which can be one that was opened from a report of several</summary>
+    private int? InstanceID => current.Values.GetValueOrDefault("@InstanceID") as int? ?? Scope.InstanceID;
+
+    /// <summary>What the report's data comes from, if the person can run it</summary>
+    private List<string> CollectionsToRun => InstanceID is { } id && Scope.Find(id)?.CanCollect == true && Behaviour?.CanCollect(current) != false ? (current.Report.TriggerCollectionTypes ?? []).Where(InstanceMessenger.CanCollect).ToList() : [];
+
+    private bool IsCollecting(IEnumerable<string> collections) => collections.All(c => Collections.IsRunning(InstanceID!.Value, c));
+
+    /// <summary>What to show in place of a link that is doing something already, or has done it</summary>
+    private (string Text, bool IsRunning)? BusyText(RunResult result, string column, DataRow row) => result.Links.GetValueOrDefault(column) switch
+    {
+        CollectLink when row["InstanceID"] is int instanceID && row["Reference"] is string collection && Collections.IsRunning(instanceID, collection) => ("Collecting…", true),
+        ChangeLink link when Changes.HasAny && ReportLinks.Open(link, column, row, run!, Catalogue) is LinkTarget.Change { What: var change } => Changes.TextFor(change, loadedAt),
+        _ => null
+    };
+
+    /// <summary>How it goes is in the page's <see cref="CollectionPanel"/></summary>
+    private Task ChangeAsync(InstanceChange change, string? choice)
+    {
+        confirming = null;
+        return Changes.RunAsync(change, choice);
+    }
+
+    /// <summary>How it goes is in the page's <see cref="CollectionPanel"/></summary>
+    private Task CollectNowAsync(List<string> collections)
+    {
+        collectingFrom = current;
+        return CollectAsync(new LinkTarget.Collect(InstanceID!.Value, collections));
+    }
+
+    private Task CollectAsync(LinkTarget.Collect target) =>
+        Collections.RunAsync(target.InstanceID, Scope.Find(target.InstanceID)?.DisplayName ?? string.Empty, target.Collections);
+
+    private void ShowCollections() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Loads the report again if it shows what was collected</summary>
+    private void ShowCollected(CollectionRun collected) => _ = InvokeAsync(async () =>
+    {
+        if (closed.IsCancellationRequested || current.IsWaiting || Scope.Instances.All(i => i.InstanceID != collected.InstanceID)) return;
+        if (run?.Results.Any(r => r.Links.Values.Any(l => l is CollectLink)) != true && (current.Report.TriggerCollectionTypes ?? []).Intersect(collected.Collections, StringComparer.OrdinalIgnoreCase).Any() != true) return;
+        if (Behaviour?.SnapshotOf(current) == null) await RefreshAsync();
+        // Only for who is waiting for it: not in place of an older one that was opened since
+        else if (viewer == null && InstanceID == collected.InstanceID && ReferenceEquals(collectingFrom, current)) await MoveAsync(SnapshotTo.Latest);
+        StateHasChanged();
+    });
+
+    /// <summary>Shows another snapshot in place of this one, so going back is to what this was opened from</summary>
+    private async Task MoveAsync(SnapshotTo to)
+    {
+        var from = current;
+        (note, error) = (null, null);
+        try
+        {
+            var move = await Behaviour!.MoveAsync(Repository, from, to, FormatDate, closed.Token);
+            if (!ReferenceEquals(from, current)) return; // Something else was opened in the meantime
+            note = move.Note;
+            if (move.Request != null) await ShowAsync(move.Request, false);
+        }
+        catch (OperationCanceledException)
+        {
+            // The page was closed
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    private string FormatDate(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Scope.Zone).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
     /// <param name="again">Load it all, even if it is only the charts that would be different</param>
     private async Task LoadAsync(bool again = false)
@@ -369,6 +505,7 @@
         running?.Cancel();
         var mine = running = new CancellationTokenSource();
         var request = current;
+        var started = Time.GetUtcNow();
         (loading, error, needsParameters) = (true, null, false);
         var laterExtras = Runner.GetExtrasAsync(request, Scope, mine.Token);
         try
@@ -383,6 +520,7 @@
             if (mine != running) return;
             if (selectedResult >= loaded.Results.Count) selectedResult = -1;
             (run, images, drawnFor, insights, extras) = (loaded, drawn, drawing, loaded.Insights, ReportExtras.None);
+            loadedAt = started;
         }
         catch (OperationCanceledException)
         {
@@ -552,6 +690,12 @@
                 break;
             case LinkTarget.Text or LinkTarget.Plan or LinkTarget.Deadlock:
                 OpenStep(new ReportStep(current, opened));
+                break;
+            case LinkTarget.Collect target:
+                await CollectAsync(target);
+                break;
+            case LinkTarget.Change target:
+                confirming = target.What;
                 break;
             case LinkTarget.Url target:
                 await Script.OpenAsync(target.Address);

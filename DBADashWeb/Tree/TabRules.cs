@@ -1,8 +1,11 @@
+using DBADashWeb.Reports;
+
 namespace DBADashWeb.Tree;
 
 /// <summary>
-/// The tabs for a node: the same names in the same order as Main.GetAllowedTabs in the Windows app.  Tabs that send messages to the monitored
-/// instances (Query Store, Extended Events, community tools) are left out, as the web app only reads the repository.
+/// The tabs for a node: the same names in the same order as Main.GetAllowedTabs in the Windows app.  Those of
+/// Query Store are read from the instance, so they are only there for people who can do that.  The other tabs that send messages (Extended Events,
+/// community tools) are left out.
 /// </summary>
 public static class TabRules
 {
@@ -20,6 +23,8 @@ public static class TabRules
             if (condition) tabs.AddRange(names);
         }
 
+        void AddQueryStore() => AddIf(node.Instances[0].CanRead && QueryStoreReports.IsFor(node.Instances[0]), QueryStoreReports.TopQueriesTab, QueryStoreReports.ForcedPlansTab);
+
         switch (node.Kind)
         {
             case NodeKind.Root or NodeKind.InstanceFolder:
@@ -33,6 +38,7 @@ public static class TabRules
                 AddIf(node.Instances[0].HasLatchStats, "Latches");
                 AddIf(node.Instances[0].HasSpinlockStats, "Spinlocks");
                 Add("Running Queries", "Memory");
+                AddQueryStore();
                 AddIf(node.Instances[0].HasResourceGovernor, "Resource Governor");
                 break;
 
@@ -43,6 +49,7 @@ public static class TabRules
                 Add("Running Queries");
                 AddIf(!string.Equals(node.Instances[0].DatabaseName, "master", StringComparison.OrdinalIgnoreCase), "Memory");
                 Add("Files");
+                AddQueryStore();
                 break;
 
             case NodeKind.AzureServer:
@@ -55,6 +62,7 @@ public static class TabRules
 
             case NodeKind.Database:
                 Add("Performance", "Object Execution", "Query Stats", "Slow Queries", "Files", "Snapshot Summary", "DB Space", "DB Configuration", "DB Options", "QS");
+                AddQueryStore();
                 AddIf(node.Instances[0].HasServiceBroker, "Service Broker");
                 break;
 
