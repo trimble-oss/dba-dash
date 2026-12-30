@@ -1342,14 +1342,8 @@ DBCC FREEPROCCACHE({planHandle});";
         /// <summary>Build a single-row table of the wait resource columns available on the running query row.</summary>
         private DataTable WaitResourceInfoTable()
         {
-            var cols = new[]
-            {
-                "wait_type", "wait_time", "wait_resource", "wait_resource_type", "wait_database_id", "wait_db",
-                "wait_file_id", "wait_file", "wait_page_id", "wait_object_id", "wait_object", "wait_index_id",
-                "wait_hobt", "wait_hash", "wait_slot", "wait_is_compile", "page_type"
-            };
             var dt = new DataTable();
-            foreach (var c in cols)
+            foreach (var c in SessionDetails.WaitResourceColumns)
             {
                 if (Row.Row.Table.Columns.Contains(c)) dt.Columns.Add(c, typeof(string));
             }
@@ -1443,7 +1437,7 @@ DBCC FREEPROCCACHE({planHandle});";
         private void ShowDecipherScript(string waitResource)
         {
             var instance = Convert.ToString(Row["InstanceDisplayName"]);
-            var sql = SqlStrings.GetDecipherWaitResource(waitResource, instance);
+            var sql = DBADash.SqlStrings.GetDecipherWaitResource(waitResource, instance);
             Common.ShowCodeViewer(sql, "Decipher Wait Resource");
         }
 
@@ -1541,30 +1535,10 @@ DBCC FREEPROCCACHE({planHandle});";
             }
         };
 
-        // Ordered grouping of overview columns into logical sections.  Columns not listed here fall into an "Other" section;
-        // columns listed in OverviewExcludedColumns are omitted (large text shown on their own tabs, internal keys, raw duplicates, etc.).
-        private static readonly (string Title, string[] Columns)[] OverviewSections =
-        {
-            ("General", new[] { "InstanceDisplayName", "SnapshotDate" }),
-            ("Query", new[] { "text", "batch_text", "cursor_text", "command", "status", "percent_complete" }),
-            ("Resource Usage", new[] { "Duration", "Duration (ms)", "logical_reads", "reads", "writes", "granted_query_memory_kb", "tempdb_current_mb", "tempdb_allocations_mb", "transaction_duration_ms","total_elapsed_time", "cpu_time", "dop" }),
-            ("Object", new[] { "database_name", "database_names", "SchemaName", "ObjectName", "object_name", "object_id" }),
-            ("Blocking", new[] { "blocking_session_id", "IsRootBlocker", "BlockCount", "BlockCountRecursive", "BlockWaitTime", "BlockWaitTimeRecursive", "BlockingHierarchy" }),
-            ("Waits", new[] { "wait_type", "wait_time", "TopSessionWaits", "TaskWaits", "wait_resource", "wait_resource_type", "wait_db", "wait_object", "wait_file", "page_type", "wait_database_id", "wait_file_id", "wait_page_id", "wait_object_id", "wait_index_id", "wait_hobt", "wait_hash", "wait_slot" }),   
-            ("Transaction", new[] { "open_transaction_count", "transaction_isolation_level", "transaction_duration", "is_implicit_transaction", "is_query_store_on" }),
-            ("Session / Client", new[] { "session_id", "login_name", "host_name", "program_name", "client_interface_name", "login_time", "start_time", "last_request_start_time", "last_request_end_time", "last_request_duration", "sleeping_session_idle_time", "sleeping_session_idle_time_sec", "workload_group", "resource_pool", "job_name", "context_info" }),
-            ("Identifiers", new[] { "sql_handle", "plan_handle", "query_hash", "query_plan_hash",  "statement_start_offset", "statement_end_offset", })
-        };
-
-        private static readonly HashSet<string> OverviewExcludedColumns = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "query_plan_text", "InstanceID", "job_id","BlockWaitTimeMs", "BlockWaitTimeRecursiveMs" , "context_info_bin","DBADashObjectID", "has_plan", "has_live_profile", "wait_is_compile", "database_id"
-        };
-
         private const string OverviewSectionColumn = "__IsSection";
 
         /// <summary>
-        /// Build the overview Attribute/Value table, grouped into <see cref="OverviewSections"/> and omitting null/empty values.
+        /// Build the overview Attribute/Value table, grouped into <see cref="SessionDetails.GetSections"/>.
         /// The hidden <see cref="OverviewSectionColumn"/> flags section header rows for styling.
         /// </summary>
         private static DataTable BuildOverviewTable(DataTable source)
@@ -1575,48 +1549,18 @@ DBCC FREEPROCCACHE({planHandle});";
             table.Columns.Add(OverviewSectionColumn, typeof(bool));
             if (source.Rows.Count == 0) return table;
 
-            var row = source.Rows[0];
-
-            static bool HasValue(DataTable dt, DataRow r, string columnName)
+            foreach (var section in SessionDetails.GetSections(source.Rows[0]))
             {
-                if (!dt.Columns.Contains(columnName)) return false;
-                var value = r[columnName];
-                return value != DBNull.Value && !string.IsNullOrEmpty(Convert.ToString(value));
-            }
-
-            void AddSection(string title, IEnumerable<string> columnNames)
-            {
-                var populated = columnNames.Where(c => HasValue(source, row, c)).ToList();
-                if (populated.Count == 0) return;
-
                 var header = table.Rows.Add();
-                header["Attribute"] = title;
+                header["Attribute"] = section.Title;
                 header["Value"] = string.Empty;
                 header[OverviewSectionColumn] = true;
 
-                foreach (var columnName in populated)
+                foreach (var detail in section.Details)
                 {
-                    table.Rows.Add(columnName.Titleize(), Convert.ToString(row[columnName]), false);
+                    table.Rows.Add(detail.Name, Convert.ToString(detail.Value), false);
                 }
             }
-
-            var grouped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (_, columns) in OverviewSections)
-            {
-                foreach (var column in columns) grouped.Add(column);
-            }
-
-            foreach (var (title, columns) in OverviewSections)
-            {
-                AddSection(title, columns);
-            }
-
-            // Anything not explicitly placed or excluded still gets shown so nothing is silently lost.
-            var otherColumns = source.Columns.Cast<DataColumn>()
-                .Select(c => c.ColumnName)
-                .Where(name => !grouped.Contains(name) && !OverviewExcludedColumns.Contains(name))
-                .ToList();
-            AddSection("Other", otherColumns);
 
             return table;
         }

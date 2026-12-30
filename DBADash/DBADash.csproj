@@ -76,6 +76,7 @@
 	<EmbeddedResource Include="SQL\SQLCorruption.sql" />
 	<EmbeddedResource Include="SQL\SQLDeadlockStatementPlans.sql" />
 	<EmbeddedResource Include="SQL\SQLDecipherWaitResource.sql" />
+	<EmbeddedResource Include="SQL\SQLDecipherWaitResourceUserScript.sql" />
 	<EmbeddedResource Include="SQL\SQLCPU.sql" />
 	<EmbeddedResource Include="SQL\SQLCustomChecks.sql" />
 	<EmbeddedResource Include="SQL\SQLDatabaseMirroring.sql" />
