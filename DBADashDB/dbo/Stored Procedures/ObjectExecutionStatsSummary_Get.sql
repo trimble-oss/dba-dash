@@ -235,7 +235,7 @@ SELECT ISNULL(base.InstanceID,compare.InstanceID) as InstanceID,
 		compare_avg_physical_reads,
 		compare_avg_logical_reads,
 		compare_period_time_sec,
-		(avg_duration_sec-compare_avg_duration_sec)/compare_avg_duration_sec as diff_avg_duration_pct,
-		(avg_cpu_sec-compare_avg_cpu_sec)/compare_avg_cpu_sec as diff_avg_cpu_pct
+		(avg_duration_sec-compare_avg_duration_sec)/NULLIF(compare_avg_duration_sec,0) as diff_avg_duration_pct,
+		(avg_cpu_sec-compare_avg_cpu_sec)/NULLIF(compare_avg_cpu_sec,0) as diff_avg_cpu_pct
 FROM base
 FULL JOIN compare on base.ObjectID = compare.ObjectID
