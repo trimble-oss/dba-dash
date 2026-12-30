@@ -16,7 +16,8 @@ IF @GroupByTag IS NULL SET @GroupByTag2 = NULL
 IF @GroupByTag2 IS NULL SET @GroupByTag3 = NULL
 
 DECLARE @SQL NVARCHAR(MAX)
-SET @SQL = N'
+/* Start with NVARCHAR(MAX).  Otherwise the concatenation is truncated at 4000 characters, even though @SQL is NVARCHAR(MAX) */
+SET @SQL = CAST(N'' AS NVARCHAR(MAX)) + N'
 SELECT  I.InstanceID,
 	I.ConnectionID,
 	I.Instance,
