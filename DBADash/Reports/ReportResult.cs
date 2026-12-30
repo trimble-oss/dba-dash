@@ -22,7 +22,8 @@ namespace DBADash.Reports
         public bool IsTruncated => Table.ExtendedProperties[TruncatedProperty] is true;
 
         /// <param name="getCells">The colours and formats that depend on the row, for a report that has any</param>
-        public ReportResult(DataTable table, ReportResultLayout layout, string defaultName, Func<DataRow, Dictionary<string, SystemReportCell>> getCells = null)
+        /// <param name="keepButtons">Keep the columns that are only links, for somewhere they can be followed</param>
+        public ReportResult(DataTable table, ReportResultLayout layout, string defaultName, Func<DataRow, Dictionary<string, SystemReportCell>> getCells = null, bool keepButtons = false)
         {
             var cells = getCells == null ? null : table.Rows.Cast<DataRow>().ToDictionary(r => r, getCells);
             Table = table;
@@ -36,7 +37,7 @@ namespace DBADash.Reports
                 columns.Remove(column);
                 columns.Insert(Math.Min(column.Layout.DisplayIndex, columns.Count), column);
             }
-            Columns = columns.Where(c => c.Layout.Visible && !IsButton(c)).ToList();
+            Columns = columns.Where(c => c.Layout.Visible && (keepButtons || !IsButton(c))).ToList();
         }
 
         /// <summary>Changes UTC dates to the report's time zone, as the app shows them in its own</summary>

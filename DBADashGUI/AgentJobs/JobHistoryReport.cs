@@ -11,16 +11,7 @@ namespace DBADashGUI.AgentJobs
 {
     internal static class JobHistoryReport
     {
-        private static CellHighlightingRuleSet RunStatusHighlight() => new("run_status_description")
-        {
-            Rules = new List<CellHighlightingRule>
-            {
-                new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "Succeeded", Status = DBADashStatusEnum.OK },
-                new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "Failed", Status = DBADashStatusEnum.Critical },
-            }
-        };
-
-        private sealed class RunDurationLink : NavigableLinkColumnInfo
+        internal sealed class RunDurationLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -34,7 +25,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class MessageLink : NavigableLinkColumnInfo
+        internal sealed class MessageLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -43,7 +34,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class ViewStepsLink : NavigableLinkColumnInfo
+        internal sealed class ViewStepsLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -98,109 +89,8 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private static ColumnMetadata Hidden(int displayIndex) =>
-            new() { Visible = false, DisplayIndex = displayIndex };
+        public static SystemReport Instance => JobHistory.Instance;
 
-        private static Dictionary<string, ColumnMetadata> GetColumns(bool includeViewSteps)
-        {
-            var columns = new Dictionary<string, ColumnMetadata>();
-            var i = 0;
-            if (includeViewSteps)
-            {
-                columns["View Steps"] = new() { DisplayIndex = i++, Alias = "View Steps", Link = new ViewStepsLink(), Description = "View steps for this job execution" };
-            }
-            columns["RunDateTime"] = new() { DisplayIndex = i++, Alias = "Start" };
-            columns["RunEndDateTime"] = new() { DisplayIndex = i++, Alias = "Finish" };
-            columns["step_id"] = new() { DisplayIndex = i++, Alias = "Step ID" };
-            columns["step_name"] = new() { DisplayIndex = i++, Alias = "Step Name" };
-            columns["sql_message_id"] = new() { DisplayIndex = i++, Alias = "Message ID" };
-            columns["sql_severity"] = new() { DisplayIndex = i++, Alias = "Severity" };
-            columns["run_status_description"] = new() { DisplayIndex = i++, Alias = "Status", Highlighting = RunStatusHighlight() };
-            columns["RunDurationSec"] = new() { DisplayIndex = i++, Alias = "Duration (sec)", Link = new RunDurationLink() };
-            columns["RunDuration"] = new() { DisplayIndex = i++, Alias = "Run Duration", Link = new RunDurationLink() };
-            columns["retries_attempted"] = new() { DisplayIndex = i++, Alias = "Retries" };
-            columns["message"] = new() { DisplayIndex = i++, Alias = "Message", Link = new MessageLink() };
-            columns["InstanceID"] = Hidden(i++);
-            columns["job_id"] = Hidden(i++);
-            columns["instance_id"] = Hidden(i++);
-            columns["run_status"] = Hidden(i++);
-            columns["name"] = Hidden(i++);
-            return columns;
-        }
-
-        private static readonly Params ReportParams = new()
-        {
-            ParamList = new List<Param>
-            {
-                new() { ParamName = "@InstanceID", ParamType = "INT" },
-                new() { ParamName = "@JobID", ParamType = "UNIQUEIDENTIFIER" },
-                new() { ParamName = "@StepID", ParamType = "INT" },
-                new() { ParamName = "@instance_id", ParamType = "INT" },
-                new() { ParamName = "@FailedOnly", ParamType = "BIT" },
-            }
-        };
-
-        public static SystemReport Instance => new()
-        {
-            ReportName = "Job History",
-            SchemaName = "dbo",
-            ProcedureName = "JobHistory_Get",
-            QualifiedProcedureName = "dbo.JobHistory_Get",
-            CanEditReport = false,
-            CustomReportResults = new Dictionary<int, CustomReportResult>
-            {
-                [0] = new CustomReportResult
-                {
-                    ResultName = "Job History",
-                    Columns = GetColumns(includeViewSteps: true),
-                }
-            },
-            Params = ReportParams,
-            Pickers = ToolbarPickers,
-        };
-
-        /// <summary>
-        /// Toolbar pickers for the Job History report.  "Steps" toggles @StepID between the job outcome record only
-        /// (the default - one row per execution) and NULL (every step record).  Passing NULL makes the already
-        /// completed steps of a job that is still running visible, since SQL Server Agent doesn't write the outcome
-        /// record until the whole job finishes (issue #2003).  "Failed Only" toggles @FailedOnly, which excludes
-        /// succeeded runs (run_status <> 1), so it surfaces failures along with retries and cancellations.
-        /// </summary>
-        private static List<Picker> ToolbarPickers => new()
-        {
-            new()
-            {
-                ParameterName = "@StepID",
-                Name = "Steps",
-                DefaultValue = 0,
-                DataType = typeof(int),
-                PickerItems = new Dictionary<object, string>
-                {
-                    { 0, "Outcome Only" },
-                    { DBNull.Value, "All Steps" },
-                },
-                MenuBar = true,
-                Icon = ReportIcon.List
-            },
-            Picker.CreateBooleanPicker("@FailedOnly", "Failed Only", defaultValue: false, trueString: "Yes", falseString: "No", menuBar: true, icon: ReportIcon.Filter)
-        };
-
-        private static SystemReport StepsInstance => new()
-        {
-            ReportName = "Job Steps",
-            SchemaName = "dbo",
-            ProcedureName = "JobHistory_Get",
-            QualifiedProcedureName = "dbo.JobHistory_Get",
-            CanEditReport = false,
-            CustomReportResults = new Dictionary<int, CustomReportResult>
-            {
-                [0] = new CustomReportResult
-                {
-                    ResultName = "Job Steps",
-                    Columns = GetColumns(includeViewSteps: false),
-                }
-            },
-            Params = ReportParams,
-        };
+        private static SystemReport StepsInstance => JobHistory.StepsInstance;
     }
 }

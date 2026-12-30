@@ -288,7 +288,7 @@ namespace DBADashGUI.DBADashAlerts.DailyReports
                     // The report may look different since it was scheduled
                     if (config.DailyReportID > 0 && ScheduledReport.Find(config.ReportSchemaName, config.ReportProcedureName) is { } report)
                     {
-                        config.ReportLayout = ScheduledReport.GetLayout(report).ToJson();
+                        config.ReportLayout = ReportLayouts.GetLayout(report).ToJson();
                     }
                 }
                 UpdatePerformanceOptions();
