@@ -1,0 +1,11 @@
+@* Text in a window of its own: T-SQL, a message, or the rest of something that is cut short. *@
+<div class="viewer" role="dialog" aria-label="@Title">
+    <div class="viewer-bar"><h3>@Title</h3><button type="button" @onclick="OnClose">Close</button></div>
+    <pre tabindex="0">@Text</pre>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = null!;
+    [Parameter, EditorRequired] public string Text { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+}

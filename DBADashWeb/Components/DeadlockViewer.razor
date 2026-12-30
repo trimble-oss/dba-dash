@@ -1,0 +1,239 @@
+@using DBADash.Deadlock
+@using DBADash.Deadlock.Layout
+@using DBADash.Deadlock.Model
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using System.Data
+@using System.Globalization
+@using System.Text
+@implements IDisposable
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@* A deadlock graph, laid out as the Windows app's viewer is. *@
+
+<div class="viewer graph-viewer" role="dialog" aria-label="@Target.Title">
+    <div class="viewer-bar">
+        <h3>@Target.Title</h3>
+        <span class="summary">@view?.Summary</span>
+        <span class="space"></span>
+        @if (!string.IsNullOrWhiteSpace(xml))
+        {
+            <button type="button" title="Save the graph, to open in SSMS or the Windows app" @onclick="DownloadAsync">Download</button>
+        }
+        <button type="button" @onclick="OnClose">Close</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (message != null)
+    {
+        <p class="note">@message</p>
+    }
+    else if (view == null && error == null)
+    {
+        <p class="loading">Loading…</p>
+    }
+    @if (view is { } shown)
+    {
+        <div class="tabs" role="tablist">
+            @foreach (var (name, count) in new[] { (GraphTab, 0), (FindingsTab, shown.Findings.Rows.Count), (ProcessesTab, shown.Processes.Rows.Count), (ResourcesTab, shown.Resources.Rows.Count), (XmlTab, 0) })
+            {
+                <button type="button" role="tab" aria-selected="@(name == tab ? "true" : "false")" @onclick="() => tab = name">@name@(count > 0 ? $" ({count})" : null)</button>
+            }
+        </div>
+        <div class="graph-tab" hidden="@(tab != GraphTab)">
+            <GraphView @ref="graph" Graph="shown" Dark="Dark" FitAll="true" Label="@($"Deadlock graph: {shown.Summary}.  The {ProcessesTab} and {ResourcesTab} tabs have the same as lists.")" OnClick="ClickAsync" OnError="Fail">
+                <Before>
+                    @if (graphs.Count > 1)
+                    {
+                        <label>Deadlock
+                            <select value="@graphs.IndexOf(shown.Graph)" @onchange="e => ShowAsync(graphs[int.Parse((string)e.Value!, CultureInfo.InvariantCulture)], shown.Style)">
+                                @for (var i = 0; i < graphs.Count; i++)
+                                {
+                                    <option value="@i">@(i + 1)@(graphs[i].Victims.Count > 0 ? $" - victim {graphs[i].Victims[0].DisplayName}" : null)</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                </Before>
+                <Tools>
+                    <label title="How the graph is arranged: the cycle as a ring, or left to right from the victim as SSMS does">Layout
+                        <select value="@shown.Style" @onchange="e => ShowAsync(shown.Graph, Enum.Parse<DeadlockLayoutStyle>((string)e.Value!))">
+                            <option value="@DeadlockLayoutStyle.Ring">Ring</option>
+                            <option value="@DeadlockLayoutStyle.Layered">Columns</option>
+                        </select>
+                    </label>
+                </Tools>
+                <Properties>
+                    @if (shown.Properties() is { Count: > 0 } sections)
+                    {
+                        <aside class="properties" aria-label="Properties">
+                            <h4>@(shown.SelectedProcess?.DisplayName ?? shown.SelectedResource?.DisplayName)</h4>
+                            @foreach (var section in sections)
+                            {
+                                <h5>@section.Name</h5>
+                                <table>
+                                    <tbody>
+                                        @foreach (var (name, value) in section.Rows)
+                                        {
+                                            <tr><th scope="row">@name</th><td>@value</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                                @if (!string.IsNullOrWhiteSpace(section.Sql))
+                                {
+                                    <pre tabindex="0">@section.Sql.Trim()</pre>
+                                }
+                            }
+                        </aside>
+                    }
+                </Properties>
+            </GraphView>
+        </div>
+        @switch (tab)
+        {
+            case FindingsTab:
+                <div class="list-tab"><ReportGrid @key="shown.Findings" Result="shown.Findings" Wrap="true" EmptyText="Nothing to say about this deadlock." OnLink="link => GoToAsync(v => link.Row[DeadlockView.FindingProcess] is DeadlockProcess process ? v.Select(process) : null)" /></div>
+                break;
+            case ProcessesTab:
+                <div class="list-tab"><ReportGrid @key="shown.Processes" Result="shown.Processes" OnLink="link => FollowProcessAsync(shown, link.Column, link.Row)" /></div>
+                break;
+            case ResourcesTab:
+                <div class="list-tab"><ReportGrid @key="shown.Resources" Result="shown.Resources" OnLink="link => GoToAsync(v => v.Select(v.Graph.Resources[(int)link.Row[DeadlockGrids.ResourceIndexColumn]]))" /></div>
+                break;
+            case XmlTab:
+                <pre tabindex="0">@shown.Graph.Xml</pre>
+                break;
+        }
+    }
+</div>
+@if (text != null)
+{
+    <TextViewer Title="Statement" Text="@text" OnClose="() => text = null" />
+}
+
+@code {
+    private const string GraphTab = "Graph", FindingsTab = "Findings", ProcessesTab = "Processes", ResourcesTab = "Resources", XmlTab = "XML";
+
+    [Parameter, EditorRequired] public LinkTarget.Deadlock Target { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private readonly List<DeadlockView> replaced = [];
+    private GraphView? graph;
+    private string? xml;
+    private List<DeadlockGraph> graphs = [];
+    private DeadlockView? view;
+    private string tab = GraphTab;
+    private string? text;
+    private string? message;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            xml = await Target.Load(Repository, closed.Token);
+            if (string.IsNullOrWhiteSpace(xml))
+            {
+                message = Target.Missing;
+                return;
+            }
+            if (xml.Length > GraphImage.MaxXml)
+            {
+                message = "This is too large to show here.  Download it to open in SSMS or the Windows app.";
+                return;
+            }
+            graphs = await DrawingQueue.RunAsync(() => DeadlockParser.Parse(xml).ToList(), closed.Token);
+            if (graphs.Count == 0) message = "There are no deadlocks in this.";
+            else await ShowAsync(graphs[0], DeadlockLayoutStyle.Ring);
+        }
+        catch (DeadlockParseException ex)
+        {
+            message = "This can't be opened as a deadlock graph.  " + ex.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private void Fail(Exception ex) => error = Errors.Describe(ex);
+
+    private async Task ShowAsync(DeadlockGraph shown, DeadlockLayoutStyle style)
+    {
+        try
+        {
+            var next = await DrawingQueue.RunAsync(() => new DeadlockView(shown, style), closed.Token);
+            await Script.AddColorsAsync(CellColors.In([next.Findings, next.Processes, next.Resources]));
+            // The one before isn't disposed until it can't be being drawn
+            if (view != null) replaced.Add(view);
+            view = next;
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private async Task ClickAsync((double X, double Y) at)
+    {
+        if (graph == null || view is not { } clicked) return;
+        await graph.UpdateAsync(() =>
+        {
+            text = clicked.Click(at.X, at.Y);
+            return null;
+        });
+    }
+
+    private async Task GoToAsync(Func<DeadlockView, double[]?> select)
+    {
+        tab = GraphTab;
+        if (graph != null && view is { } selecting) await graph.UpdateAsync(() => select(selecting));
+    }
+
+    private Task FollowProcessAsync(DeadlockView shown, string column, DataRow row)
+    {
+        var process = shown.Graph.Processes[(int)row[DeadlockGrids.ProcessIndexColumn]];
+        if (column != "Statement") return GoToAsync(v => v.Select(process));
+        text = process.PrimaryStatement;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>As SSMS saves them</summary>
+    private async Task DownloadAsync()
+    {
+        try
+        {
+            await Script.DownloadAsync("Deadlock.xdl", [.. Encoding.Unicode.Preamble, .. Encoding.Unicode.GetBytes(xml!)]);
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        _ = DisposeViewsAsync();
+    }
+
+    private async Task DisposeViewsAsync()
+    {
+        if (graph != null) await graph.FinishAsync();
+        replaced.ForEach(v => v.Dispose());
+        view?.Dispose();
+    }
+}

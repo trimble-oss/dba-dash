@@ -4,7 +4,9 @@
 @inject RepositoryConnections Connections
 @inject PageScript Script
 @inject NavigationManager Navigation
-@inject ILogger<Home> Logger
+@inject PageErrors Errors
+@inject ReportCatalogue Catalogue
+@using DBADashWeb.Reports
 @inject Microsoft.Extensions.Options.IOptions<DBADashWeb.Security.SignInOptions> SignIn
 
 <PageTitle>@(selected == null ? "DBA Dash" : $"{Title(selected)} - DBA Dash")</PageTitle>
@@ -17,7 +19,7 @@
             <TagMenu Tags="tags" Checked="checkedTags" CheckedChanged="SetTagsAsync" GroupBy="groupBy" GroupByChanged="SetGroupByAsync" />
             <button type="button" title="Refresh the tree" disabled="@loading" @onclick="() => RunAsync(RefreshAsync)">Refresh</button>
             <span class="space"></span>
-            <DateRangeMenu Value="range" ValueChanged="r => range = r" Zone="zone" />
+            <DateRangeMenu Value="range" ValueChanged="SetRange" Zone="zone" />
             <select class="time-zone" aria-label="Time zone" value="@zone.Id" @onchange="SetZone">
                 @foreach (var z in TimeZoneInfo.GetSystemTimeZones())
                 {
@@ -100,14 +102,38 @@
                     }
                     else
                     {
-                        var dates = range.At(DateTime.UtcNow);
-                        <p>@tab isn't available on the web yet. Use the Windows app for now.</p>
-                        <dl>
-                            <dt>Covers</dt>
-                            <dd>@Covers(selected)</dd>
-                            <dt>Dates</dt>
-                            <dd>@Local(dates.FromUtc) to @Local(dates.ToUtc)</dd>
-                        </dl>
+                        @if (scope is { } current)
+                        {
+                            @if (selected.Kind == NodeKind.Reports)
+                            {
+                                <div class="report-list">
+                                    @foreach (var child in selected.Children)
+                                    {
+                                        <button type="button" class="link" @onclick="() => SelectAsync(child)">@child.Text</button>
+                                        @if (child.Reports.FirstOrDefault()?.Description is { Length: > 0 } description)
+                                        {
+                                            <p>@description</p>
+                                        }
+                                    }
+                                </div>
+                            }
+                            else if (tab == "Timeline" && selected.Kind == NodeKind.Jobs)
+                            {
+                                <JobTimelineTab @key="(selected.Path, tab)" Scope="current" RenewDates="RenewDates" Dark="@(theme == "Dark")" History="history" Entry="@history.Current" />
+                            }
+                            else if (tab == "Timeline" && selected.Kind == NodeKind.ElasticJobs)
+                            {
+                                <ElasticJobTimelineTab @key="(selected.Path, tab)" Scope="current" RenewDates="RenewDates" Dark="@(theme == "Dark")" OnNavigate="NavigateAsync" History="history" Entry="@history.Current" />
+                            }
+                            else if (requests.Count == 0)
+                            {
+                                <p>@tab isn't available on the web yet. Use the Windows app for now.</p>
+                            }
+                            @foreach (var request in requests)
+                            {
+                                <ReportView @key="@((selected.Path, tab, request.Report.ReportName))" Request="request" Scope="current" RenewDates="RenewDates" Dark="@(theme == "Dark")" OnNavigate="NavigateAsync" OnDates="SetDates" History="history" Entry="@history.Current" />
+                            }
+                        }
                     }
                 </section>
             }
@@ -118,11 +144,15 @@
 @code {
     private static readonly string[] Themes = ["Default", "Dark", "White"]; // ThemeType in the Windows app
 
+    private readonly PageHistory history = new();
+    private string? shownAddress;
     private UserProfile? user;
     private TreeNode? root;
     private TreeNode? selected;
     private IReadOnlyList<string> tabs = [];
     private string tab = string.Empty;
+    private ReportScope? scope;
+    private IReadOnlyList<ReportRequest> requests = [];
     private IReadOnlyList<Tag> tags = [];
     private IReadOnlySet<int> checkedTags = new HashSet<int>();
     private IReadOnlyList<string> groupBy = [];
@@ -161,7 +191,8 @@
         var instances = await Repository.GetInstancesAsync(string.Join(",", checkedTags), search, groupBy);
         var open = root?.Shown().Where(n => n.IsExpanded).Select(n => n.Path).ToList() ?? [];
         var rows = instances.Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From).ToList();
-        root = TreeBuilder.Build(Connections.DatabaseName, rows, groupBy);
+        await Catalogue.LoadAsync(user!);
+        root = TreeBuilder.Build(Connections.DatabaseName, rows, groupBy, Catalogue.AddTo);
         foreach (var path in open)
         {
             if (await TreeBuilder.FindAsync(root, path, LoadAsync) is { } node) node.IsExpanded = true;
@@ -175,17 +206,23 @@
         var query = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query);
         var node = await TreeBuilder.FindAsync(root!, query["node"], LoadAsync) ?? root!;
         foreach (var parent in node.Ancestors()) parent.IsExpanded = true;
-        tabs = TabRules.For(node, user!.IsAdmin || user.Roles.Contains("SecurityReports"));
+        tabs = TabsFor(node);
+        history.Open(Navigation.HistoryEntryState);
+        shownAddress = Navigation.Uri;
         // The same tab if the new node has it, as in the Windows app
         tab = new[] { query["tab"], tab }.FirstOrDefault(t => t != null && tabs.Contains(t)) ?? tabs[0];
         selected = node;
+        requests = TabReports.For(tab, node, Catalogue);
+        SetScope();
         await InvokeAsync(StateHasChanged);
         await Script.ShowAsync(TreeView.RowId(node));
     }
 
     private void LocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
     {
-        await RunAsync(OpenAddressAsync);
+        // Only what is open in the tab's reports is different.  They load it, for the dates they already have
+        if (Navigation.Uri == shownAddress && Navigation.HistoryEntryState != history.Current && history.Has(Navigation.HistoryEntryState)) history.Open(Navigation.HistoryEntryState);
+        else await RunAsync(OpenAddressAsync);
         StateHasChanged();
     });
 
@@ -196,7 +233,8 @@
     }
 
     private void Go(TreeNode node, string? tabName) =>
-        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters("/", new Dictionary<string, object?> { ["node"] = node.Path.Length == 0 ? null : node.Path, ["tab"] = tabName }));
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters("/", new Dictionary<string, object?> { ["node"] = node.Path.Length == 0 ? null : node.Path, ["tab"] = tabName }),
+            new NavigationOptions { HistoryEntryState = PageHistory.NewKey() });
 
     private async Task ToggleAsync(TreeNode node)
     {
@@ -208,9 +246,15 @@
 
     private async Task LoadAsync(TreeNode node)
     {
+        if (node.Kind == NodeKind.Database)
+        {
+            node.IsLazy = false;
+            Catalogue.AddTo(node);
+            return;
+        }
         var databases = await Repository.GetDatabasesAsync(node.Instances[0].InstanceID);
         if (!node.IsLazy) return; // Loaded by something else in the meantime
-        TreeBuilder.AddDatabases(node, databases.Rows.Cast<System.Data.DataRow>().Select(r => ((int)r["DatabaseID"], (string)r["name"], (string)r["Status"])));
+        TreeBuilder.AddDatabases(node, databases.Rows.Cast<System.Data.DataRow>().Select(r => ((int)r["DatabaseID"], (string)r["name"], (string)r["Status"])), Catalogue.HasDatabaseReports);
     }
 
     private Task SetTagsAsync(IReadOnlySet<int> value)
@@ -228,7 +272,77 @@
     private void SetZone(ChangeEventArgs e)
     {
         if (TimeZoneInfo.TryFindSystemTimeZoneById(e.Value as string ?? string.Empty, out var chosen)) zone = chosen;
+        SetScope();
     }
+
+    private void SetRange(DateRangeSelection value)
+    {
+        range = value;
+        SetScope();
+    }
+
+    private void SetDates((DateTime FromUtc, DateTime ToUtc) dates)
+    {
+        if (DateRangeSelection.Between(dates.FromUtc, dates.ToUtc) is { } chosen) SetRange(chosen);
+    }
+
+    /// <summary>What the tab's reports are for.  A new one loads them again.</summary>
+    private void SetScope()
+    {
+        if (selected == null) return;
+        var dates = range.At(DateTime.UtcNow);
+        scope = new ReportScope(selected, dates.FromUtc, dates.ToUtc, zone) { AppliesTo = Catalogue.AppliesTo };
+    }
+
+    /// <summary>For the last hour, and so on, to be the last hour from now</summary>
+    /// <returns>Whether the dates are different</returns>
+    private bool RenewDates()
+    {
+        var before = scope;
+        SetScope();
+        if (scope == before)
+        {
+            scope = before;
+            return false;
+        }
+        StateHasChanged();
+        return true;
+    }
+
+    /// <summary>Opens the node that a report links to: a tab of an instance, or of one of its databases or folders</summary>
+    private Task NavigateAsync(LinkTarget.Node target) => RunAsync(async () =>
+    {
+        var instance = Find(root!) ?? throw new ReportException("The instance isn't in the tree.  It might be hidden by the search or tags.");
+        var name = target.Tab ?? tab;
+        if (target.Database != null && instance.Children.FirstOrDefault(c => c.Kind == NodeKind.DatabasesFolder) is { } folder)
+        {
+            if (folder.IsLazy) await LoadAsync(folder);
+            var databases = folder.Children.Concat(folder.Children.SelectMany(c => c.Children)).Where(c => c.Kind == NodeKind.Database).ToList();
+            if (databases.FirstOrDefault(d => string.Equals(d.DatabaseName, target.Database, StringComparison.OrdinalIgnoreCase)) is { } database)
+            {
+                Go(database, name);
+                return;
+            }
+        }
+        var node = instance.Children.Where(c => c.Kind is not (NodeKind.Reports or NodeKind.Report or NodeKind.Deadlocks)).Prepend(instance).FirstOrDefault(n => TabsFor(n).Contains(name));
+        Go(node ?? instance, node == null ? null : name);
+
+        TreeNode? Find(TreeNode node)
+        {
+            if (node.Kind is NodeKind.Instance or NodeKind.AzureDatabase or NodeKind.AzureServer && Matches(node)) return node;
+            return node.Children.Select(Find).FirstOrDefault(n => n != null);
+        }
+
+        bool Matches(TreeNode node) => target.Instance switch
+        {
+            int id => node.Kind != NodeKind.AzureServer && node.Instances[0].InstanceID == id,
+            string text => node.Kind == NodeKind.AzureServer ? string.Equals(node.Text, text, StringComparison.OrdinalIgnoreCase)
+                : new[] { node.Instances[0].DisplayName, node.Instances[0].ConnectionID, node.Instances[0].IsAzure ? null : node.Instances[0].Instance }.Contains(text, StringComparer.OrdinalIgnoreCase),
+            _ => false
+        };
+    });
+
+    private IReadOnlyList<string> TabsFor(TreeNode node) => TabRules.For(node, user!.IsAdmin || user.Roles.Contains("SecurityReports"));
 
     private async Task SetThemeAsync(string? value)
     {
@@ -253,28 +367,10 @@
         {
             await action();
         }
-        catch (SessionEndedException ex)
-        {
-            (message, ended) = (ex.Message + "  Continue to sign in again.", true);
-        }
-        catch (DBADashWeb.Security.InstanceAccessException ex)
-        {
-            message = ex.Message;
-        }
-        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 229 or 230)
-        {
-            Logger.LogWarning(ex, "Permission denied in the repository");
-            message = "You don't have permission to see this.";
-        }
-        catch (JSDisconnectedException)
-        {
-            // The page was closed
-        }
         catch (Exception ex)
         {
-            var reference = Guid.NewGuid().ToString("N")[..8];
-            Logger.LogError(ex, "Page error {ErrorReference}", reference);
-            message = $"Something went wrong.  The details are in the web app's log.  Reference: {reference}";
+            message = Errors.Describe(ex);
+            ended = ex is SessionEndedException;
         }
         finally
         {
@@ -287,10 +383,4 @@
         NodeKind.Root or NodeKind.InstanceFolder or NodeKind.Instance or NodeKind.AzureServer => node.Text,
         _ => string.Join(" \\ ", node.Ancestors().Reverse().SkipWhile(n => n.Kind is NodeKind.Root or NodeKind.InstanceFolder).Select(n => n.Text).Append(node.Text))
     };
-
-    private static string Covers(TreeNode node) => node.Kind == NodeKind.Database
-        ? $"{node.Text} on {node.Instances[0].DisplayName}"
-        : node.Instances.Count == 1 ? node.Instances[0].DisplayName : $"{node.Instances.Count:N0} instances";
-
-    private string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, zone).ToString("yyyy-MM-dd HH:mm");
 }

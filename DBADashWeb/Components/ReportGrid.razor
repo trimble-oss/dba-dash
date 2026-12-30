@@ -1,0 +1,160 @@
+@using DBADash.Reports
+@using DBADashWeb.Reports
+@using System.Data
+@using System.Globalization
+@* A result as a table: sorted by its headings, and a page at a time so a long one doesn't slow the browser. *@
+
+@if (columns.Count == 0)
+{
+    return;
+}
+@if (rows.Count == 0)
+{
+    <p class="empty">@(Result.Rows.Count == 0 ? EmptyText : "No rows match the filter.")</p>
+    return;
+}
+<div class="table @(Wrap ? "wrap" : null)">
+    <table>
+        <thead>
+            <tr>
+                @foreach (var column in columns)
+                {
+                    <th scope="col" title="@Result.Descriptions.GetValueOrDefault(column.Column.ColumnName)" aria-sort="@(sort != column ? null : descending ? "descending" : "ascending")">
+                        <button type="button" @onclick="() => Sort(column)">@column.Header</button>
+                    </th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in rows.Skip(page * PageSize).Take(PageSize))
+            {
+                <tr @key="row" class="@(IsCurrent?.Invoke(row) == true ? "current" : null)" aria-current="@(IsCurrent?.Invoke(row) == true ? "true" : null)">
+                    @foreach (var column in columns)
+                    {
+                        var name = column.Column.ColumnName;
+                        var style = column.GetStyle(row);
+                        var bar = column.GetDataBar(row);
+                        var text = Result.Actions.Contains(name) ? column.Header : column.GetText(row);
+                        var isLink = Result.Links.ContainsKey(name) && row[column.Column] is not DBNull && text.Length > 0;
+                        <td class="@Class(column, style, bar != null)">
+                            @if (bar is { } b)
+                            {
+                                <svg class="bar" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><rect x="@Number(b.From)" y="0" width="@Number(b.To - b.From)" height="1" fill="@Html(b.Color)" /></svg>
+                            }
+                            @if (isLink)
+                            {
+                                <button type="button" class="link" title="@Tip(text)" @onclick="() => OnLink.InvokeAsync((name, row))">@(Wrap ? text : Short(text))</button>
+                            }
+                            else
+                            {
+                                <span title="@Tip(text)">@(Wrap ? text : Short(text))</span>
+                            }
+                        </td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+<div class="pages">
+    @if (pages > 1)
+    {
+        <button type="button" disabled="@(page == 0)" @onclick="() => page = 0">First</button>
+        <button type="button" disabled="@(page == 0)" @onclick="() => page--">Previous</button>
+        <span>Page @((page + 1).ToString("N0")) of @pages.ToString("N0")</span>
+        <button type="button" disabled="@(page == pages - 1)" @onclick="() => page++">Next</button>
+        <button type="button" disabled="@(page == pages - 1)" @onclick="() => page = pages - 1">Last</button>
+    }
+    <span>@rows.Count.ToString("N0") @(rows.Count == 1 ? "row" : "rows")@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read." : null)</span>
+</div>
+
+@code {
+    private const int PageSize = 100;
+    private const int MaxLength = 200;
+
+    [Parameter, EditorRequired] public RunResult Result { get; set; } = null!;
+
+    /// <summary>Only the rows with this text in one of the columns shown</summary>
+    [Parameter] public string? Filter { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "Nothing to show.";
+
+    [Parameter] public EventCallback<(string Column, DataRow Row)> OnLink { get; set; }
+
+    /// <summary>Show long text over as many lines as it needs, rather than the start of it</summary>
+    [Parameter] public bool Wrap { get; set; }
+
+    /// <summary>The row that is chosen, where the grid is for choosing one</summary>
+    [Parameter] public Func<DataRow, bool>? IsCurrent { get; set; }
+
+    private RunResult? shown;
+    private string? shownFilter;
+    private IReadOnlyList<ReportColumn> columns = [];
+    private List<DataRow> rows = [];
+    private ReportColumn? sort;
+    private bool descending;
+    private int page;
+
+    private int pages => (rows.Count + PageSize - 1) / PageSize;
+
+    protected override void OnParametersSet()
+    {
+        if (shown == Result && shownFilter == Filter) return;
+        if (shown != Result)
+        {
+            columns = Result.Result.Columns;
+            // The same order after a refresh
+            sort = sort == null ? null : columns.FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
+        }
+        (shown, shownFilter) = (Result, Filter);
+        Load();
+    }
+
+    private void Load()
+    {
+        var matching = string.IsNullOrWhiteSpace(Filter) ? Result.Rows : Result.Rows.Where(r => columns.Any(c => c.GetText(r).Contains(Filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+        if (sort is { } by)
+        {
+            matching = descending ? matching.OrderByDescending(r => r[by.Column], Values.Comparer) : matching.OrderBy(r => r[by.Column], Values.Comparer);
+        }
+        rows = matching.ToList();
+        page = 0;
+    }
+
+    private void Sort(ReportColumn column)
+    {
+        // Numbers are most useful with the largest first
+        (sort, descending) = (column, sort == column ? !descending : column.IsNumeric);
+        Load();
+    }
+
+    private static string Class(ReportColumn column, ReportCellStyle? style, bool hasBar)
+    {
+        var names = new List<string>();
+        if (column.IsNumeric) names.Add("number");
+        if (hasBar) names.Add("has-bar");
+        if (style is { Bold: true }) names.Add("bold");
+        if (style is { BackColor: { IsEmpty: false, A: 255 } back }) names.Add(CellColors.Background(back));
+        if (style is { ForeColor: { IsEmpty: false, A: 255 } fore }) names.Add(CellColors.Text(fore));
+        return string.Join(" ", names);
+    }
+
+    private static string Short(string text) => text.Length > MaxLength ? text[..MaxLength] + "…" : text;
+    private string? Tip(string text) => !Wrap && text.Length > 40 ? text.Length > 2000 ? text[..2000] + "…" : text : null;
+    private static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+    private static string Html(System.Drawing.Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    /// <summary>Compares the values of a column, which can be of different types in a sql_variant</summary>
+    private sealed class Values : IComparer<object>
+    {
+        public static readonly Values Comparer = new();
+
+        public int Compare(object? x, object? y)
+        {
+            if (x is null or DBNull) return y is null or DBNull ? 0 : -1;
+            if (y is null or DBNull) return 1;
+            if (x is string a && y is string b) return string.Compare(a, b, StringComparison.CurrentCultureIgnoreCase);
+            return x.GetType() == y.GetType() && x is IComparable comparable ? comparable.CompareTo(y) : string.Compare(x.ToString(), y.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

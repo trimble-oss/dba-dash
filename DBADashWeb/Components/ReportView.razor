@@ -1,0 +1,696 @@
+@using DBADash.PerformanceInsights
+@using DBADash.Reports
+@using DBADashGUI.CustomReports
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using Microsoft.Data.SqlClient
+@using System.Data
+@using System.Globalization
+@using System.Text.Json
+@using System.Text.Json.Serialization
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject ReportRunner Runner
+@inject ReportCatalogue Catalogue
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@inject NavigationManager Navigation
+@* A report: its charts and results, what can be chosen for it, and the reports its links lead to. *@
+
+<article @ref="article" class="report" aria-busy="@(loading ? "true" : "false")">
+    <div class="report-bar">
+        @if (History.BackTo(name) is { } from && viewer == null)
+        {
+            <button type="button" title="Back to @from" @onclick="BackAsync">‹ Back</button>
+        }
+        <h2 title="@current.Report.Description">@current.Name</h2>
+        @foreach (var picker in Pickers.Where(p => p.MenuBar && IsOffered(p)))
+        {
+            @PickerInput(picker)
+        }
+        @if (current.Report.ShowStatusFilter)
+        {
+            <details class="menu">
+                <summary class="@(Statuses.Any(s => !IsIncluded(s.Parameter)) ? "changed" : null)">Status</summary>
+                <div class="menu-body">
+                    @foreach (var (parameter, text) in Statuses)
+                    {
+                        <label><input type="checkbox" checked="@IsIncluded(parameter)" @onchange="e => ShowAsync(current.With(parameter, e.Value is true), false)" /> @text</label>
+                    }
+                </div>
+            </details>
+        }
+        @if (MenuParameters.Count > 0)
+        {
+            <details class="menu" open="@needsParameters">
+                <summary class="@(MenuParameters.Any(p => current.Values.ContainsKey(p.ParamName)) ? "changed" : null)">Parameters</summary>
+                <form class="menu-body" @onsubmit="ApplyAsync">
+                    @foreach (var param in MenuParameters)
+                    {
+                        var name = param.ParamName;
+                        if (Pickers.FirstOrDefault(p => p.ParameterName.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } picker)
+                        {
+                            @PickerInput(picker)
+                        }
+                        else if (param.ParamDbType == SqlDbType.Bit)
+                        {
+                            <label>@Label(name)
+                                <select value="@typed.GetValueOrDefault(name)" @onchange="e => typed[name] = e.Value as string">
+                                    <option value="">(Default)</option>
+                                    <option value="1">Yes</option>
+                                    <option value="0">No</option>
+                                </select>
+                            </label>
+                        }
+                        else
+                        {
+                            <label>@Label(name) <input type="text" placeholder="(Default)" value="@typed.GetValueOrDefault(name)" @onchange="e => typed[name] = e.Value as string" /></label>
+                        }
+                    }
+                    <button type="submit" class="primary">Apply</button>
+                </form>
+            </details>
+        }
+        @if (current.Report.SwitchTo is { } other && Catalogue.FindReport(other.ProcedureName) is { } otherReport && Catalogue.CanSee(otherReport))
+        {
+            <button type="button" title="@other.ToolTipText" @onclick="() => ShowAsync(SwitchTo(otherReport), true)">@other.Text</button>
+        }
+        <span class="space"></span>
+        @if (run?.Results.Count > 0)
+        {
+            @if (run.Results.Count > 1)
+            {
+                <select aria-label="Results" value="@selectedResult" @onchange="e => selectedResult = int.Parse((string)e.Value!, CultureInfo.InvariantCulture)">
+                    <option value="-1">All results</option>
+                    @foreach (var result in run.Results)
+                    {
+                        <option value="@result.Index">@result.Result.Name</option>
+                    }
+                </select>
+            }
+            @if (HasHiddenTables)
+            {
+                <label><input type="checkbox" @bind="showTables" /> Show data</label>
+            }
+            <input type="search" placeholder="Filter" aria-label="Filter rows" maxlength="200" @bind="filter" />
+            <button type="button" title="Save what is shown as an Excel workbook" @onclick="ExcelAsync">Excel</button>
+        }
+        @if (extras.AddBaseline != null && images.Count > 0)
+        {
+            <label title="Dashed lines on the charts: the median of the same hours in the previous weeks"><input type="checkbox" checked="@showBaseline" @onchange="ShowBaselineAsync" /> Baseline</label>
+        }
+        @if (WebUrl is { } url)
+        {
+            <a href="@url" target="_blank" rel="noopener noreferrer">Help</a>
+        }
+        <button type="button" disabled="@loading" @onclick="RefreshAsync">Refresh</button>
+    </div>
+
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (note != null)
+    {
+        <p class="note" role="status">@note <button type="button" aria-label="Close" @onclick="() => note = null">×</button></p>
+    }
+    @if (run == null)
+    {
+        @if (loading)
+        {
+            <p class="loading">Loading…</p>
+        }
+    }
+    else
+    {
+        @if (run.Note != null)
+        {
+            <p class="note">@run.Note</p>
+        }
+        <InsightPanel @key="current.Report.ReportName" Insights="insights" Report="@current.Report.ReportName" OnOpen="OpenInsightAsync" />
+        @foreach (var text in run.Messages)
+        {
+            <p class="note">@text</p>
+        }
+        @if (images.Count > 0)
+        {
+            var (columns, firstSpan) = ChartLayoutOf(run);
+            <div class="charts columns-@columns">
+                @foreach (var image in images)
+                {
+                    <figure class="@(image.IsPie ? "pie" : null) @(image == images[0] ? $"span-{firstSpan}" : null)">
+                        @if (!string.IsNullOrEmpty(image.Title))
+                        {
+                            <figcaption>@image.Title</figcaption>
+                        }
+                        @if (image.Source == null)
+                        {
+                            <p class="empty">No data for this period.</p>
+                        }
+                        else
+                        {
+                            <img src="@image.Source" alt="@($"Chart: {image.Title}{(image.Rows.Count > 0 ? ".  Choose a point with the arrow keys and press Enter to open it" : null)}")" width="@image.Width" height="@image.Height"
+                                 data-points="@image.Points" data-chart="@(image.Rows.Count > 0 ? image.Key : null)" tabindex="@(image.Rows.Count > 0 ? "0" : null)" />
+                            <ul class="legend">
+                                @foreach (var item in image.Legend)
+                                {
+                                    <li><span class="key b-@item.HtmlColor.TrimStart('#').ToUpperInvariant()"></span>@item.Name@(item.Value != null ? $" {item.Value}" : null)@(item.Share is { } share ? $" ({share:P1})" : null)</li>
+                                }
+                            </ul>
+                        }
+                    </figure>
+                }
+            </div>
+        }
+        @if (showTables || !HasHiddenTables)
+        {
+            @foreach (var result in ShownResults)
+            {
+                @if (run.Results.Count > 1)
+                {
+                    <h3>@result.Result.Name</h3>
+                }
+                <ReportGrid @key="result.Index" Result="result" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(result, link.Column, link.Row)" />
+            }
+        }
+    }
+    @switch (viewer)
+    {
+        case LinkTarget.Text text:
+            <TextViewer Title="@text.Title" Text="@text.Value" OnClose="BackAsync" />
+            break;
+        case LinkTarget.Plan plan:
+            <PlanViewer @key="plan" Target="plan" Dark="Dark" OnClose="BackAsync" />
+            break;
+        case LinkTarget.Deadlock deadlock:
+            <DeadlockViewer @key="deadlock" Target="deadlock" Dark="Dark" OnClose="BackAsync" />
+            break;
+    }
+</article>
+
+@code {
+    /// <param name="Points">JSON, for the script to show tooltips from</param>
+    /// <param name="Key">Of this drawing of it, so a click on one that has since been replaced isn't taken as one on its replacement</param>
+    /// <param name="Rows">What the points that can be opened are of.  The page only has their numbers</param>
+    private sealed record ChartImage(string? Title, string? Source, IReadOnlyList<ReportChartLegendItem> Legend, bool IsPie, string? Points, int Width, int Height, string Key, LinkColumnInfo? Link, IReadOnlyList<DataRow> Rows);
+
+    /// <summary>What decides how the charts are drawn</summary>
+    /// <param name="Baseline">With its lines, or null without</param>
+    private sealed record Drawing(ChartSpace Space, ReportExtras? Baseline);
+
+    private Drawing Wanted => new(space, showBaseline && extras.AddBaseline != null ? extras : null);
+
+    private const string HideBaseline = "hide-baseline";
+
+    private static readonly JsonSerializerOptions PointsJson = new(JsonSerializerOptions.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    [Parameter, EditorRequired] public ReportRequest Request { get; set; } = null!;
+    [Parameter, EditorRequired] public ReportScope Scope { get; set; } = null!;
+    /// <summary>Moves dates like the last hour on to now, which loads what they are for.  False if they are the same, so there is only this to load</summary>
+    [Parameter] public Func<bool>? RenewDates { get; set; }
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback<LinkTarget.Node> OnNavigate { get; set; }
+    /// <summary>To show other dates, in UTC</summary>
+    [Parameter] public EventCallback<(DateTime FromUtc, DateTime ToUtc)> OnDates { get; set; }
+    /// <summary>What has been opened from the reports of the page</summary>
+    [Parameter, EditorRequired] public PageHistory History { get; set; } = null!;
+    /// <summary>The entry of it to show</summary>
+    [Parameter, EditorRequired] public string Entry { get; set; } = null!;
+
+    private readonly Dictionary<string, string?> typed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Picker, IReadOnlyList<(object Value, string Text)>> pickerItems = [];
+    private readonly TaskCompletionSource measured = new();
+    private ElementReference article;
+    private DotNetObjectReference<ReportView>? self;
+    private ChartSpace space = ChartSpace.Default;
+    private Drawing? drawnFor;
+    private ReportExtras extras = ReportExtras.None;
+    private bool showBaseline = true;
+    private string name = null!;
+    private string shownEntry = null!;
+    private ReportRequest current = null!;
+    private ReportScope? shownScope;
+    private bool shownDark;
+    private ReportRun? run;
+    private List<ChartImage> images = [];
+    private IReadOnlyList<PerformanceInsightItem> insights = [];
+    private CancellationTokenSource? running;
+    private bool loading;
+    private bool needsParameters;
+    private bool showTables;
+    private string? error;
+    private string? note;
+    private string? filter;
+    private int selectedResult = -1;
+    private object? viewer;
+
+    private List<Picker> Pickers = [];
+    private List<Param> MenuParameters = [];
+    private IEnumerable<(string Parameter, string Text)> Statuses => ReportParameters.Statuses.Where(s => current.Parameter(s.Parameter) != null);
+    private string EmptyText => current.Report.ShowStatusFilter && Statuses.Any(s => !IsIncluded(s.Parameter))
+        ? "Nothing with the statuses chosen.  Use Status to show the others."
+        : "Nothing to show.";
+    private ReportBehaviour? Behaviour => (current.Report as WebReport)?.Behaviour;
+    private bool IsOffered(Picker picker) => Behaviour is not { } behaviour || (behaviour.Offers(current, Scope, picker.ParameterName) && (run?.Charts.Count > 0 || !behaviour.ChartOptions.Contains(picker.ParameterName)));
+    private string? WebUrl => ReportLinks.WebAddress(current.Report.URL);
+    private bool HasHiddenTables => run is { Layout.ShowTables: false, Charts.Count: > 0 };
+    private IEnumerable<RunResult> ShownResults => run!.Results.Where(r => selectedResult < 0 ? r.Result.Columns.Count > 0 && (run.Layout.Results.GetValueOrDefault(r.Index)?.ShowWithAllResults ?? true) : r.Index == selectedResult);
+
+    private static (int Columns, int FirstSpan) ChartLayoutOf(ReportRun run) => ChartSpace.GetLayout(run.Layout, run.Charts.Count, run.Layout.Charts?.Count ?? 0);
+
+    private (ReportRequest Request, object? Viewer) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer) : (Request, null);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (shownScope == null)
+        {
+            name = Request.Report.ReportName;
+            (current, viewer) = Step();
+            Describe();
+        }
+        else
+        {
+            var opened = false;
+            if (shownEntry != Entry)
+            {
+                var step = Step();
+                // Where a viewer was opened or closed, the report under it is as it was
+                opened = !ReferenceEquals(step.Request, current);
+                if (opened) Open(step.Request);
+                viewer = step.Viewer;
+                shownEntry = Entry;
+            }
+            if (!opened && shownScope == Scope && shownDark == Dark) return;
+            // What there is to choose can depend on it, and what was typed is kept
+            Pickers = ReportParameters.Pickers(current.Report, Scope).ToList();
+        }
+        (shownScope, shownDark, shownEntry) = (Scope, Dark, Entry);
+        await LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            showBaseline = await Script.RecallAsync(HideBaseline) is not [1];
+            space = await Script.WatchSizeAsync(article, self = DotNetObjectReference.Create(this));
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The charts are drawn at the default size
+        }
+        finally
+        {
+            measured.TrySetResult();
+        }
+    }
+
+    /// <summary>The browser has a different space for the charts</summary>
+    [JSInvokable]
+    public async Task ResizedAsync(ChartSpace value)
+    {
+        space = value;
+        await RedrawAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>Draws the charts again if they were drawn for another space, or without the lines they should have.  A report that is loading does this itself once it has</summary>
+    private async Task RedrawAsync()
+    {
+        try
+        {
+            while (!loading && run is { Charts.Count: > 0 } shown && drawnFor != Wanted && running is { } mine)
+            {
+                var wanted = Wanted;
+                var drawn = await DrawAsync(shown, wanted, mine.Token);
+                await Script.AddColorsAsync(CellColors.In(drawn.SelectMany(d => d.Legend).Select(l => l.HtmlColor)));
+                if (!ReferenceEquals(shown, run)) return;
+                (images, drawnFor) = (drawn, wanted);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Something else was opened
+        }
+        catch (Exception ex)
+        {
+            Errors.Describe(ex); // Logged.  The charts are still there, at the other size
+        }
+    }
+
+    public void Dispose()
+    {
+        self?.Dispose();
+        running?.Cancel();
+        running?.Dispose();
+    }
+
+    /// <summary>What can be chosen for the report</summary>
+    private void Describe()
+    {
+        Pickers = ReportParameters.Pickers(current.Report, Scope).ToList();
+        MenuParameters = current.Report.HideParametersButton ? [] : current.Report.UserParams
+            .Where(p => p.ParamDbType != SqlDbType.Structured && !ReportParameters.Statuses.Any(s => s.Parameter.Equals(p.ParamName, StringComparison.OrdinalIgnoreCase)) && !Pickers.Any(x => x.MenuBar && x.ParameterName.Equals(p.ParamName, StringComparison.OrdinalIgnoreCase)) && (Behaviour is not { } behaviour || (!behaviour.Options.Contains(p.ParamName) && behaviour.Offers(current, Scope, p.ParamName)))).ToList();
+        typed.Clear();
+        foreach (var param in MenuParameters)
+        {
+            if (current.Values.TryGetValue(param.ParamName, out var value) && value is not (null or DBNull)) typed[param.ParamName] = value is bool b ? b ? "1" : "0" : ReportParameters.Text(value);
+        }
+    }
+
+    private Task RefreshAsync() => RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync(again: true);
+
+    /// <param name="again">Load it all, even if it is only the charts that would be different</param>
+    private async Task LoadAsync(bool again = false)
+    {
+        running?.Cancel();
+        var mine = running = new CancellationTokenSource();
+        var request = current;
+        (loading, error, needsParameters) = (true, null, false);
+        var laterExtras = Runner.GetExtrasAsync(request, Scope, mine.Token);
+        try
+        {
+            foreach (var picker in Pickers.Where(p => !pickerItems.ContainsKey(p))) pickerItems[picker] = await ItemsAsync(picker);
+            var loaded = await Runner.RunAsync(request, Scope, mine.Token, again ? null : run);
+            await measured.Task.WaitAsync(mine.Token);
+            var drawing = new Drawing(space, null);
+            var drawn = await DrawAsync(loaded, drawing, mine.Token);
+            var colors = await Task.Run(() => CellColors.In(loaded, drawn.SelectMany(d => d.Legend).Select(l => l.HtmlColor)), mine.Token);
+            await Script.AddColorsAsync(colors);
+            if (mine != running) return;
+            if (selectedResult >= loaded.Results.Count) selectedResult = -1;
+            (run, images, drawnFor, insights, extras) = (loaded, drawn, drawing, loaded.Insights, ReportExtras.None);
+        }
+        catch (OperationCanceledException)
+        {
+            // Something else was opened
+        }
+        catch (Exception ex) when (mine == running)
+        {
+            (run, images, insights, extras) = (null, [], [], ReportExtras.None);
+            needsParameters = ex is SqlException { Number: 201 } && MenuParameters.Count > 0;
+            error = needsParameters ? "Choose the report's parameters." : Errors.Describe(ex);
+        }
+        catch (Exception ex)
+        {
+            Errors.Describe(ex); // Logged, but it isn't about what is on the page now
+        }
+        finally
+        {
+            if (mine == running) loading = false;
+        }
+        if (mine == running) await RedrawAsync();
+        await ShowExtrasAsync(laterExtras, mine);
+        if (mine != running) mine.Dispose();
+    }
+
+    /// <summary>Adds the cards and lines that take longer than the report they are for</summary>
+    private async Task ShowExtrasAsync(Task<ReportExtras> loading, CancellationTokenSource mine)
+    {
+        if (!loading.IsCompleted) StateHasChanged(); // The report is ready
+        try
+        {
+            var loaded = await loading;
+            if (mine != running || run == null) return;
+            if (loaded.Insights.Count > 0) insights = loaded.Insights;
+            extras = loaded;
+            StateHasChanged(); // The cards needn't wait for the lines to be drawn
+            await RedrawAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The report has the same problem, and says so
+            Errors.Describe(ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // Something else was opened
+        }
+    }
+
+    private async Task ShowBaselineAsync(ChangeEventArgs e)
+    {
+        showBaseline = e.Value is true;
+        await Script.RememberAsync(HideBaseline, [showBaseline ? 0 : 1]);
+        await RedrawAsync();
+    }
+
+    private async Task<List<ChartImage>> DrawAsync(ReportRun loaded, Drawing drawing, CancellationToken token)
+    {
+        if (loaded.Charts.Count == 0 || !loaded.Request.Report.ChartVisible) return [];
+        var size = drawing.Space;
+        var (columns, firstSpan) = ChartLayoutOf(loaded);
+        System.Drawing.Color? fore = Dark ? System.Drawing.Color.White : null;
+        System.Drawing.Color? back = Dark ? System.Drawing.ColorTranslator.FromHtml("#252a2e") : null;
+        return await DrawingQueue.RunAsync(() => (drawing.Baseline?.AddBaseline?.Invoke(loaded.Charts) ?? loaded.Charts).Select((chart, index) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var title = chart.Title ?? chart.Config.ChartTitle;
+            if (!chart.HasData) return new ChartImage(title, null, [], false, null, 0, 0, string.Empty, null, []);
+            var isPie = chart.Config is DBADashGUI.Charts.PieChartConfiguration;
+            var height = isPie ? size.PieSize(columns) : ChartSpace.Height;
+            var width = isPie ? height : size.ChartWidth(columns, index == 0 ? firstSpan : 1);
+            var points = ReportLinks.ForPoints(chart, loaded, Catalogue);
+            var drawn = chart.Render(width, height, fore, back, withPoints: true, size.Scale(width), points?.IsFor);
+            return new ChartImage(title, "data:image/png;base64," + Convert.ToBase64String(drawn.Png), drawn.Legend, isPie, JsonSerializer.Serialize(drawn.Points, PointsJson), width, height,
+                Guid.NewGuid().ToString("N"), points?.Link, drawn.Rows);
+        }).ToList(), token);
+    }
+
+    private async Task ShowAsync(ReportRequest request, bool isNew)
+    {
+        if (isNew)
+        {
+            OpenStep(new ReportStep(request));
+            return;
+        }
+        current = request;
+        History.Replace(name, new ReportStep(request, viewer));
+        await LoadAsync();
+    }
+
+    private void OpenStep(ReportStep step)
+    {
+        if (History.IsMoving) return;
+        // What is gone back to is the same request, so it isn't loaded again if it is only under a viewer
+        History.Replace(name, new ReportStep(current, viewer));
+        History.Open(Navigation, name, current.Name, step);
+    }
+
+    private Task BackAsync() => Script.BackAsync(History);
+
+    private void Open(ReportRequest request)
+    {
+        current = request;
+        (viewer, note) = (null, null);
+        // The list stays as it is under the chart of something else in it
+        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, filter, selectedResult, showTables) = (null, [], [], ReportExtras.None, null, -1, false);
+        Describe();
+    }
+
+    /// <summary>The other report of a pair, with what both can be given</summary>
+    private ReportRequest SwitchTo(CustomReport report)
+    {
+        var request = new ReportRequest(report);
+        return current.Values.Where(v => request.Parameter(v.Key) != null).Aggregate(request, (r, v) => r.With(v.Key, v.Value));
+    }
+
+    private Task FollowAsync(RunResult result, string column, DataRow row) => result.Links.TryGetValue(column, out var link) ? FollowAsync(link, column, row) : Task.CompletedTask;
+
+    /// <summary>A point of a chart was clicked</summary>
+    [JSInvokable]
+    public async Task OpenPointAsync(string chart, int id)
+    {
+        if (loading || images.FirstOrDefault(i => i.Link != null && i.Key == chart) is not { } image || id < 0 || id >= image.Rows.Count) return;
+        await FollowAsync(image.Link!, image.Title ?? string.Empty, image.Rows[id]);
+        StateHasChanged();
+    }
+
+    private async Task FollowAsync(LinkColumnInfo link, string column, DataRow row)
+    {
+        if (run == null) return;
+        try
+        {
+            var opened = ReportLinks.Open(link, column, row, run, Catalogue);
+            if (opened is LinkTarget.Lookup lookup)
+            {
+                var from = run;
+                opened = await lookup.Find(Repository, CancellationToken.None);
+                if (run != from) return; // Something else was opened in the meantime
+            }
+            await OpenAsync(opened);
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    private async Task OpenInsightAsync(InsightLink link)
+    {
+        if (run == null || loading) return;
+        try
+        {
+            if (link is { ZoomFromUtc: { } from, ZoomToUtc: { } to }) await OnDates.InvokeAsync((from, to));
+            else await OpenAsync(ReportLinks.Open(link, run));
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    private async Task OpenAsync(LinkTarget? opened)
+    {
+        switch (opened)
+        {
+            case LinkTarget.Report target:
+                await ShowAsync(target.Request, true);
+                break;
+            case LinkTarget.Text or LinkTarget.Plan or LinkTarget.Deadlock:
+                OpenStep(new ReportStep(current, opened));
+                break;
+            case LinkTarget.Url target:
+                await Script.OpenAsync(target.Address);
+                break;
+            case LinkTarget.Node target:
+                await OnNavigate.InvokeAsync(target);
+                break;
+            case LinkTarget.Message target:
+                note = target.Value;
+                break;
+        }
+    }
+
+    private async Task ExcelAsync()
+    {
+        try
+        {
+            var results = ShownResults.Select(r => Excel(r)).ToList();
+            var bytes = await Task.Run(() => ReportWorkbook.Create(results));
+            await Script.DownloadAsync(current.Report.ReportName + ".xlsx", bytes);
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    /// <summary>The result without the columns that are only links</summary>
+    private ReportResult Excel(RunResult result)
+    {
+        var table = result.Result.Table;
+        if (result.Rows.Count != table.Rows.Count) table = result.Rows.Count == 0 ? table.Clone() : result.Rows.CopyToDataTable();
+        return new ReportResult(table, run!.Layout.Results.GetValueOrDefault(result.Index), result.Result.Name);
+    }
+
+    #region Parameters
+
+    private bool IsIncluded(string parameter) => ReportParameters.Value(current, current.Parameter(parameter)!, Scope).Value is true;
+
+    private static string Label(string parameter) => WebReport.Words(parameter.TrimStart('@'));
+
+    private async Task ApplyAsync()
+    {
+        try
+        {
+            var request = current;
+            foreach (var param in MenuParameters.Where(p => !Pickers.Any(x => x.ParameterName.Equals(p.ParamName, StringComparison.OrdinalIgnoreCase))))
+            {
+                request = typed.GetValueOrDefault(param.ParamName) is { } value && !string.IsNullOrWhiteSpace(value) ? request.With(param.ParamName, ReportParameters.Parse(param, value)) : request.Without(param.ParamName);
+            }
+            await ShowAsync(request, false);
+        }
+        catch (ReportException ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task<IReadOnlyList<(object Value, string Text)>> ItemsAsync(Picker picker)
+    {
+        if (picker is not DBPicker list) return (picker.PickerItems ?? []).Select(i => (i.Key, i.Value)).ToList();
+        try
+        {
+            var items = await Repository.GetPickerItemsAsync(list.StoredProcedureName);
+            return items.Rows.Cast<DataRow>().Select(r => (Value: r[list.ValueColumn], Text: Convert.ToString(r[list.DisplayColumn], CultureInfo.InvariantCulture)!)).DistinctBy(i => i.Value).ToList();
+        }
+        catch (Exception ex) when (ex is not SessionEndedException)
+        {
+            Errors.Describe(ex);
+            return []; // It can be typed instead
+        }
+    }
+
+    private RenderFragment PickerInput(Picker picker) => __builder =>
+    {
+        var items = pickerItems.GetValueOrDefault(picker) ?? [];
+        var value = current.Values.TryGetValue(picker.ParameterName, out var chosen) ? chosen : picker.DefaultValue;
+        if (items.Count == 0)
+        {
+            <label>@picker.Name <input type="text" placeholder="(Default)" value="@(value is null or DBNull ? null : Convert.ToString(value, CultureInfo.InvariantCulture))" @onchange="e => PickTextAsync(picker, e.Value as string)" /></label>
+        }
+        else if (picker.MultiSelect)
+        {
+            var selected = Many(value);
+            <details class="menu">
+                <summary class="@(selected.SetEquals(Many(picker.DefaultValue)) ? null : "changed")">@picker.Name</summary>
+                <div class="menu-body">
+                    @foreach (var (item, itemText) in items)
+                    {
+                        var key = Convert.ToString(item, CultureInfo.InvariantCulture)!;
+                        <label><input type="checkbox" checked="@(selected.Count == 0 || selected.Contains(key))" @onchange="e => PickManyAsync(picker, items, selected, key, e.Value is true)" /> @itemText</label>
+                    }
+                </div>
+            </details>
+        }
+        else
+        {
+            var index = items.ToList().FindIndex(i => Same(i.Value, value));
+            <label title="@picker.Description">@picker.Name
+                <select value="@index" @onchange="e => PickAsync(picker, items[int.Parse((string)e.Value!, CultureInfo.InvariantCulture)].Value)">
+                    @if (index < 0)
+                    {
+                        <option value="-1" disabled>@(value is null or DBNull or "" ? "(Default)" : Convert.ToString(value, CultureInfo.InvariantCulture))</option>
+                    }
+                    @for (var i = 0; i < items.Count; i++)
+                    {
+                        <option value="@i">@items[i].Text</option>
+                    }
+                </select>
+            </label>
+        }
+    };
+
+    private static bool Same(object? a, object? b) => a is null or DBNull ? b is null or DBNull : string.Equals(Convert.ToString(a, CultureInfo.InvariantCulture), Convert.ToString(b, CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
+
+    private Task PickAsync(Picker picker, object value) => ShowAsync(value as string == string.Empty ? current.Without(picker.ParameterName) : current.With(picker.ParameterName, value), false);
+
+    private Task PickTextAsync(Picker picker, string? value)
+    {
+        try
+        {
+            return ShowAsync(string.IsNullOrWhiteSpace(value) ? current.Without(picker.ParameterName) : current.With(picker.ParameterName, ReportParameters.Parse(current.Parameter(picker.ParameterName)!, value)), false);
+        }
+        catch (ReportException ex)
+        {
+            error = ex.Message;
+            return Task.CompletedTask;
+        }
+    }
+
+    private static HashSet<string> Many(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture)!.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>None is the parameter's default, and so are all of them unless it has a default that is only some</summary>
+    private Task PickManyAsync(Picker picker, IReadOnlyList<(object Value, string Text)> items, HashSet<string> selected, string key, bool isChecked)
+    {
+        var all = items.Select(i => Convert.ToString(i.Value, CultureInfo.InvariantCulture)!).ToList();
+        var chosen = selected.Count == 0 ? all.ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>(selected, StringComparer.OrdinalIgnoreCase);
+        if (isChecked) chosen.Add(key); else chosen.Remove(key);
+        return ShowAsync(chosen.Count == 0 || chosen.SetEquals(Many(picker.DefaultValue) is { Count: > 0 } usual ? usual : all) ? current.Without(picker.ParameterName) : current.With(picker.ParameterName, string.Join(",", all.Where(chosen.Contains))), false);
+    }
+
+    #endregion Parameters
+}

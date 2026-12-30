@@ -17,12 +17,32 @@ public static class InstanceGuard
     private static readonly HashSet<string> NameParameters = new(StringComparer.OrdinalIgnoreCase)
         { "Instance", "InstanceName", "InstanceDisplayName", "InstanceGroupName", "ConnectionID", "InstanceNames", "Instances" };
 
-    /// <param name="databaseInstance">The instance a database is on, or null if there is no such database</param>
+    /// <summary>
+    /// IDs (and a name that databases of a server share) that only narrow what a procedure returns for an instance, as it needs the instance (or database) too.  Each has been checked in the
+    /// procedure.  TableIndexes_Get adds up the use of an index on all of an availability group's replicas, so its totals can include a replica
+    /// that can't be seen, but it doesn't say so or name it.
+    /// </summary>
+    private static readonly HashSet<string> NarrowedByInstance = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dbo.JobHistory_Get@JobID", "dbo.JobHistory_Get@StepID", "dbo.JobHistory_Get@instance_id",
+        "dbo.JobExecution_Get@job_id", "dbo.JobExecution_Get@instance_id",
+        "dbo.ElasticJobHistory_Get@JobID", "dbo.ElasticJobHistory_Get@StepID", "dbo.ElasticJobHistory_Get@job_execution_id",
+        "dbo.ElasticJobSteps_Get@JobID",
+        "dbo.DBOptionsDetail_Get@InstanceGroupName", "dbo.TableIndexes_Get@object_id", "dbo.PerformanceCounter_Get@CounterID", "dbo.RunningQueries_Get@SessionID", "dbo.DBFileSnapshot_Get@DataSpaceID",
+        "dbo.SlowQueriesSummary_Get@SessionID", "dbo.SlowQueriesSummary_Get@ExcludeSessionID", "dbo.SlowQueriesDetail_Get@SessionID", "dbo.SlowQueriesDetail_Get@ExcludeSessionID",
+        "dbo.QueryStats_Get@StatementID", "dbo.QueryStats_Get@MissingIndexID", "dbo.QueryStats_Get@PlanIndexID"
+    };
+
+    /// <summary>IDs in the repository that belong to one instance, which can be looked up</summary>
+    public static readonly IReadOnlySet<string> OwnedIDs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "DatabaseID", "DriveID", "FileID", "ObjectID" };
+
+    /// <param name="owner">The instance that something in <see cref="OwnedIDs"/> belongs to, or null if there is no such thing</param>
     /// <param name="otherNames">Names used by instances outside the scope</param>
-    public static async Task CheckAsync(InstanceScope scope, string procedure, IEnumerable<SqlParameter> parameters, Func<int, Task<int?>> databaseInstance, Func<Task<ISet<string>>> otherNames)
+    public static async Task CheckAsync(InstanceScope scope, string procedure, IEnumerable<SqlParameter> parameters, Func<string, long, Task<int?>> owner, Func<Task<ISet<string>>> otherNames)
     {
         if (!scope.IsRestricted || NoInstanceData.Contains(procedure)) return;
 
+        procedure = procedure.Replace("[", string.Empty).Replace("]", string.Empty);
         var named = false;
         foreach (var parameter in parameters)
         {
@@ -30,25 +50,34 @@ public static class InstanceGuard
             var plain = name.Replace("_", string.Empty);
             if (NameParameters.Contains(plain))
             {
-                if (parameter.Value is not string text || string.IsNullOrWhiteSpace(text)) continue; // Not what the call is limited by
+                if (parameter.Value is not string text || string.IsNullOrWhiteSpace(text) || NarrowedByInstance.Contains($"{procedure}@{name}")) continue; // Not what the call is limited by
                 if (!scope.IncludesName(text, await otherNames())) throw Refused();
                 named = true;
             }
+            else if (name.Equals("instance_id", StringComparison.OrdinalIgnoreCase))
+            {
+                // SQL Server Agent's ID for a run of a job, which isn't an instance
+                if (!IsNull(parameter.Value) && !NarrowedByInstance.Contains($"{procedure}@{name}")) throw NotChecked(procedure, name);
+            }
             else if (plain.EndsWith("InstanceID", StringComparison.OrdinalIgnoreCase) || plain.EndsWith("InstanceIDs", StringComparison.OrdinalIgnoreCase))
             {
+                // Reports have this as well as a list, to open one of them.  It doesn't count as saying which instances the call is for.
+                if (name.Equals("InstanceID", StringComparison.OrdinalIgnoreCase) && IsNull(parameter.Value)) continue;
                 var ids = IDs(parameter.Value) ?? throw NotChecked(procedure, name);
                 if (ids.Count == 0 || !ids.All(scope.Includes)) throw Refused();
                 named = true;
             }
-            else if (plain.Equals("DatabaseID", StringComparison.OrdinalIgnoreCase))
+            else if (OwnedIDs.Contains(name))
             {
                 if (IsNull(parameter.Value)) continue;
-                if (IDs(parameter.Value) is not { Count: 1 } ids) throw NotChecked(procedure, name);
-                if (ids[0] <= 0) continue; // All of the instance's databases
-                if (await databaseInstance(ids[0]) is not { } instanceID || !scope.Includes(instanceID)) throw Refused();
+                if (parameter.Value is not (int or long or short)) throw NotChecked(procedure, name);
+                var id = Convert.ToInt64(parameter.Value, CultureInfo.InvariantCulture);
+                if (id <= 0) continue; // All of the instance's databases
+                if (await owner(name, id) is not { } instanceID || !scope.Includes(instanceID)) throw Refused();
                 named = true;
             }
-            else if ((plain.EndsWith("ID", StringComparison.OrdinalIgnoreCase) || plain.EndsWith("IDs", StringComparison.OrdinalIgnoreCase)) && !IsNull(parameter.Value))
+            else if ((plain.EndsWith("ID", StringComparison.OrdinalIgnoreCase) || plain.EndsWith("IDs", StringComparison.OrdinalIgnoreCase)) && !IsNull(parameter.Value)
+                && !NarrowedByInstance.Contains($"{procedure}@{name}"))
             {
                 // A job, an object, a tag...: it could belong to any instance
                 throw NotChecked(procedure, name);

@@ -1,0 +1,162 @@
+@using DBADashWeb.Viewers
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject PageScript Script
+@* A drawing that can be zoomed, moved and clicked, with tooltips.  What is where comes from the graph, on the server: the browser has only a picture. *@
+
+<div class="graph-view" @ref="element">
+    <div class="report-bar">
+        @Before
+        @* These are for the script to handle, as the browser does the zooming *@
+        <button type="button" data-zoom="out" title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <label title="How far it is zoomed in.  The mouse wheel does the same.">Zoom <input type="range" min="0" max="100" /></label>
+        <button type="button" data-zoom="in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <output class="zoom"></output>
+        <button type="button" data-zoom="fit" title="Fit all of it in the window (0)">Fit</button>
+        <button type="button" data-zoom="actual" title="Show it at its own size (1)">100%</button>
+        @Tools
+    </div>
+    <div class="graph-and-properties">
+        <div class="graph" tabindex="0" role="group" aria-label="@Label" data-keys="@(OnKey.HasDelegate ? "true" : null)">
+            <img alt="@Label" draggable="false" hidden />
+        </div>
+        @Properties
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IGraph Graph { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+
+    /// <summary>What it is a picture of, for someone who can't see it</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = null!;
+
+    /// <summary>Whether to start with all of it in view, rather than at its own size</summary>
+    [Parameter] public bool FitAll { get; set; }
+
+    /// <summary>For the start of the bar</summary>
+    [Parameter] public RenderFragment? Before { get; set; }
+
+    /// <summary>For the bar, after the zoom</summary>
+    [Parameter] public RenderFragment? Tools { get; set; }
+
+    /// <summary>For beside the graph</summary>
+    [Parameter] public RenderFragment? Properties { get; set; }
+
+    [Parameter] public EventCallback<(double X, double Y)> OnClick { get; set; }
+
+    /// <summary>An arrow key or Escape</summary>
+    [Parameter] public EventCallback<string> OnKey { get; set; }
+
+    [Parameter] public EventCallback<Exception> OnError { get; set; }
+
+    // The graph is drawn away from the page's thread, and can't be used for anything else while it is
+    private readonly SemaphoreSlim inUse = new(1);
+    private readonly CancellationTokenSource closed = new();
+    private readonly TaskCompletionSource<IJSObjectReference> started = new();
+    private ElementReference element;
+    private DotNetObjectReference<GraphView>? self;
+    private IGraph? shown;
+    private bool shownDark;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(shown, Graph) && shownDark == Dark) return;
+        var isNew = !ReferenceEquals(shown, Graph);
+        (shown, shownDark) = (Graph, Dark);
+        await UpdateAsync(null, isNew);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            started.TrySetResult(await Script.StartGraphAsync(element, self = DotNetObjectReference.Create(this)));
+        }
+        catch (Exception ex)
+        {
+            started.TrySetException(ex);
+        }
+    }
+
+    /// <summary>Makes a change to the graph, and draws it again</summary>
+    /// <param name="change">Returns a place to scroll to, or null to stay</param>
+    public Task UpdateAsync(Func<double[]?> change) => UpdateAsync(change, false);
+
+    private async Task UpdateAsync(Func<double[]?>? change, bool isNew)
+    {
+        try
+        {
+            var script = await started.Task.WaitAsync(closed.Token);
+            await inUse.WaitAsync(closed.Token);
+            try
+            {
+                var graph = Graph;
+                var place = change?.Invoke();
+                var dark = Dark;
+                var image = await DrawingQueue.RunAsync(() => graph.Draw(dark), closed.Token);
+                if (!ReferenceEquals(graph, Graph)) return; // The other one is waiting to be drawn
+                await script.InvokeVoidAsync("show", closed.Token, image.Svg, image.Width, image.Height, isNew ? new { fitAll = FitAll, centreY = image.CentreY } : null, place);
+            }
+            finally
+            {
+                inUse.Release();
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException or ObjectDisposedException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            await OnError.InvokeAsync(ex);
+        }
+    }
+
+    [JSInvokable]
+    public GraphTip? Tip(double x, double y)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !inUse.Wait(0)) return null;
+        try
+        {
+            return Graph.Tip(x, y);
+        }
+        finally
+        {
+            inUse.Release();
+        }
+    }
+
+    [JSInvokable]
+    public Task ClickAsync(double x, double y) => double.IsFinite(x) && double.IsFinite(y) ? OnClick.InvokeAsync((x, y)) : Task.CompletedTask;
+
+    [JSInvokable]
+    public Task KeyAsync(string key) => key is "ArrowUp" or "ArrowDown" or "ArrowLeft" or "ArrowRight" or "Escape" ? OnKey.InvokeAsync(key) : Task.CompletedTask;
+
+    /// <summary>Waits for the graph to be finished with, so that what it is drawn with can be disposed</summary>
+    public async Task FinishAsync()
+    {
+        await closed.CancelAsync();
+        await inUse.WaitAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await closed.CancelAsync();
+        self?.Dispose();
+        try
+        {
+            if (started.Task.IsCompletedSuccessfully)
+            {
+                var script = await started.Task;
+                await script.InvokeVoidAsync("stop");
+                await script.DisposeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+            // The page has gone, and the script with it
+        }
+    }
+}

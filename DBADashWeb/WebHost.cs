@@ -1,6 +1,7 @@
 using DBADashAI.Configuration;
 using DBADashWeb.Components;
 using DBADashWeb.Data;
+using DBADashWeb.Reports;
 using DBADashWeb.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -53,6 +54,7 @@ public static class WebHost
         builder.Configuration.AddDpApiSecrets();
         builder.Host.UseWindowsService();
         configure?.Invoke(builder); // First, so that settings it adds are used below
+        WebParts.Register();
         AddServices(builder);
 
         var app = builder.Build();
@@ -77,6 +79,9 @@ public static class WebHost
         services.AddScoped<UserSession>();
         services.AddScoped<Repository>();
         services.AddScoped<PageScript>();
+        services.AddScoped<PageErrors>();
+        services.AddScoped<ReportCatalogue>();
+        services.AddScoped<ReportRunner>();
         services.AddHostedService<StartupChecks>();
 
         var signIn = builder.Configuration.GetSection(SignInOptions.Section).Get<SignInOptions>() ?? new SignInOptions();

@@ -1,0 +1,159 @@
+using DBADash.PerformanceInsights;
+using DBADash.Reports;
+using DBADashGUI.CustomReports;
+using DBADashWeb.Data;
+using DBADashWeb.Security;
+using Microsoft.Data.SqlClient;
+using System.Data;
+
+namespace DBADashWeb.Reports;
+
+/// <param name="Links">The columns that can be followed, and where to</param>
+/// <param name="Actions">The columns that are only links, with nothing from the procedure in them</param>
+public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<DataRow> Rows, IReadOnlyDictionary<string, LinkColumnInfo> Links, IReadOnlyDictionary<string, string> Descriptions, IReadOnlySet<string> Actions);
+
+/// <param name="Note">Something about how it is shown: charts that aren't on the web, or that it isn't for the instances selected</param>
+public sealed record ReportRun(ReportRequest Request, ReportScope Scope, ReportLayout Layout, IReadOnlyList<RunResult> Results, IReadOnlyList<ReportChart> Charts,
+    IReadOnlyList<string> Messages, IReadOnlyList<PerformanceInsightItem> Insights, string? Note);
+
+/// <summary>Runs reports as the person looking at them.</summary>
+public sealed class ReportRunner(Repository repository, ReportCatalogue catalogue, ILogger<ReportRunner> logger)
+{
+    /// <summary>The most rows of each result to read.  More than anyone would look through, and few enough to hold for everyone using the app.</summary>
+    public const int MaxRows = 10_000;
+
+    /// <summary>The most to read where only the largest are kept, as the procedure returns them in any order</summary>
+    private const int MaxRowsToSort = 100_000;
+
+    private const string InsightSeverity = "InsightSeverity";
+    private const string Insight = "Insight";
+
+    /// <param name="shown">What is there now.  Its rows are kept if it is only the chart of one that changes</param>
+    public async Task<ReportRun> RunAsync(ReportRequest request, ReportScope scope, CancellationToken token, ReportRun? shown = null)
+    {
+        var report = request.Report;
+        if (!catalogue.CanSee(report)) throw new ReportException("You don't have permission to see this report.");
+        var layout = ReportLayouts.GetLayout(report);
+
+        Task<DataTable> Run(string procedure, IReadOnlyList<SqlParameter> values) => repository.QueryAsync(procedure, values, token);
+        var behaviour = (report as WebReport)?.Behaviour;
+        if (behaviour != null && shown?.Scope == scope && behaviour.HasSameRows(request, shown.Request))
+        {
+            return shown with { Request = request, Charts = await behaviour.LoadChartsAsync(Run, request, scope, shown.Results[0].Rows) };
+        }
+        if (report is WebReport { LoadCharts: { } load })
+        {
+            var loaded = await load(Run, scope);
+            return new ReportRun(request, scope, layout, [], loaded, [], [], null);
+        }
+        if (report.HasVisibilityRules && request.Parameter("@InstanceIDs") != null && !request.Values.ContainsKey("@InstanceIDs") && ReportParameters.InstanceIDs(request, scope).Count == 0)
+        {
+            return new ReportRun(request, scope, layout, [], [], [], [], "This report isn't for " + (scope.Instances.Count == 1 ? "this instance." : "any of these instances."));
+        }
+
+        var parameters = ReportParameters.Get(request, scope);
+        behaviour?.AddParameters(parameters, request, scope);
+        var data = await repository.RunReportAsync(report.QualifiedProcedureName, parameters, behaviour?.SortBy == null ? MaxRows : MaxRowsToSort, token);
+        var tables = data.Results.Tables.Cast<DataTable>().ToList();
+        var insights = new List<PerformanceInsightItem>();
+        if (behaviour != null)
+        {
+            if (behaviour.SortBy is { } sortBy) tables[0] = await Task.Run(() => Largest(tables[0], sortBy), token);
+            await behaviour.CompleteAsync(Run, request, scope, tables[0]);
+            insights.AddRange(await TryAsync(() => behaviour.GetInsightsAsync(repository, request, tables[0], token), token));
+            behaviour.Describe(request, scope, layout.Results[0]);
+        }
+        if (report.ShowInsights)
+        {
+            foreach (var table in tables.Where(IsInsights).ToList())
+            {
+                insights.AddRange(table.Rows.Cast<DataRow>().Where(r => r[Insight] is string { Length: > 0 }).Select(r => new PerformanceInsightItem { Level = Enum.TryParse<InsightLevel>(r[InsightSeverity] as string, true, out var level) ? level : InsightLevel.Info, Text = (string)r[Insight] }));
+                tables.Remove(table);
+            }
+        }
+        var patching = report.ProcedureName == "SQLPatchingReport_Get" ? await repository.GetPatchingThresholdsAsync(token) : null;
+
+        var run = await Task.Run(() =>
+        {
+            var results = tables.Select((table, index) => Prepare(request, scope, layout, table, index, patching)).ToList();
+            var charts = ReportChart.FromLayout(layout, tables, ReportParameters.Options(request, scope), Local(scope.FromUtc, scope), Local(scope.ToUtc, scope));
+            return new ReportRun(request, scope, layout, results, charts, report.ShowInfoMessages ? data.Messages : [], insights,
+                report.Charts?.Any(c => c.Metric != null) == true ? "This report also has charts of performance metrics, which the web app doesn't have yet." : null);
+        }, token);
+        return behaviour == null ? run : run with { Charts = await behaviour.LoadChartsAsync(Run, request, scope, run.Results[0].Rows), Note = behaviour.Note(request, scope, run.Results[0].Rows.Count) };
+    }
+
+    /// <summary>Loads the cards and baselines of a report that has ones to load apart from it</summary>
+    public async Task<ReportExtras> GetExtrasAsync(ReportRequest request, ReportScope scope, CancellationToken token)
+    {
+        if (request.Report is not WebReport { LoadExtras: { } load } || !catalogue.CanSee(request.Report)) return ReportExtras.None;
+        var loaded = ReportExtras.None;
+        var insights = await TryAsync(async () => (loaded = await load(repository, scope, logger, token)).Insights, token);
+        return loaded with { Insights = insights };
+    }
+
+    /// <summary>The report is worth having without its cards, so there is one to say what happened to them</summary>
+    private async Task<IReadOnlyList<PerformanceInsightItem>> TryAsync(Func<Task<IReadOnlyList<PerformanceInsightItem>>> load, CancellationToken token)
+    {
+        try
+        {
+            return await load();
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is not (SessionEndedException or InstanceAccessException))
+        {
+            logger.LogError(ex, "Couldn't load insights");
+            return [new PerformanceInsightItem { Level = InsightLevel.Warning, Text = "The insights couldn't be loaded.  The details are in the web app's log." }];
+        }
+    }
+
+    /// <summary>The rows in order, the largest first, up to the most to show</summary>
+    private static DataTable Largest(DataTable table, string column)
+    {
+        var sorted = table.Clone();
+        foreach (var row in table.Select(null, column + " DESC").Take(MaxRows)) sorted.ImportRow(row);
+        if (table.Rows.Count > MaxRows) sorted.ExtendedProperties[ReportResult.TruncatedProperty] = true;
+        return sorted;
+    }
+
+    private RunResult Prepare(ReportRequest request, ReportScope scope, ReportLayout layout, DataTable table, int index, PatchingThresholds? patching)
+    {
+        var definition = request.Report.CustomReportResults?.GetValueOrDefault(index);
+        if (!layout.Results.TryGetValue(index, out var resultLayout)) layout.Results[index] = resultLayout = new ReportResultLayout();
+        resultLayout.Columns ??= [];
+        var links = (definition?.Columns ?? []).Where(c => c.Value.Link != null && (request.Report as WebReport)?.Behaviour?.HasLink(request, c.Key) != false && ReportLinks.CanOpen(c.Value.Link, table, catalogue)).ToDictionary(c => c.Key, c => c.Value.Link);
+
+        ReportResult.ConvertDates(table, resultLayout, scope.Zone);
+        (request.Report as WebReport)?.Describe(table, resultLayout, links, scope);
+
+        // Links that the procedure doesn't return a column for
+        var actions = new HashSet<string>();
+        foreach (var name in links.Keys.Where(name => !table.Columns.Contains(name)).ToList())
+        {
+            if (definition!.Columns[name].RequiresDataColumn || table.Columns.Count == 0)
+            {
+                links.Remove(name);
+                continue;
+            }
+            table.Columns.Add(new DataColumn(name, typeof(string)) { DefaultValue = name });
+            actions.Add(name);
+            if (definition.Columns[name].Link is not RunningQueryPlanLink) continue;
+            foreach (DataRow row in table.Rows)
+            {
+                if (row["has_plan"] is not true) row[name] = DBNull.Value;
+            }
+        }
+        var cells = request.Report.SchemaName == "dbo" ? SystemReportCells.Find(request.Report.ProcedureName, table, () => patching, Local(DateTime.UtcNow, scope)) : null;
+        var result = new ReportResult(table, resultLayout, $"Result{index + 1}", cells, keepButtons: true);
+        // A link the Windows app has and the web app doesn't: a button with nothing behind it
+        result.Columns.RemoveAll(c => c.Layout.IsLink && !links.ContainsKey(c.Column.ColumnName) && table.Rows.Count > 0
+            && table.Rows.Cast<DataRow>().All(r => Equals(r[c.Column], c.Column.ColumnName)));
+
+        IReadOnlyList<DataRow> rows = request.Filters?.GetValueOrDefault(index) is { Length: > 0 } filter ? table.Select(filter) : [.. table.Rows.Cast<DataRow>()];
+        var descriptions = (definition?.Columns ?? []).Where(c => !string.IsNullOrEmpty(c.Value.Description)).ToDictionary(c => c.Key, c => c.Value.Description);
+        return new RunResult(index, result, rows, links, descriptions, actions);
+    }
+
+    private static bool IsInsights(DataTable table) => table.Columns.Count == 2 && table.Columns.Contains(InsightSeverity) && table.Columns.Contains(Insight);
+
+    private static DateTime Local(DateTime utc, ReportScope scope) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), scope.Zone);
+}
