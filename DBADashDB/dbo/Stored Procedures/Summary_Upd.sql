@@ -51,14 +51,16 @@ SELECT	InstanceID,
 		COUNT(CASE WHEN Status=4 THEN 1 END) AS LogShippingOKCount,
 		COUNT(CASE WHEN Status=3 THEN 1 END) AS LogShippingNACount,
 		MAX(CASE WHEN Status<>3 THEN TotalTimeBehind END) AS LogShippingMaxTotalTimeBehind,
-		COUNT(CASE WHEN Status<>3 AND NoRestore=1 THEN 1 END) AS LogShippingNoRestoreCount
+		COUNT(CASE WHEN Status<>3 AND NoRestore=1 THEN 1 END) AS LogShippingNoRestoreCount,
+		COUNT(CASE WHEN Status=3 AND Initializing=1 THEN 1 END) AS LogShippingInitializingCount
 INTO #LogShippingStatus
 FROM (
 	SELECT	L.InstanceID,
 			L.name,
 			ISNULL(MIN(NULLIF(L.Status,3)),3) AS Status,
 			MAX(L.TotalTimeBehind) AS TotalTimeBehind,
-			MAX(CASE WHEN L.IsMissing=1 OR (L.DatabaseID IS NOT NULL AND L.restore_date IS NULL) THEN 1 ELSE 0 END) AS NoRestore
+			MAX(CASE WHEN L.IsMissing=1 OR (L.DatabaseID IS NOT NULL AND L.restore_date IS NULL) THEN 1 ELSE 0 END) AS NoRestore,
+			MAX(CASE WHEN L.IsAwaitingRestore=1 OR L.IsCatchingUp=1 THEN 1 ELSE 0 END) AS Initializing /* New databases that are not OK yet */
 	FROM dbo.LogShippingStatus L
 	GROUP BY L.InstanceID,L.name
 	) AS DB
@@ -389,6 +391,7 @@ SELECT I.InstanceID,
 	LS.LogShippingNACount,
 	LS.LogShippingMaxTotalTimeBehind,
 	LS.LogShippingNoRestoreCount,
+	LS.LogShippingInitializingCount,
 	ISNULL(TLS.Status,3) AS TLSCertificateStatus,
 	LEFT(TLS.StatusDescription,500) AS TLSCertificateStatusDescription,
 	ISNULL(FC.Status,3) AS FailoverClusterStatus, /* N/A if it's not a failover cluster instance */
@@ -526,6 +529,7 @@ SELECT I.InstanceID,
 	NULL AS LogShippingNACount,
 	NULL AS LogShippingMaxTotalTimeBehind,
 	NULL AS LogShippingNoRestoreCount,
+	NULL AS LogShippingInitializingCount,
 	3 AS TLSCertificateStatus,
 	NULL AS TLSCertificateStatusDescription,
 	3 AS FailoverClusterStatus,
@@ -636,6 +640,7 @@ INSERT INTO dbo.Summary(
 	LogShippingNACount,
 	LogShippingMaxTotalTimeBehind,
 	LogShippingNoRestoreCount,
+	LogShippingInitializingCount,
 	TLSCertificateStatus,
 	TLSCertificateStatusDescription,
 	FailoverClusterStatus,
@@ -714,6 +719,7 @@ SELECT InstanceID,
 	LogShippingNACount,
 	LogShippingMaxTotalTimeBehind,
 	LogShippingNoRestoreCount,
+	LogShippingInitializingCount,
 	TLSCertificateStatus,
 	TLSCertificateStatusDescription,
 	FailoverClusterStatus,

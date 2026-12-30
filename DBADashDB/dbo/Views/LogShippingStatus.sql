@@ -21,8 +21,11 @@ SELECT I.InstanceID,
 	SSD.Status AS SnapshotAgeStatus,
 	chk.Status,
 	CASE WHEN excl.DatabaseName IS NOT NULL THEN 'N/A (Excluded)'
-		WHEN nd.IsNewDatabase=1 THEN 'N/A (New Database)'
-		ELSE CONCAT(CASE chk.Status WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 4 THEN 'OK' ELSE 'N/A' END,
+		ELSE CONCAT(CASE WHEN init.IsAwaitingRestore=1 THEN 'New Database (Awaiting First Log Restore)'
+						WHEN init.IsCatchingUp=1 THEN 'New Database (Catching Up)'
+						ELSE CONCAT(CASE chk.Status WHEN 1 THEN 'Critical' WHEN 2 THEN 'Warning' WHEN 4 THEN 'OK' ELSE 'N/A' END,
+									CASE WHEN nd.IsNewDatabase=1 THEN ' (New Database)' ELSE '' END)
+						END,
 					CASE WHEN nop.IsNotOnPrimary=1 THEN ' (Not on Primary)' ELSE '' END)
 		END AS StatusDescription,
 	LR.last_file,
@@ -36,13 +39,17 @@ SELECT I.InstanceID,
 	CASE WHEN excl.DatabaseName IS NULL THEN NULL ELSE CONCAT(excl.DatabaseName,CASE WHEN excl.InstanceID = -1 THEN ' (Root)' ELSE ' (Instance)' END) END AS ExcludedBy,
 	nd.IsNewDatabase,
 	utc.create_date_utc AS create_date,
-	nop.IsNotOnPrimary
+	nop.IsNotOnPrimary,
+	init.IsAwaitingRestore,
+	init.IsCatchingUp
 FROM dbo.Instances I
 JOIN dbo.Databases D ON I.InstanceID = D.InstanceID
 JOIN dbo.CollectionDatesStatus SSD ON SSD.InstanceID = I.InstanceID AND SSD.Reference='LogRestores'
 /*
 	PK seek per database.  As a LEFT JOIN the optimizer can choose a many-to-many merge join on InstanceID alone
 	(DatabaseID as a residual), which is very slow for instances with thousands of log shipped databases.
+	Restore history is matched on name and can outlive the database.  Restores from before the database was created are for a
+	previous database with the same name (e.g. dropped and re-initialized), so they are ignored.
 */
 OUTER APPLY(SELECT TOP(1) R.restore_date,
 					R.backup_start_date,
@@ -51,6 +58,7 @@ OUTER APPLY(SELECT TOP(1) R.restore_date,
 			FROM dbo.LogRestores R
 			WHERE R.InstanceID = D.InstanceID
 			AND R.DatabaseID = D.DatabaseID
+			AND R.restore_date >= D.create_date
 			) LR
 /*
 	Most specific threshold: database, instance, root database, root.
@@ -118,17 +126,29 @@ OUTER APPLY(SELECT CASE WHEN pri.PrimaryInstanceID IS NULL
 									)
 					THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS IsNotOnPrimary
 			) nop
-OUTER APPLY(SELECT CASE WHEN excl.DatabaseName IS NOT NULL THEN 3
-	WHEN nd.IsNewDatabase=1 THEN 3
-	WHEN nop.IsNotOnPrimary=1 AND cfg.NotOnPrimaryStatus IS NOT NULL THEN cfg.NotOnPrimaryStatus
-	WHEN l.TimeSinceLast >cfg.TimeSinceLastCriticalThreshold THEN 1
+/* Status from the thresholds alone */
+OUTER APPLY(SELECT CASE WHEN l.TimeSinceLast >cfg.TimeSinceLastCriticalThreshold THEN 1
 	WHEN l.TimeSinceLast IS NULL AND cfg.TimeSinceLastCriticalThreshold IS NOT NULL THEN 1
 	WHEN l.LatencyOfLast IS NULL AND cfg.LatencyCriticalThreshold IS NOT NULL THEN 1
 	WHEN l.LatencyOfLast > cfg.LatencyCriticalThreshold THEN 1
 	WHEN l.TimeSinceLast >cfg.TimeSinceLastWarningThreshold THEN 2
 	WHEN l.LatencyOfLast > cfg.LatencyWarningThreshold THEN 2
 	WHEN cfg.LatencyCriticalThreshold IS NULL AND cfg.TimeSinceLastCriticalThreshold IS NULL AND cfg.LatencyWarningThreshold IS NULL AND cfg.TimeSinceLastWarningThreshold IS NULL  THEN 3
-	ELSE 4 END AS Status) chk
+	ELSE 4 END AS Status) thr
+/*
+	The new database exclude period is a grace period: new databases are evaluated using the thresholds, but are N/A rather than
+	warning/critical until it ends.  This gives visibility of progress when databases are (re-)initialized.
+	Awaiting restore: No log restore since the database was created.  The full restore might still be running.
+	Catching up: Logs have been restored, but the database is outside the thresholds.
+*/
+OUTER APPLY(SELECT CASE WHEN nd.IsNewDatabase=1 AND LR.restore_date IS NULL THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS IsAwaitingRestore,
+				CASE WHEN nd.IsNewDatabase=1 AND LR.restore_date IS NOT NULL AND thr.Status IN(1,2) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS IsCatchingUp
+			) init
+OUTER APPLY(SELECT CASE WHEN nop.IsNotOnPrimary=1 AND cfg.NotOnPrimaryStatus IS NOT NULL THEN cfg.NotOnPrimaryStatus ELSE thr.Status END AS Status) base
+OUTER APPLY(SELECT CASE WHEN excl.DatabaseName IS NOT NULL THEN 3
+	WHEN init.IsAwaitingRestore=1 OR init.IsCatchingUp=1 THEN 3
+	WHEN nd.IsNewDatabase=1 AND base.Status IN(1,2) THEN 3
+	ELSE base.Status END AS Status) chk
 /* RECOVERING (state 2) is reported only while it has a recent restore (within the critical threshold in minutes, if configured) */
 WHERE (D.state = 1 OR D.is_in_standby=1 OR (D.state = 2 AND LR.restore_date IS NOT NULL AND (cfg.TimeSinceLastCriticalThreshold IS NULL OR utc.restore_date_utc > DATEADD(mi,-cfg.TimeSinceLastCriticalThreshold,GETUTCDATE()))))
 AND D.IsActive=1
@@ -174,7 +194,9 @@ SELECT SI.InstanceID,
 	CASE WHEN excl.DatabaseName IS NULL THEN NULL ELSE CONCAT(excl.DatabaseName,CASE WHEN excl.InstanceID = -1 THEN ' (Root)' ELSE ' (Instance)' END) END AS ExcludedBy,
 	nd.IsNewDatabase,
 	utc.create_date_utc AS create_date,
-	CAST(0 AS BIT) AS IsNotOnPrimary
+	CAST(0 AS BIT) AS IsNotOnPrimary,
+	CAST(0 AS BIT) AS IsAwaitingRestore,
+	CAST(0 AS BIT) AS IsCatchingUp
 FROM dbo.LogShippingPairs P
 JOIN dbo.Instances PI ON P.PrimaryInstanceID = PI.InstanceID
 JOIN dbo.Instances SI ON P.SecondaryInstanceID = SI.InstanceID
@@ -192,6 +214,7 @@ OUTER APPLY(SELECT TOP(1) DATEADD(mi,SI.UTCOffset,R.restore_date) AS restore_dat
 				FROM dbo.LogRestores R
 				WHERE R.InstanceID = SD.InstanceID
 				AND R.DatabaseID = SD.DatabaseID
+				AND R.restore_date >= SD.create_date /* Ignore restores of a previous database with the same name - see above */
 				) SLR
 /* Same most specific threshold lookup as the first SELECT (database, instance, root database, root) for the secondary's copy */
 OUTER APPLY(SELECT TOP(1) T.TimeSinceLastCriticalThreshold

@@ -76,5 +76,6 @@
     TLSCertificateStatusDescription NVARCHAR(500) NULL,
     FailoverClusterStatus INT NOT NULL CONSTRAINT DF_Summary_FailoverClusterStatus DEFAULT(3),
     FailoverClusterStatusDescription NVARCHAR(500) NULL,
+    LogShippingInitializingCount INT NULL,
 	CONSTRAINT PK_Summary PRIMARY KEY(InstanceID)
 );

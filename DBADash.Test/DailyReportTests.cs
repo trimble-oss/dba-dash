@@ -517,6 +517,25 @@ namespace DBADash.Test
             Assert.AreEqual("1 critical of 1 DB, 1 with no log restore recorded", issues.Single(i => i.Instance == "SQL2").ShortDetail);
         }
 
+        /// <summary>New databases awaiting a first log restore or catching up are N/A, so they're reported after the databases checked</summary>
+        [TestMethod]
+        public void Summary_LogShippingInitializing()
+        {
+            var dt = new DataTable();
+            dt.Columns.Add("InstanceID", typeof(int));
+            dt.Columns.Add("Instance", typeof(string));
+            dt.Columns.Add("LogShippingStatus", typeof(int));
+            dt.Columns.Add("LogShippingCriticalCount", typeof(int));
+            dt.Columns.Add("LogShippingOKCount", typeof(int));
+            dt.Columns.Add("LogShippingInitializingCount", typeof(int));
+            dt.Rows.Add(1, "SQL1", 1, 1, 9, 20);
+
+            var issue = DailyReportRenderer.GetIssues(dt).Single();
+
+            Assert.AreEqual("1 critical of 10 databases (10%).  20 new databases initializing", issue.Detail);
+            Assert.AreEqual("1 critical of 10 DBs, 20 new initializing", issue.ShortDetail);
+        }
+
         /// <summary>An Azure server row's job status is its elastic jobs - it goes in the Elastic jobs section, not Agent jobs</summary>
         [TestMethod]
         public void Classify_AzureJobStatusIsElasticJobs()

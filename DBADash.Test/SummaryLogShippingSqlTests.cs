@@ -22,6 +22,7 @@ namespace DBADash.Test
         private static int logShippedInstance;
         private static int otherInstance;
         private static int pairedSecondaryInstance;
+        private static int reinitializedInstance;
 
         private static string ConnectionStringFor(string database)
         {
@@ -79,18 +80,33 @@ namespace DBADash.Test
             Execute(cn, $@"INSERT INTO dbo.LogRestores(InstanceID,DatabaseID,restore_date,backup_start_date,last_file)
 VALUES({pairedSecondaryInstance},{noBackupInfo},DATEADD(mi,-10,SYSUTCDATETIME()),NULL,N'NoBackupInfo.trn')");
 
+            /*
+                Databases re-initialized on the secondary: created within the new database exclude period (default 24hrs).
+                They're OK once within the thresholds, and N/A rather than warning/critical until then.
+            */
+            reinitializedInstance = (int)Scalar(cn, "INSERT INTO dbo.Instances(Instance,ConnectionID,EngineEdition,IsActive,UTCOffset) OUTPUT INSERTED.InstanceID VALUES(N'LSReinitialized',N'LSReinitialized',3,1,0)");
+            Execute(cn, $"INSERT INTO dbo.CollectionDates(InstanceID,Reference,SnapshotDate) VALUES({reinitializedInstance},'LogRestores',SYSUTCDATETIME())");
+            Execute(cn, $"INSERT INTO dbo.LogShippingExclusions(InstanceID,DatabaseName) VALUES({reinitializedInstance},N'NewExcluded')");
+            AddRestoringDatabase(cn, reinitializedInstance, "NewOK", 10, 20, createdMinsAgo: 120);
+            AddRestoringDatabase(cn, reinitializedInstance, "NewCatchingUp", 10, 3 * 24 * 60, createdMinsAgo: 120); // Restoring logs from 3 days ago
+            AddRestoringDatabase(cn, reinitializedInstance, "NewAwaiting", null, null, createdMinsAgo: 120);
+            AddRestoringDatabase(cn, reinitializedInstance, "NewStaleHistory", 180, 190, createdMinsAgo: 120); // Restore is of the previous copy of the database
+            AddRestoringDatabase(cn, reinitializedInstance, "NewExcluded", null, null, createdMinsAgo: 120);
+            AddRestoringDatabase(cn, reinitializedInstance, "ExpiredAwaiting", null, null, createdMinsAgo: 25 * 60);
+            AddRestoringDatabase(cn, reinitializedInstance, "ExpiredStaleHistory", 26 * 60, 26 * 60 + 10, createdMinsAgo: 25 * 60); // Warning if the previous copy's restore was used
+
             Execute(cn, "EXEC dbo.Summary_Upd");
         }
 
-        private static int AddDatabase(SqlConnection cn, int instanceID, string name, int state) => (int)Scalar(cn, $@"
+        private static int AddDatabase(SqlConnection cn, int instanceID, string name, int state, int createdMinsAgo = 30 * 24 * 60) => (int)Scalar(cn, $@"
 INSERT INTO dbo.Databases(InstanceID,name,database_id,create_date,compatibility_level,is_auto_close_on,is_master_key_encrypted_by_server,is_published,is_subscribed,
     is_merge_published,is_distributor,is_sync_with_backup,is_broker_enabled,is_date_correlation_on,IsActive,state,is_in_standby,recovery_model)
 OUTPUT INSERTED.DatabaseID
-VALUES({instanceID},N'{name}',100 + (SELECT COUNT(*) FROM dbo.Databases),DATEADD(d,-30,GETUTCDATE()),150,0,0,0,0,0,0,0,0,0,1,{state},0,1)");
+VALUES({instanceID},N'{name}',100 + (SELECT COUNT(*) FROM dbo.Databases),DATEADD(mi,-{createdMinsAgo},GETUTCDATE()),150,0,0,0,0,0,0,0,0,0,1,{state},0,1)");
 
-        private static void AddRestoringDatabase(SqlConnection cn, int instanceID, string name, int? restoredMinsAgo, int? backupMinsAgo)
+        private static void AddRestoringDatabase(SqlConnection cn, int instanceID, string name, int? restoredMinsAgo, int? backupMinsAgo, int createdMinsAgo = 30 * 24 * 60)
         {
-            var databaseID = AddDatabase(cn, instanceID, name, state: 1);
+            var databaseID = AddDatabase(cn, instanceID, name, state: 1, createdMinsAgo);
             if (restoredMinsAgo == null) return;
             Execute(cn, $@"INSERT INTO dbo.LogRestores(InstanceID,DatabaseID,restore_date,backup_start_date,last_file)
 VALUES({instanceID},{databaseID},DATEADD(mi,-{restoredMinsAgo},SYSUTCDATETIME()),DATEADD(mi,-{backupMinsAgo},SYSUTCDATETIME()),N'{name}.trn')");
@@ -148,6 +164,90 @@ VALUES({instanceID},{databaseID},DATEADD(mi,-{restoredMinsAgo},SYSUTCDATETIME())
             Assert.AreEqual(0, rdr.GetInt32(4), "N/A");
             Assert.IsTrue(rdr.IsDBNull(5), "Neither has a time behind");
             Assert.AreEqual(1, rdr.GetInt32(6), "No log restore recorded: Orders only (once)");
+        }
+
+        [TestMethod]
+        [DataRow("NewOK", 4, "OK (New Database)")]
+        [DataRow("NewCatchingUp", 3, "New Database (Catching Up)")]
+        [DataRow("NewAwaiting", 3, "New Database (Awaiting First Log Restore)")]
+        [DataRow("NewStaleHistory", 3, "New Database (Awaiting First Log Restore)")]
+        [DataRow("NewExcluded", 3, "N/A (Excluded)")]
+        [DataRow("ExpiredAwaiting", 1, "Critical")]
+        [DataRow("ExpiredStaleHistory", 1, "Critical")]
+        public void NewDatabaseStatus(string name, int status, string description)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var cmd = new SqlCommand("SELECT CAST(Status AS INT),StatusDescription FROM dbo.LogShippingStatus WHERE InstanceID = @InstanceID AND name = @name", cn);
+            cmd.Parameters.AddWithValue("InstanceID", reinitializedInstance);
+            cmd.Parameters.AddWithValue("name", name);
+            using var rdr = cmd.ExecuteReader();
+            Assert.IsTrue(rdr.Read());
+            Assert.AreEqual(status, rdr.GetInt32(0));
+            Assert.AreEqual(description, rdr.GetString(1));
+            Assert.IsFalse(rdr.Read());
+        }
+
+        /// <summary>A new database that isn't on the primary: NotOnPrimaryStatus still applies, but isn't highlighted in the exclude period</summary>
+        [TestMethod]
+        [DataRow(1, 3, "N/A (New Database) (Not on Primary)")]
+        [DataRow(3, 3, "N/A (New Database) (Not on Primary)")]
+        public void NewDatabaseNotOnPrimary(int notOnPrimaryStatus, int status, string description)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var tran = cn.BeginTransaction(); // Rolled back
+            using var cmd = new SqlCommand(@"
+INSERT INTO dbo.LogShippingPairs(PrimaryInstanceID,SecondaryInstanceID) VALUES(@Primary,@InstanceID)
+UPDATE dbo.LogRestoreThresholds SET NotOnPrimaryStatus=@NotOnPrimaryStatus WHERE InstanceID=-1 AND DatabaseID=-1
+SELECT CAST(Status AS INT),StatusDescription FROM dbo.LogShippingStatus WHERE InstanceID = @InstanceID AND name = N'NewOK'", cn, tran);
+            cmd.Parameters.AddWithValue("Primary", otherInstance);
+            cmd.Parameters.AddWithValue("InstanceID", reinitializedInstance);
+            cmd.Parameters.AddWithValue("NotOnPrimaryStatus", notOnPrimaryStatus);
+            using var rdr = cmd.ExecuteReader();
+            Assert.IsTrue(rdr.Read());
+            Assert.AreEqual(status, rdr.GetInt32(0));
+            Assert.AreEqual(description, rdr.GetString(1));
+        }
+
+        /// <summary>The report proc has its own copy of the dbo.LogShippingStatusSummary aggregation - both should have the same counts</summary>
+        [TestMethod]
+        [DataRow("SELECT * FROM dbo.LogShippingStatusSummary WHERE InstanceID = @InstanceID")]
+        [DataRow("EXEC dbo.LogShippingReport_Get @InstanceID = @InstanceID")]
+        public void NewDatabaseSummaryCounts(string sql)
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var cmd = new SqlCommand(sql, cn);
+            cmd.Parameters.AddWithValue("InstanceID", reinitializedInstance);
+            using var rdr = cmd.ExecuteReader();
+            Assert.IsTrue(rdr.Read());
+            int Count(string column) => Convert.ToInt32(rdr[column]);
+            Assert.AreEqual("Critical (3 Initializing)", rdr["StatusDescription"]);
+            Assert.AreEqual(4, Count("NewDatabaseCount"), "Includes the one that's OK, but not the excluded one");
+            Assert.AreEqual(2, Count("AwaitingRestoreCount"));
+            Assert.AreEqual(1, Count("CatchingUpCount"));
+            Assert.AreEqual(1, Count("OKCount"));
+            Assert.AreEqual(2, Count("CriticalCount"));
+            Assert.AreEqual(0, Count("WarningCount"));
+            Assert.AreEqual(3, Count("LogShippedDBCount"), "OK + critical");
+        }
+
+        [TestMethod]
+        public void SummaryGetReturnsInitializingCount()
+        {
+            using var cn = new SqlConnection(RepositoryConnectionString);
+            cn.Open();
+            using var cmd = new SqlCommand("dbo.Summary_Get", cn) { CommandType = System.Data.CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("InstanceIDs", reinitializedInstance.ToString());
+            using var rdr = cmd.ExecuteReader();
+            Assert.IsTrue(rdr.Read());
+            int Count(string column) => Convert.ToInt32(rdr[column]);
+            Assert.AreEqual(3, Count("LogShippingInitializingCount"));
+            Assert.AreEqual(4, Count("LogShippingNACount"), "Initializing + excluded");
+            Assert.AreEqual(1, Count("LogShippingOKCount"));
+            Assert.AreEqual(2, Count("LogShippingCriticalCount"));
+            Assert.AreEqual(2, Count("LogShippingNoRestoreCount"), "Doesn't include new databases awaiting a restore");
         }
 
         [TestMethod]

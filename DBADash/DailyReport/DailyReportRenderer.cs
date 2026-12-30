@@ -1173,11 +1173,14 @@ namespace DBADash.DailyReport
                 : null;
             // Checked databases without a log restore recorded (including missing on the secondary) have no time behind, so they're reported separately
             var noRestore = Count("LogShippingNoRestoreCount");
+            // New databases awaiting a first log restore or catching up.  N/A, so not included in the databases checked
+            var initializing = Count("LogShippingInitializingCount");
             if (shortForm)
             {
                 var shortDetail = $"{string.Join(", ", parts)} of {Plural(checkedCount, "DB")}";
                 if (behind.HasValue) shortDetail += $", {behind.Value.Humanize(1, CultureInfo.InvariantCulture, maxUnit: TimeUnit.Day, minUnit: TimeUnit.Minute)} behind";
                 if (noRestore > 0) shortDetail += $", {noRestore} with no log restore recorded";
+                if (initializing > 0) shortDetail += $", {initializing} new initializing";
                 return shortDetail;
             }
             var pct = ((critical + warning) * 100.0 / checkedCount).ToString("0.#", CultureInfo.InvariantCulture);
@@ -1189,6 +1192,10 @@ namespace DBADash.DailyReport
             if (noRestore > 0)
             {
                 detail += $".  No log restore recorded for {Plural(noRestore, "database")}";
+            }
+            if (initializing > 0)
+            {
+                detail += $".  {Plural(initializing, "new database")} initializing";
             }
             return detail;
         }
