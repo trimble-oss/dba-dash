@@ -1,6 +1,7 @@
 using DBADashGUI.Performance;
 using DBADashGUI.Viewers;
 using DBADash;
+using DBADash.Deadlock;
 using DBADash.Deadlock.Analysis;
 using DBADash.Deadlock.Interaction;
 using DBADash.Deadlock.Layout;
@@ -134,18 +135,18 @@ namespace DBADashGUI.Deadlocks
         private bool _nodePropertiesPlaced;
 
         // The two link columns on the process grid, and the hidden columns feeding them.
-        private const string PlansColumn = "Plans";
+        private const string PlansColumn = DeadlockGrids.PlansColumn;
 
-        private const string ProcedureColumn = "Procedure";
-        private const string SqlHandleColumn = "SqlHandle";
-        private const string StatementStartColumn = "StatementStart";
-        private const string ModuleObjectColumn = "ModuleObject";
-        private const string PlanDatabaseColumn = "PlanDatabase";
+        private const string ProcedureColumn = DeadlockGrids.ProcedureColumn;
+        private const string SqlHandleColumn = DeadlockGrids.SqlHandleColumn;
+        private const string StatementStartColumn = DeadlockGrids.StatementStartColumn;
+        private const string ModuleObjectColumn = DeadlockGrids.ModuleObjectColumn;
+        private const string PlanDatabaseColumn = DeadlockGrids.PlanDatabaseColumn;
 
         // The process's position in graph.Processes, carried on the row so a row can be matched back
         // to its DeadlockProcess for the properties view - SPID/ECID would collide across parallel
         // workers, and the grid is sortable so a row index is no use.
-        private const string ProcessIndexColumn = "ProcessIndex";
+        private const string ProcessIndexColumn = DeadlockGrids.ProcessIndexColumn;
 
         private static readonly string[] HiddenProcessColumns =
         {
@@ -158,7 +159,7 @@ namespace DBADashGUI.Deadlocks
         /// on one index differ only by which processes are on them - and the grid is sortable, so a
         /// row index is no use either.
         /// </summary>
-        private const string ResourceIndexColumn = "ResourceIndex";
+        private const string ResourceIndexColumn = DeadlockGrids.ResourceIndexColumn;
 
         private const string PlansText = "Plans";
 
@@ -465,8 +466,8 @@ namespace DBADashGUI.Deadlocks
             _nodeProperties.SelectedObject = null;
             _graphSplit.Panel2Collapsed = true;
 
-            _processGrid.DataSource = BuildProcessTable(graph, _canLookup);
-            _resourceGrid.DataSource = BuildResourceTable(graph);
+            _processGrid.DataSource = DeadlockGrids.Processes(graph, _canLookup ? PlansText : null);
+            _resourceGrid.DataSource = DeadlockGrids.Resources(graph);
             _xmlText.Text = graph.Xml;
 
             // The count belongs on the tab: a viewer that has found three things to say about this
@@ -479,183 +480,11 @@ namespace DBADashGUI.Deadlocks
             _ai?.Show(graph);
 
             HighlightVictimRows();
-            _graphSummary = Summarise(graph, _graphControl.GraphLayout);
+            _graphSummary = DeadlockGrids.Summarise(graph, _graphControl.GraphLayout.Cycle.Count);
             _summary.Text = _graphSummary;
 
             this.ApplyTheme();
         }
-
-        private static string Summarise(DeadlockGraph graph, DeadlockLayout layout)
-        {
-            var parts = new List<string>
-            {
-                $"{graph.Processes.Count} process{(graph.Processes.Count == 1 ? string.Empty : "es")}",
-                $"{graph.Resources.Count} resource{(graph.Resources.Count == 1 ? string.Empty : "s")}"
-            };
-
-            parts.Add(graph.Victims.Count switch
-            {
-                0 => "no victim named",
-                1 => $"victim {graph.Victims[0].DisplayName}",
-                _ => $"{graph.Victims.Count} victims"
-            });
-
-            if (graph.IsParallel) parts.Add("parallel (intra-query) deadlock");
-
-            // A graph with no traceable cycle is usually a truncated capture, which is worth saying
-            // rather than leaving the reader to wonder why the picture does not close.
-            parts.Add(layout.Cycle.Count > 0
-                ? $"cycle of {layout.Cycle.Count}"
-                : "no complete cycle - the capture may be truncated");
-
-            return string.Join("   |   ", parts);
-        }
-
-        /// <param name="canLookup">
-        /// Whether the source instance can be reached.  The Plans cells are left empty when it can't - a link
-        /// that can only ever report "no messaging" is worse than no link.
-        /// </param>
-        private static DataTable BuildProcessTable(DeadlockGraph graph, bool canLookup)
-        {
-            var table = new DataTable();
-            table.Columns.Add("Victim", typeof(bool));
-            table.Columns.Add("SPID", typeof(int));
-            table.Columns.Add("Ecid", typeof(int));
-            table.Columns.Add(PlansColumn, typeof(string));
-            table.Columns.Add(ProcedureColumn, typeof(string));
-            table.Columns.Add("Status", typeof(string));
-            table.Columns.Add("Login", typeof(string));
-            table.Columns.Add("Host", typeof(string));
-            table.Columns.Add("Application", typeof(string));
-            table.Columns.Add("Database", typeof(string));
-            table.Columns.Add("Isolation Level", typeof(string));
-            table.Columns.Add("Lock Mode", typeof(string));
-            table.Columns.Add("Wait Resource", typeof(string));
-            table.Columns.Add("Wait (ms)", typeof(long));
-            table.Columns.Add("Tran Count", typeof(int));
-            table.Columns.Add("Log Used", typeof(long));
-            table.Columns.Add("Transaction", typeof(string));
-            table.Columns.Add("Statement", typeof(string));
-
-            // Hidden columns carrying what the two link actions need.  They live on the row rather than in a
-            // side table because the grid is sortable, so a row index is not a stable key.
-            table.Columns.Add(SqlHandleColumn, typeof(string));
-            table.Columns.Add(StatementStartColumn, typeof(int));
-            table.Columns.Add(ModuleObjectColumn, typeof(string));
-            table.Columns.Add(PlanDatabaseColumn, typeof(string));
-            table.Columns.Add(ProcessIndexColumn, typeof(int));
-
-            for (var processIndex = 0; processIndex < graph.Processes.Count; processIndex++)
-            {
-                var p = graph.Processes[processIndex];
-                var row = table.NewRow();
-                row[ProcessIndexColumn] = processIndex;
-                row["Victim"] = p.IsVictim;
-                row["SPID"] = (object)p.Spid ?? DBNull.Value;
-                row["Ecid"] = (object)p.Ecid ?? DBNull.Value;
-                row["Status"] = (object)p.Status ?? DBNull.Value;
-                row["Login"] = (object)p.LoginName ?? DBNull.Value;
-                row["Host"] = (object)p.HostName ?? DBNull.Value;
-                row["Application"] = (object)p.ClientApp ?? DBNull.Value;
-                row["Database"] = (object)p.CurrentDatabaseName ?? DBNull.Value;
-                row["Isolation Level"] = (object)p.IsolationLevel ?? DBNull.Value;
-                row["Lock Mode"] = (object)p.LockMode ?? DBNull.Value;
-                row["Wait Resource"] = (object)p.WaitResource ?? DBNull.Value;
-                row["Wait (ms)"] = p.WaitTime is { } w ? (long)w.TotalMilliseconds : (object)DBNull.Value;
-                row["Tran Count"] = (object)p.TransactionCount ?? DBNull.Value;
-                row["Log Used"] = (object)p.LogUsed ?? DBNull.Value;
-                row["Transaction"] = (object)p.TransactionName ?? DBNull.Value;
-                row["Statement"] = (object)p.PrimaryStatement ?? DBNull.Value;
-
-                var frame = p.PrimaryFrame;
-
-                // A module's own database beats the process's current database: an EXEC across databases
-                // leaves currentdbname on the caller, but Query Store lives with the module.
-                var database = frame?.ModuleDatabaseName ?? p.CurrentDatabaseName;
-
-                row[SqlHandleColumn] = (object)frame?.SqlHandle ?? DBNull.Value;
-                row[StatementStartColumn] = frame?.StatementStart ?? 0;
-                row[ModuleObjectColumn] = (object)frame?.ModuleObjectName ?? DBNull.Value;
-                row[PlanDatabaseColumn] = (object)database ?? DBNull.Value;
-                row[PlansColumn] = canLookup && !string.IsNullOrWhiteSpace(frame?.SqlHandle)
-                    ? PlansText
-                    : string.Empty;
-
-                // Only a real module goes in the Procedure column: it is a Query Store link, and the
-                // "adhoc" / "unknown" placeholders have nothing to look up.  That the statement was ad-hoc
-                // is already clear from the statement text.
-                row[ProcedureColumn] =
-                    frame is { IsModule: true } ? frame.ProcedureName : (object)DBNull.Value;
-
-                table.Rows.Add(row);
-            }
-
-            return table;
-        }
-
-        private static DataTable BuildResourceTable(DeadlockGraph graph)
-        {
-            var table = new DataTable();
-            table.Columns.Add("Type", typeof(string));
-
-            // The database gets its own column rather than sitting in front of every object name,
-            // where a long one leaves the table name off the end of the visible width.
-            table.Columns.Add("Database", typeof(string));
-            table.Columns.Add("Object", typeof(string));
-            table.Columns.Add("Index", typeof(string));
-            table.Columns.Add("Mode", typeof(string));
-
-            // A parallel query deadlocking over one table gives every row the same type, object,
-            // index, database and hobt id - the page is the only column that tells them apart, and
-            // the lock id is what matches a row back to the raw XML.
-            table.Columns.Add("Page", typeof(string));
-            table.Columns.Add("Database ID", typeof(int));
-            table.Columns.Add("Page ID", typeof(long));
-            table.Columns.Add("HoBt ID", typeof(long));
-
-            // Next to the hobt id because the pair is read together: they match on an ordinary table,
-            // and differ where the lock is on a partition or a separate allocation unit - which is
-            // the case where the graph is confusing without it.
-            table.Columns.Add("Associated Object ID", typeof(long));
-            table.Columns.Add("Lock ID", typeof(string));
-            table.Columns.Add("Owners", typeof(string));
-            table.Columns.Add("Waiters", typeof(string));
-            table.Columns.Add(ResourceIndexColumn, typeof(int));
-
-            for (var i = 0; i < graph.Resources.Count; i++)
-            {
-                var r = graph.Resources[i];
-                var row = table.NewRow();
-                row[ResourceIndexColumn] = i;
-                row["Type"] = r.TypeName;
-                row["Database"] = (object)r.DatabaseName ?? DBNull.Value;
-                row["Object"] = (object)r.SchemaQualifiedName ?? DBNull.Value;
-                row["Index"] = (object)r.IndexName ?? DBNull.Value;
-                row["Mode"] = (object)r.Mode ?? DBNull.Value;
-                row["Page"] = (object)r.PageKey ?? DBNull.Value;
-                row["Database ID"] = (object)r.DatabaseId ?? DBNull.Value;
-                row["Page ID"] = (object)r.PageId ?? DBNull.Value;
-                row["HoBt ID"] = (object)r.HobtId ?? DBNull.Value;
-                row["Associated Object ID"] = (object)r.AssociatedObjectId ?? DBNull.Value;
-                row["Lock ID"] = (object)r.Id ?? DBNull.Value;
-                row["Owners"] = Participants(r.Owners);
-                row["Waiters"] = Participants(r.Waiters);
-                table.Rows.Add(row);
-            }
-
-            return table;
-        }
-
-        /// <summary>
-        /// An unresolved process id means the process is missing from the process-list, which happens
-        /// with a truncated capture.  Showing the raw id beats showing a blank.
-        /// </summary>
-        private static string Participants(IReadOnlyList<DeadlockResourceParticipant> participants) =>
-            string.Join(", ", participants.Select(p =>
-            {
-                var name = p.Process?.DisplayName ?? p.ProcessId;
-                return string.IsNullOrWhiteSpace(p.Mode) ? name : $"{name} ({p.Mode})";
-            }));
 
         /// <summary>
         /// Turns the two action columns into link columns and hides the columns that only carry data for

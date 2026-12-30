@@ -190,8 +190,8 @@ namespace DBADashGUI.QueryPlans
 
         // The status bar's sliders - see BuildStatusBar - and the labels saying where each one is.
         private readonly TrackBar _zoomSlider = NewSlider(120, ZoomSliderSteps);
-        private readonly TrackBar _widthSlider = NewSlider(90, OperatorWidths.Length - 1);
-        private readonly TrackBar _spacingSlider = NewSlider(70, ColumnSpacings.Length - 1);
+        private readonly TrackBar _widthSlider = NewSlider(90, PlanLayoutChoices.OperatorWidths.Length - 1);
+        private readonly TrackBar _spacingSlider = NewSlider(70, PlanLayoutChoices.ColumnSpacings.Length - 1);
 
         private readonly ToolStripStatusLabel _zoomLabel = new() { AutoSize = false, Width = 40, TextAlign = ContentAlignment.MiddleLeft };
         private readonly ToolStripStatusLabel _widthLabel = new() { AutoSize = false, Width = 90, TextAlign = ContentAlignment.MiddleLeft };
@@ -919,40 +919,6 @@ namespace DBADashGUI.QueryPlans
                 : OperatorTimeMode.Own;
 
         /// <summary>
-        /// The operator widths on offer, narrowest first, as the menu's wording and the short name the
-        /// slider shows.  One list so the menu and the slider cannot drift apart, and in the order the
-        /// slider runs.
-        /// </summary>
-        private static readonly (PlanNodeWidth Width, string Text, string Short, string Tip)[] OperatorWidths =
-        [
-            (PlanNodeWidth.Stacked, "Stacked (Icon Above Text)", "Stacked",
-                "The narrowest: the icon above the operator's name, as SSMS draws it, with long names and figures wrapping onto more lines.  Operators are taller but take far less width."),
-            (PlanNodeWidth.SuperCompact, "Super Compact", "Super Compact",
-                "As narrow as an operator can usefully be: its icon and the start of its name.  For seeing the shape of a very deep plan; hover an operator for the rest."),
-            (PlanNodeWidth.Compact, "Compact", "Compact",
-                "Narrow operators, so a deep plan fits the window.  Long names are cut short sooner."),
-            (PlanNodeWidth.Normal, "Normal", "Normal",
-                "Wide enough for most operator and object names."),
-            (PlanNodeWidth.Wide, "Wide", "Wide",
-                "Room for longer object and index names."),
-            (PlanNodeWidth.Widest, "Widest", "Widest",
-                "Wide enough that names are rarely cut short, at the cost of a much wider plan.")
-        ];
-
-        /// <summary>The column spacings on offer, tightest first - see <see cref="OperatorWidths"/>.</summary>
-        private static readonly (PlanColumnSpacing Spacing, string Text, string Tip)[] ColumnSpacings =
-        [
-            (PlanColumnSpacing.Tight, "Tight",
-                "Just room for the arrows, so a deep plan fits.  Row counts may crowd the arrows' corners."),
-            (PlanColumnSpacing.Normal, "Normal",
-                "Room for a row count and the corner of a thick arrow."),
-            (PlanColumnSpacing.Wide, "Wide",
-                "More room, so the arrows and their row counts stand apart."),
-            (PlanColumnSpacing.Widest, "Widest",
-                "Plenty of room between columns, for reading the arrows rather than fitting the plan.")
-        ];
-
-        /// <summary>
         /// How wide the operators are drawn: narrow so a deep plan fits, or wide so long object and
         /// index names are not cut short - and whether a column's operators share one width.  Both
         /// lay the plan out again, keeping the selection, and are remembered for next time.
@@ -961,7 +927,7 @@ namespace DBADashGUI.QueryPlans
         {
             _operatorWidthMenu.ToolTipText = "How wide the operators in the plan are drawn.";
 
-            foreach (var (width, text, _, tip) in OperatorWidths) AddOperatorWidthOption(width, text, tip);
+            foreach (var (width, text, _, tip) in PlanLayoutChoices.OperatorWidths) AddOperatorWidthOption(width, text, tip);
 
             _operatorWidthMenu.DropDownItems.Add(new ToolStripSeparator());
 
@@ -1023,10 +989,10 @@ namespace DBADashGUI.QueryPlans
                 item.Checked = (PlanNodeWidth)item.Tag == width;
             }
 
-            var position = Array.FindIndex(OperatorWidths, w => w.Width == width);
+            var position = Array.FindIndex(PlanLayoutChoices.OperatorWidths, w => w.Width == width);
             if (position < 0) return;
 
-            _widthLabel.Text = OperatorWidths[position].Short;
+            _widthLabel.Text = PlanLayoutChoices.OperatorWidths[position].Short;
             SetSlider(_widthSlider, position);
         }
 
@@ -1059,7 +1025,7 @@ namespace DBADashGUI.QueryPlans
         {
             _columnSpacingMenu.ToolTipText = "How much room is left between the columns of operators.";
 
-            foreach (var (spacing, text, tip) in ColumnSpacings) AddColumnSpacingOption(spacing, text, tip);
+            foreach (var (spacing, text, tip) in PlanLayoutChoices.ColumnSpacings) AddColumnSpacingOption(spacing, text, tip);
 
             ShowCurrentColumnSpacing();
             return _columnSpacingMenu;
@@ -1088,14 +1054,14 @@ namespace DBADashGUI.QueryPlans
                 item.Checked = (PlanColumnSpacing)item.Tag! == spacing;
             }
 
-            var position = Array.FindIndex(ColumnSpacings, s => s.Spacing == spacing);
+            var position = Array.FindIndex(PlanLayoutChoices.ColumnSpacings, s => s.Spacing == spacing);
             if (position < 0) return;
 
-            _spacingLabel.Text = ColumnSpacings[position].Text;
+            _spacingLabel.Text = PlanLayoutChoices.ColumnSpacings[position].Text;
             SetSlider(_spacingSlider, position);
         }
 
-        /// <summary>The plan shapes on offer - see <see cref="OperatorWidths"/>.</summary>
+        /// <summary>The plan shapes on offer - see <see cref="PlanLayoutChoices.OperatorWidths"/>.</summary>
         private static readonly (PlanVerticalLayout Layout, string Text, string Tip)[] VerticalLayouts =
         [
             (PlanVerticalLayout.Centred, "Centred on Inputs",
@@ -1444,7 +1410,7 @@ namespace DBADashGUI.QueryPlans
             {
                 if (_updatingSliders) return;
 
-                var width = OperatorWidths[_widthSlider.Value].Width;
+                var width = PlanLayoutChoices.OperatorWidths[_widthSlider.Value].Width;
                 _graphControl.NodeWidth = width;
                 ShowCurrentOperatorWidth();
                 SaveSetting(() => ViewerSettings.QueryPlanNodeWidth = width.ToString());
@@ -1454,7 +1420,7 @@ namespace DBADashGUI.QueryPlans
             {
                 if (_updatingSliders) return;
 
-                var spacing = ColumnSpacings[_spacingSlider.Value].Spacing;
+                var spacing = PlanLayoutChoices.ColumnSpacings[_spacingSlider.Value].Spacing;
                 _graphControl.ColumnSpacing = spacing;
                 ShowCurrentColumnSpacing();
                 SaveSetting(() => ViewerSettings.QueryPlanColumnSpacing = spacing.ToString());
@@ -1669,43 +1635,10 @@ namespace DBADashGUI.QueryPlans
             // does not: showing the tab a new capture clears the conversation the reader has open.
             if (retargetAi) _ai?.Show(_plan, statement, _fileName);
 
-            SetSummary(Summarise(statement, _graphControl.PlanLayout));
+            SetSummary(PlanGrids.Summarise(statement, _graphControl.PlanLayout.Nodes.Count - 1));
 
             RunFind();
             this.ApplyTheme();
-        }
-
-        /// <summary>
-        /// What the status bar says about the statement: the shape of the plan, and the two or three
-        /// figures that say whether it is worth looking at.
-        /// </summary>
-        private static string Summarise(PlanStatement statement, PlanLayout layout)
-        {
-            var parts = new List<string>();
-
-            var operators = layout.Nodes.Count - 1;
-            parts.Add(operators.ToString(CultureInfo.InvariantCulture) +
-                      (operators == 1 ? " operator" : " operators"));
-
-            parts.Add(statement.IsActualPlan ? "actual plan" : "estimated plan");
-            parts.Add("cost " + statement.StatementSubTreeCost.ToString("0.###", CultureInfo.InvariantCulture));
-
-            if (statement.DegreeOfParallelism is > 1)
-            {
-                parts.Add("DOP " + statement.DegreeOfParallelism.Value.ToString(CultureInfo.InvariantCulture));
-            }
-
-            if (statement.QueryTimeStats?.ElapsedMs is { } elapsed)
-            {
-                parts.Add(elapsed.ToString("N0", CultureInfo.InvariantCulture) + " ms elapsed");
-            }
-
-            if (statement.MemoryGrant?.GrantedMemoryKb is { } granted)
-            {
-                parts.Add("grant " + granted.ToString("N0", CultureInfo.InvariantCulture) + " KB");
-            }
-
-            return string.Join("  ·  ", parts);
         }
 
         // ---------------------------------------------------------------- the metric picker
@@ -2052,44 +1985,10 @@ namespace DBADashGUI.QueryPlans
                 PlanWarningSource + ": a warning SQL Server put in the plan, as SSMS shows it.\n" +
                 AnalysisSource + ": DBA Dash's own reading of the plan - something it records but SQL Server doesn't raise as a warning.";
 
-            // The plan's warnings and DBA Dash's own findings in one list, so a reader who has seen a
-            // card in the overview finds it here too - with the source saying which is which, as
-            // SSMS will only ever show the first kind.  All in one order, worst first, so an analysis
-            // finding that matters more than a plan warning isn't pushed below it.
-            var rows = new List<(PlanWarningSeverity Severity, bool IsAnalysis, string Operator, string Title, string Detail, int? NodeId)>();
-
-            foreach (var warning in statement.Warnings)
-            {
-                // A conversion showplan reported against the statement happens in one operator, and
-                // the reader wants that one - so the row names it and double clicking goes there, the
-                // same as a warning the plan put on an operator itself.
-                rows.Add((warning.Severity, false,
-                    warning.Operators.Count == 0 ? "Plan" : warning.OperatorsDescription,
-                    warning.Title,
-                    warning.Detail,
-                    warning.Operators.Count == 0 ? null : warning.Operators[0].NodeId));
-            }
-
-            foreach (var op in statement.Operators)
-            {
-                foreach (var warning in op.Warnings)
-                {
-                    rows.Add((warning.Severity, false, op.ToString(), warning.Title, warning.Detail, op.NodeId));
-                }
-            }
-
-            // Missing indexes are left to their own tab, which has the columns and scripts for them.
-            foreach (var insight in PlanInsights.AnalysisFor(statement))
-            {
-                rows.Add((insight.Severity, true,
-                    insight.Operators.Count == 0 ? "Plan" : string.Join(", ", insight.Operators.Select(op => op.ToString())),
-                    insight.Title,
-                    insight.Text,
-                    insight.Operator?.NodeId));
-            }
-
-            // Stable, so plan level warnings still come before the operators' own within a severity.
-            foreach (var row in rows.OrderByDescending(r => r.Severity))
+            // The plan's warnings and DBA Dash's own findings in one list, with the source saying which
+            // is which, as SSMS will only ever show the first kind.
+            var rows = PlanGrids.Insights(statement);
+            foreach (var row in rows)
             {
                 AddInsightRow(row.Severity, row.IsAnalysis, row.Operator, row.Title, row.Detail, row.NodeId);
             }

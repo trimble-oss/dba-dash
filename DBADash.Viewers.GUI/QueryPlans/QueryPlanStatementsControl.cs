@@ -30,19 +30,19 @@ namespace DBADashGUI.QueryPlans
         /// </summary>
         private const int MaxTextLines = 4;
 
-        private const string OrdinalColumn = "Ordinal";
-        private const string StatementColumn = "Statement";
-        private const string CostPercentColumn = "CostPercent";
-        private const string ElapsedColumn = "Elapsed";
-        private const string WarningsColumn = "Warnings";
-        private const string EstimateErrorColumn = "EstimateError";
-        private const string EstimatedRowsColumn = "EstimatedRows";
-        private const string ActualRowsColumn = "ActualRows";
+        private const string OrdinalColumn = PlanStatementGrid.Ordinal;
+        private const string StatementColumn = PlanStatementGrid.Statement;
+        private const string CostPercentColumn = PlanStatementGrid.CostPercent;
+        private const string ElapsedColumn = PlanStatementGrid.Elapsed;
+        private const string WarningsColumn = PlanStatementGrid.Warnings;
+        private const string EstimateErrorColumn = PlanStatementGrid.EstimateError;
+        private const string EstimatedRowsColumn = PlanStatementGrid.EstimatedRows;
+        private const string ActualRowsColumn = PlanStatementGrid.ActualRows;
 
         // Hidden: the bar lengths, carried on the row so they survive sorting.
-        private const string CostShareColumn = "CostShare";
-        private const string ElapsedShareColumn = "ElapsedShare";
-        private const string CriticalColumn = "Critical";
+        private const string CostShareColumn = PlanStatementGrid.CostShare;
+        private const string ElapsedShareColumn = PlanStatementGrid.ElapsedShare;
+        private const string CriticalColumn = PlanStatementGrid.Critical;
 
         private readonly DBADashDataGridView _grid = new()
         {
@@ -129,7 +129,7 @@ namespace DBADashGUI.QueryPlans
             try
             {
                 BuildScales(summaries);
-                _grid.DataSource = BuildTable(summaries);
+                _grid.DataSource = PlanStatementGrid.Build(summaries);
                 HideEmptyColumns(summaries);
                 FitHeaderWidths();
             }
@@ -206,8 +206,8 @@ namespace DBADashGUI.QueryPlans
 
         private void AddColumns()
         {
-            AddColumn(OrdinalColumn, "#", 40, "N0");
-            AddColumn("Type", "Type", 135, null, DataGridViewContentAlignment.TopLeft);
+            AddColumn(OrdinalColumn, 40);
+            AddColumn("Type", 135, DataGridViewContentAlignment.TopLeft);
 
             _grid.Columns.Add(new DataGridViewTextBoxColumn
             {
@@ -225,19 +225,19 @@ namespace DBADashGUI.QueryPlans
                 }
             });
 
-            AddColumn(CostPercentColumn, "Cost %", 80, "0.0");
-            AddColumn("EstimatedCost", "Est. Cost", 85, "#,##0.###");
-            AddColumn(EstimatedRowsColumn, "Est. Rows", 90, "N0");
-            AddColumn(ActualRowsColumn, "Actual Rows", 95, "N0");
-            AddColumn(ElapsedColumn, "Elapsed (ms)", 100, "N0");
-            AddColumn("Cpu", "CPU (ms)", 85, "N0");
-            AddColumn(EstimateErrorColumn, "Worst Estimate", 110, null);
-            AddColumn("Granted", "Grant (KB)", 90, "N0");
-            AddColumn("Used", "Used (KB)", 85, "N0");
-            AddColumn("Dop", "DOP", 50, "N0");
-            AddColumn(WarningsColumn, "Warnings", 80, "N0");
-            AddColumn("MissingIndexes", "Missing Indexes", 115, "N0");
-            AddColumn("Operators", "Operators", 80, "N0");
+            AddColumn(CostPercentColumn, 80);
+            AddColumn("EstimatedCost", 85);
+            AddColumn(EstimatedRowsColumn, 90);
+            AddColumn(ActualRowsColumn, 95);
+            AddColumn(ElapsedColumn, 100);
+            AddColumn("Cpu", 85);
+            AddColumn(EstimateErrorColumn, 110);
+            AddColumn("Granted", 90);
+            AddColumn("Used", 85);
+            AddColumn("Dop", 50);
+            AddColumn(WarningsColumn, 80);
+            AddColumn("MissingIndexes", 115);
+            AddColumn("Operators", 80);
 
             foreach (var hidden in new[] { CostShareColumn, ElapsedShareColumn, CriticalColumn })
             {
@@ -252,21 +252,20 @@ namespace DBADashGUI.QueryPlans
 
         private void AddColumn(
             string name,
-            string header,
             int width,
-            string format,
             DataGridViewContentAlignment alignment = DataGridViewContentAlignment.TopRight)
         {
+            var column = PlanStatementGrid.Columns.First(c => c.Name == name);
             _grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 Name = name,
                 DataPropertyName = name,
-                HeaderText = header,
+                HeaderText = column.Header,
                 Width = width,
 
                 // Sorted by this control rather than by the grid - see Grid_ColumnHeaderMouseClick.
                 SortMode = DataGridViewColumnSortMode.Programmatic,
-                DefaultCellStyle = new DataGridViewCellStyle { Format = format, Alignment = alignment }
+                DefaultCellStyle = new DataGridViewCellStyle { Format = column.Format, Alignment = alignment }
             });
         }
 
@@ -276,80 +275,9 @@ namespace DBADashGUI.QueryPlans
         /// </summary>
         private void HideEmptyColumns(IReadOnlyList<PlanStatementSummary> summaries)
         {
-            var actual = summaries.Any(s => s.IsActual);
-
-            _grid.Columns[ActualRowsColumn]!.Visible = actual;
-            _grid.Columns[ElapsedColumn]!.Visible = summaries.Any(s => s.ElapsedMs is not null);
-            _grid.Columns["Cpu"]!.Visible = summaries.Any(s => s.CpuMs is not null);
-            _grid.Columns[EstimateErrorColumn]!.Visible = summaries.Any(s => s.WorstEstimateError is not null);
-            _grid.Columns["Granted"]!.Visible = summaries.Any(s => s.GrantedMemoryKb is > 0);
-            _grid.Columns["Used"]!.Visible = summaries.Any(s => s.UsedMemoryKb is not null);
-            _grid.Columns["Dop"]!.Visible = summaries.Any(s => s.DegreeOfParallelism is > 1);
+            var empty = PlanStatementGrid.EmptyColumns(summaries);
+            foreach (var column in PlanStatementGrid.Columns) _grid.Columns[column.Name]!.Visible = !empty.Contains(column.Name);
         }
-
-        /// <summary>
-        /// The rows, as a table rather than a bound list of summaries: a DataTable sorts on any
-        /// column without further work, and nullable figures come through as blanks rather than
-        /// zeroes - an estimated plan's elapsed time is unknown, not nothing.
-        /// </summary>
-        private static DataTable BuildTable(IReadOnlyList<PlanStatementSummary> summaries)
-        {
-            var table = new DataTable();
-            table.Columns.Add(OrdinalColumn, typeof(int));
-            table.Columns.Add("Type", typeof(string));
-            table.Columns.Add(StatementColumn, typeof(string));
-            table.Columns.Add(CostPercentColumn, typeof(double));
-            table.Columns.Add("EstimatedCost", typeof(double));
-            table.Columns.Add(EstimatedRowsColumn, typeof(double));
-            table.Columns.Add(ActualRowsColumn, typeof(long));
-            table.Columns.Add(ElapsedColumn, typeof(long));
-            table.Columns.Add("Cpu", typeof(long));
-            table.Columns.Add(EstimateErrorColumn, typeof(double));
-            table.Columns.Add("Granted", typeof(long));
-            table.Columns.Add("Used", typeof(long));
-            table.Columns.Add("Dop", typeof(int));
-            table.Columns.Add(WarningsColumn, typeof(int));
-            table.Columns.Add("MissingIndexes", typeof(int));
-            table.Columns.Add("Operators", typeof(int));
-            table.Columns.Add(CostShareColumn, typeof(double));
-            table.Columns.Add(ElapsedShareColumn, typeof(double));
-            table.Columns.Add(CriticalColumn, typeof(bool));
-
-            foreach (var summary in summaries)
-            {
-                var statement = summary.Statement;
-
-                // Indented by nesting, so a statement inside a conditional branch reads as being
-                // inside it rather than as another statement of the batch.
-                var type = new string(' ', statement.NestingLevel * 3) +
-                           (string.IsNullOrWhiteSpace(statement.StatementType) ? "Statement" : statement.StatementType);
-
-                table.Rows.Add(
-                    summary.Ordinal,
-                    type,
-                    summary.Text,
-                    summary.CostShare * 100,
-                    summary.EstimatedCost,
-                    Value(summary.EstimatedRows),
-                    Value(summary.ActualRows),
-                    Value(summary.ElapsedMs),
-                    Value(summary.CpuMs),
-                    Value(summary.WorstEstimateError),
-                    Value(summary.GrantedMemoryKb),
-                    Value(summary.UsedMemoryKb),
-                    Value(summary.DegreeOfParallelism),
-                    summary.WarningCount,
-                    summary.MissingIndexCount,
-                    summary.OperatorCount,
-                    summary.CostShare,
-                    summary.ElapsedShare,
-                    summary.HasCriticalWarning);
-            }
-
-            return table;
-        }
-
-        private static object Value<T>(T? value) where T : struct => value is { } v ? v : DBNull.Value;
 
         // ---------------------------------------------------------------- selection
 

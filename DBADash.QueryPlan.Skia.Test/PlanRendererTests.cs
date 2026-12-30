@@ -10,6 +10,50 @@ namespace DBADash.QueryPlan.Skia.Test
     [TestClass]
     public class PlanRendererTests
     {
+        /// <summary>An SVG canvas needs the icons recoloured first, and they are to look the same as when they are recoloured as they are drawn.</summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void IconsRecolouredFirstLookTheSame(bool dark)
+        {
+            using var fixture = new RenderFixture();
+
+            SKBitmap Draw(bool first)
+            {
+                using var renderer = new PlanRenderer(fixture.Fonts, dark ? PlanPalette.Dark() : PlanPalette.Light()) { RecolourIconsFirst = first };
+                var bitmap = new SKBitmap(1200, 800);
+                using var canvas = new SKCanvas(bitmap);
+                renderer.Render(canvas, fixture.Controller);
+                return bitmap;
+            }
+
+            using var usual = Draw(false);
+            using var recoloured = Draw(true);
+            var different = usual.Pixels.Zip(recoloured.Pixels).Count(p => System.Math.Abs(p.First.Red - p.Second.Red) + System.Math.Abs(p.First.Green - p.Second.Green) + System.Math.Abs(p.First.Blue - p.Second.Blue) > 60);
+
+            Assert.IsTrue(different < 30, different + " pixels differ"); // Where edges are blended
+        }
+
+        /// <summary>What the web app shows</summary>
+        [TestMethod]
+        public void SvgHasTheIcons()
+        {
+            using var fixture = new RenderFixture();
+
+            int Paths(bool first)
+            {
+                using var stream = new System.IO.MemoryStream();
+                using (var canvas = SKSvgCanvas.Create(SKRect.Create(1200, 800), stream))
+                {
+                    fixture.Renderer.RecolourIconsFirst = first;
+                    fixture.Renderer.Render(canvas, fixture.Controller);
+                }
+                return System.Text.Encoding.UTF8.GetString(stream.ToArray()).Split("<path").Length;
+            }
+
+            Assert.IsTrue(Paths(true) > Paths(false));
+        }
+
         [TestMethod]
         public void Render_DrawsThePlan()
         {

@@ -255,10 +255,6 @@ namespace DBADashGUI.Charts
             // Sort slices descending by value for consistent display
             slices = slices.OrderByDescending(s => s.value).ToList();
 
-            // Validate the user-supplied numeric format once so an invalid format string
-            // doesn't throw inside the label/tooltip formatter delegates at render time.
-            var valueFormat = SafeNumericFormat(config.DataLabelsValueFormat);
-
             // Convert to ISeries list. Don't attempt to compute pixel sizes yet - chart size is needed.
             return slices.Select(s => (ISeries)new PieSeries<ObservableValue>
             {
@@ -270,7 +266,7 @@ namespace DBADashGUI.Charts
                 DataLabelsPosition = LiveChartsCore.Measure.PolarLabelsPosition.Middle,
                 DataLabelsFormatter = config.DataLabelMode == PieLabelMode.None ? null : point =>
                 {
-                    var val = $"{(point.Model?.Value ?? 0).ToString(valueFormat)}{config.DataLabelsValueSuffix}";
+                    var val = FormatPieValue(point.Model?.Value ?? 0, config);
                     var pct = $"{point.StackedValue?.Share:P1}";
                     return config.DataLabelMode switch
                     {
@@ -281,7 +277,7 @@ namespace DBADashGUI.Charts
                 },
                 ToolTipLabelFormatter = point =>
                 {
-                    var val = $"{(point.Model?.Value ?? 0).ToString(valueFormat)}{config.DataLabelsValueSuffix}";
+                    var val = FormatPieValue(point.Model?.Value ?? 0, config);
                     var pct = $"{point.StackedValue?.Share:P1}";
                     return config.DataLabelMode switch
                     {
@@ -292,6 +288,9 @@ namespace DBADashGUI.Charts
                 },
             }).ToList();
         }
+
+        /// <summary>The size of a slice as the chart's labels and tooltips have it</summary>
+        public static string FormatPieValue(double value, PieChartConfiguration config) => $"{value.ToString(SafeNumericFormat(config.DataLabelsValueFormat))}{config.DataLabelsValueSuffix}";
 
         /// <summary>Makes a pie a donut with a hole of the fraction (0 to 1) of its radius, for a chart of the size in pixels</summary>
         public static void SetInnerRadius(IEnumerable<ISeries> series, double innerFraction, int width, int height)
