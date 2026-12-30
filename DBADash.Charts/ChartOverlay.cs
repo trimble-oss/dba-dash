@@ -72,6 +72,12 @@ namespace DBADashGUI.Charts
         public double GeometrySize { get; init; } = ChartConfiguration.DefaultGeometrySize;
 
         /// <summary>
+        /// Each pair of points is the start and end of a flat line, so there is a value at every point of the chart's own.  A chart drawn as an
+        /// image gives it in the tooltips of those, and has none for the ends of the lines.
+        /// </summary>
+        public bool IsSteps { get; init; }
+
+        /// <summary>
         /// Throws <see cref="InvalidOperationException"/> where the overlay can't be drawn on any chart.
         /// Whether it fits a particular chart and table is checked when it's drawn.
         /// </summary>

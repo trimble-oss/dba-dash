@@ -13,7 +13,7 @@ namespace DBADash.PerformanceInsights
         Critical = 2
     }
 
-    /// <summary>What a link in a card does: open a tab for the instance, or zoom the date range</summary>
+    /// <summary>What a link in a card does: open a tab for the instance, zoom the date range, open a session, filter a snapshot, or say more</summary>
     public sealed class InsightLink
     {
         /// <summary>The link's key - the card's text has it as [text](action:key)</summary>
@@ -22,6 +22,13 @@ namespace DBADash.PerformanceInsights
         public string Tab { get; init; }
         public DateTime? ZoomFromUtc { get; init; }
         public DateTime? ZoomToUtc { get; init; }
+        /// <summary>A session in the same running queries snapshot</summary>
+        public int? SessionID { get; init; }
+        /// <summary>A DataView row filter for the running queries snapshot, and what to call the rows it leaves</summary>
+        public string Filter { get; init; }
+        public string FilterDescription { get; init; }
+        /// <summary>For a footnote: what it says</summary>
+        public string Tooltip { get; init; }
     }
 
     public sealed class PerformanceInsightItem

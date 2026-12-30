@@ -1,4 +1,5 @@
-﻿using System;
+﻿using DBADash.PerformanceInsights;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Windows.Forms;
@@ -25,6 +26,7 @@ namespace DBADashGUI
         public static int BuildReferenceUpdateExclusionPeriod;
         public static double IdleWarningThresholdForSleepingSessionWithOpenTran;
         public static double IdleCriticalThresholdForSleepingSessionWithOpenTran;
+        public static IdleTransactionThresholds IdleTransactionThresholds => new(IdleWarningThresholdForSleepingSessionWithOpenTran, IdleCriticalThresholdForSleepingSessionWithOpenTran);
         public static int CellToolTipMaxLength;
         public static int CPUCriticalThreshold;
         public static int CPUWarningThreshold;

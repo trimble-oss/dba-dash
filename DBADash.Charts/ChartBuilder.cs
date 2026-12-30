@@ -617,7 +617,7 @@ namespace DBADashGUI.Charts
         public static bool IsOverlaySeries(ISeries series) => GetOverlay(series) != null;
 
         /// <summary>The overlay that a series was drawn from, or null if it's one of the chart's own</summary>
-        internal static ChartOverlay GetOverlay(ISeries series) => series != null && OverlaySeries.TryGetValue(series, out var overlay) ? overlay : null;
+        public static ChartOverlay GetOverlay(ISeries series) => series != null && OverlaySeries.TryGetValue(series, out var overlay) ? overlay : null;
 
         /// <summary>
         /// The series for each overlay that can be drawn on the chart.  An overlay that doesn't fit - a missing

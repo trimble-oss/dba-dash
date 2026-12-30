@@ -4,7 +4,6 @@ using DBADashGUI.Charts;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -79,54 +78,6 @@ namespace DBADashGUI.Performance
             return task;
         }
 
-        /// <summary>
-        /// A dashed "baseline" line for a chart: for each hour of the date range, the median of <paramref name="value"/> for that hour in the
-        /// baseline weeks, or its value on the day picked.  Drawn flat across each hour, as the figure is for the hour.  Null when there's no baseline to draw.
-        /// </summary>
-        public static ChartOverlayData BaselineOverlay(PerformanceData data, int instanceId, BaselineWindow w, Func<PerformanceHour, double?> value)
-        {
-            var window = w.Window;
-            var instance = data?.Instances.FirstOrDefault(i => i.InstanceID == instanceId);
-            if (instance == null || data.BaselineWeeks == 0) return null;
-            var counted = instance.Hours.Where(h => data.IsIncluded(h.Period, h.HourOffset)).ToList();
-            // Too little history to call anything a baseline - as the insight cards
-            if (w.Source.Day == null && counted.Where(h => h.Period > 0).Select(h => h.Period).Distinct().Count() < PerformanceInsightBuilder.MinBaselineWeeks) return null;
-            var baseline = PerformanceAnalyzer.BaselineByHour(counted, data.BaselineWeeks, value);
-            if (baseline.Count == 0) return null;
-
-            var table = new DataTable();
-            table.Columns.Add("Time", typeof(DateTime));
-            table.Columns.Add("Baseline", typeof(double));
-            foreach (var (hour, v) in baseline)
-            {
-                if (!data.IsIncluded(0, hour)) continue;
-                var start = data.WindowStartUtc.AddHours(hour);
-                var end = start.AddHours(1);
-                // Only the part of the hour the chart shows
-                if (start < window.FromUtc) start = window.FromUtc;
-                if (end > window.ToUtc) end = window.ToUtc;
-                if (end <= start) continue;
-                table.Rows.Add(start.ToAppTimeZone(), v);
-                table.Rows.Add(end.ToAppTimeZone(), v);
-            }
-            if (table.Rows.Count == 0) return null;
-
-            var overlay = new ChartOverlay
-            {
-                XColumn = "Time",
-                MetricColumns = new[] { "Baseline" },
-                ChartType = ChartTypes.Line,
-                LineSmoothness = 0,
-                GeometrySize = 0,
-                SeriesNames = new Dictionary<string, string> { { "Baseline", $"Baseline ({w.Source.DescribeBaseline(data.BaselineWeeks, DateHelper.AppTimeZone, (window.StartUtc, window.EndUtc))})" } },
-                SeriesStyles = new Dictionary<string, ChartSeriesStyle>
-                {
-                    { "Baseline", ChartSeriesStyle.FromColor(DashColors.Gray4) with { StrokeThickness = 2, Dashed = true } }
-                }
-            };
-            return new ChartOverlayData(overlay, table);
-        }
-
         private static bool showBaseline = Properties.Settings.Default.ShowBaseline;
 
         /// <summary>
@@ -183,7 +134,7 @@ namespace DBADashGUI.Performance
             try
             {
                 var data = await GetAsync(instanceId, w, detail: false);
-                return BaselineOverlay(data, instanceId, w, value);
+                return PerformanceBaseline.GetOverlay(data, instanceId, w.Window, w.Source, DateHelper.AppTimeZone, new BaselineMeasure(value));
             }
             catch (Exception ex)
             {
@@ -235,7 +186,7 @@ namespace DBADashGUI.Performance
                 HasTimeFilter = w.IncludedHours != null,
                 Errors = errors
             });
-            return items.Select(i => ToInsight(i, instanceId)).ToList();
+            return items.Select(i => Insight.From(i, link => Open(link, instanceId))).ToList();
         }
 
         private static async Task<T> Read<T>(Task<T> task, string what, List<string> errors) where T : class
@@ -255,28 +206,17 @@ namespace DBADashGUI.Performance
             }
         }
 
-        private static Insight ToInsight(PerformanceInsightItem item, int instanceId)
+        private static void Open(InsightLink link, int instanceId)
         {
-            var severity = item.Level switch
+            if (link.ZoomFromUtc is { } from && link.ZoomToUtc is { } to)
             {
-                InsightLevel.Critical => InsightSeverity.Critical,
-                InsightLevel.Warning => InsightSeverity.Warning,
-                _ => InsightSeverity.Info
-            };
-            var actions = new Dictionary<string, Action>();
-            foreach (var link in item.Links)
-            {
-                if (link.ZoomFromUtc is { } from && link.ZoomToUtc is { } to)
-                {
-                    actions[link.Key] = () => Main.MainFormInstance?.SetDateRangeUtc(from, to);
-                }
-                else if (Enum.TryParse<Tabs>(link.Tab, out var tab))
-                {
-                    actions[link.Key] = () => Main.MainFormInstance?.Instance_Selected(Main.MainFormInstance,
-                        new Main.InstanceSelectedEventArgs { InstanceID = instanceId, Tab = tab, SearchFromRoot = true });
-                }
+                Main.MainFormInstance?.SetDateRangeUtc(from, to);
             }
-            return new Insight(severity, item.Text, actions) { IsSummary = item.IsSummary };
+            else if (Enum.TryParse<Tabs>(link.Tab, out var tab))
+            {
+                Main.MainFormInstance?.Instance_Selected(Main.MainFormInstance,
+                    new Main.InstanceSelectedEventArgs { InstanceID = instanceId, Tab = tab, SearchFromRoot = true });
+            }
         }
     }
 

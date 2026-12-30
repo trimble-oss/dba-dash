@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Threading;
 
 namespace DBADash.DailyReport
 {
@@ -258,6 +259,17 @@ namespace DBADash.DailyReport
         public static PerformanceData Get(string connectionString, string instanceList, DateTime windowEndUtc, int windowHours, int baselineWeeks,
             HashSet<(int Period, int HourOffset)> includedHours, int commandTimeout = 300, IReadOnlyDictionary<int, int> periodShiftHours = null, bool detail = true, int baselineInstanceId = 0)
         {
+            using var cn = new SqlConnection(connectionString);
+            cn.Open();
+            return Get(cn, instanceList, windowEndUtc, windowHours, baselineWeeks, includedHours, commandTimeout, periodShiftHours, detail, baselineInstanceId);
+        }
+
+        /// <summary>As the others, on a connection that is already open</summary>
+        /// <param name="token">Stops the query</param>
+        public static PerformanceData Get(SqlConnection cn, string instanceList, DateTime windowEndUtc, int windowHours, int baselineWeeks,
+            HashSet<(int Period, int HourOffset)> includedHours, int commandTimeout = 300, IReadOnlyDictionary<int, int> periodShiftHours = null, bool detail = true, int baselineInstanceId = 0,
+            CancellationToken token = default)
+        {
             var data = new PerformanceData
             {
                 WindowEndUtc = windowEndUtc,
@@ -267,7 +279,6 @@ namespace DBADash.DailyReport
                 PeriodShiftHours = periodShiftHours ?? new Dictionary<int, int>()
             };
 
-            using var cn = new SqlConnection(connectionString);
             using var cmd = new SqlCommand("dbo.DailyReport_Performance_Get", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
             cmd.Parameters.AddWithValue("@InstanceIDs", instanceList);
             cmd.Parameters.Add(new SqlParameter("@ToDate", SqlDbType.DateTime2) { Value = windowEndUtc });
@@ -277,7 +288,7 @@ namespace DBADash.DailyReport
             cmd.Parameters.Add(new SqlParameter("@PeriodShiftMins", SqlDbType.VarChar, -1) { Value = (object)PerformanceData.PeriodShiftParameter(periodShiftHours) ?? DBNull.Value });
             cmd.Parameters.AddWithValue("@Detail", detail);
             if (baselineInstanceId > 0) cmd.Parameters.AddWithValue("@BaselineInstanceID", baselineInstanceId);
-            cn.Open();
+            using var stop = token.Register(cmd.Cancel);
             using var r = cmd.ExecuteReader();
 
             var byID = new Dictionary<int, InstancePerformanceData>();

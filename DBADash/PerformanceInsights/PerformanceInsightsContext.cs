@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 
 namespace DBADash.PerformanceInsights
 {
@@ -120,13 +121,21 @@ namespace DBADash.PerformanceInsights
     {
         public static PerformanceInsightsContext GetContext(string connectionString, int instanceId, DateTime fromUtc, DateTime toUtc, int commandTimeout = 60)
         {
-            var result = new PerformanceInsightsContext();
             using var cn = new SqlConnection(connectionString);
+            cn.Open();
+            return GetContext(cn, instanceId, fromUtc, toUtc, commandTimeout);
+        }
+
+        /// <param name="cn">Already open</param>
+        /// <param name="token">Stops the query</param>
+        public static PerformanceInsightsContext GetContext(SqlConnection cn, int instanceId, DateTime fromUtc, DateTime toUtc, int commandTimeout = 60, CancellationToken token = default)
+        {
+            var result = new PerformanceInsightsContext();
             using var cmd = new SqlCommand("dbo.PerformanceInsights_Get", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
             cmd.Parameters.AddWithValue("@InstanceID", instanceId);
             cmd.Parameters.Add(new SqlParameter("@FromDate", SqlDbType.DateTime2) { Value = fromUtc });
             cmd.Parameters.Add(new SqlParameter("@ToDate", SqlDbType.DateTime2) { Value = toUtc });
-            cn.Open();
+            using var stop = token.Register(cmd.Cancel);
             using var r = cmd.ExecuteReader();
 
             if (r.Read())
@@ -244,8 +253,17 @@ namespace DBADash.PerformanceInsights
         public static List<InsightCounter> GetCounters(string connectionString, int instanceId, DateTime fromUtc, DateTime toUtc, int commandTimeout = 60,
             IEnumerable<int> hours = null, IEnumerable<int> daysOfWeek = null, int utcOffset = 0)
         {
-            var list = new List<InsightCounter>();
             using var cn = new SqlConnection(connectionString);
+            cn.Open();
+            return GetCounters(cn, instanceId, fromUtc, toUtc, commandTimeout, hours, daysOfWeek, utcOffset);
+        }
+
+        /// <summary>As the other, on a connection that is already open</summary>
+        /// <param name="token">Stops the query</param>
+        public static List<InsightCounter> GetCounters(SqlConnection cn, int instanceId, DateTime fromUtc, DateTime toUtc, int commandTimeout = 60,
+            IEnumerable<int> hours = null, IEnumerable<int> daysOfWeek = null, int utcOffset = 0, CancellationToken token = default)
+        {
+            var list = new List<InsightCounter>();
             using var cmd = new SqlCommand("dbo.PerformanceCounterSummary_Get", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
             cmd.Parameters.AddWithValue("@InstanceID", instanceId);
             cmd.Parameters.Add(new SqlParameter("@FromDate", SqlDbType.DateTime2) { Value = fromUtc });
@@ -256,7 +274,7 @@ namespace DBADash.PerformanceInsights
             if (hours != null) cmd.Parameters.Add(new SqlParameter("@Hours", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = IDs(hours) });
             if (daysOfWeek != null) cmd.Parameters.Add(new SqlParameter("@DaysOfWeek", SqlDbType.Structured) { TypeName = "dbo.IDs", Value = IDs(daysOfWeek) });
             cmd.Parameters.AddWithValue("@UTCOffset", utcOffset);
-            cn.Open();
+            using var stop = token.Register(cmd.Cancel);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {

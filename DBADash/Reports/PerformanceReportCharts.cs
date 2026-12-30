@@ -1,3 +1,4 @@
+using DBADash.PerformanceInsights;
 using DBADashGUI.Charts;
 using DBADashSharedGUI;
 using LiveChartsCore.Measure;
@@ -74,14 +75,15 @@ namespace DBADash.Reports
                 YAxisLabel = "CPU %",
                 YAxisFormat = "0",
                 YAxisMax = 100
-            });
+            })
+            { Baseline = BaselineMeasure.CPU };
         }
 
         private async Task<ReportChart> GetWaitsAsync()
         {
             var group = Math.Max(GetGroup(65), 1);
             var table = await LoadAsync("dbo.Waits_Get", ("@InstanceID", instanceID), ("@FromDate", fromUtc), ("@ToDate", toUtc), ("@DateGroupingMin", group), ("@UTCOffset", UtcOffset));
-            return new ReportChart("Waits", table, NewConfig("Time", group) with { MetricColumn = "WaitTimeMsPerSec", SeriesColumn = "WaitType", ChartType = ChartTypes.StackedColumn, YAxisLabel = "ms/sec" });
+            return new ReportChart("Waits", table, NewConfig("Time", group) with { MetricColumn = "WaitTimeMsPerSec", SeriesColumn = "WaitType", ChartType = ChartTypes.StackedColumn, YAxisLabel = "ms/sec" }) { Baseline = BaselineMeasure.Waits };
         }
 
         private async Task<ReportChart> GetIOAsync()
@@ -101,7 +103,8 @@ namespace DBADash.Reports
                     new YAxisConfiguration { Name = "Latency", Label = "Latency (ms)", Format = "#,##0.###", MaxLimit = 200, Position = AxisPosition.End }
                 },
                 ColumnAxisNames = new Dictionary<string, string> { { "MBsec", "MBsec" }, { "IOPs", "IOPs" }, { "Latency", "Latency" } }
-            });
+            })
+            { Baseline = databaseID == null ? BaselineMeasure.MBsec : null }; // It is of the instance's total
         }
 
         /// <summary>Lock waits, with the blocked sessions and deadlocks over them</summary>
@@ -147,7 +150,8 @@ namespace DBADash.Reports
                     },
                     YAxis = new YAxisConfiguration { Label = "Blocked sessions / deadlocks", Format = "0", Position = AxisPosition.End }
                 }, events)
-            });
+            })
+            { Baseline = BaselineMeasure.LockWaits };
         }
 
         private async Task<ReportChart> GetExecutionStatsAsync()
