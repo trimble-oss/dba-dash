@@ -26,7 +26,7 @@ namespace DBADashGUI.Changes
         public InstanceMetadata()
         {
             InitializeComponent();
-            customReportView1.Report = InstanceMetadataReport;
+            customReportView1.Report = InstanceMetadataReport.Instance;
             customReportView1.PostGridRefresh += GridRefresh;
             elHost.Child = codeEditor1;
             codeEditor1.Mode = CodeEditorModes.Json;
@@ -173,7 +173,7 @@ namespace DBADashGUI.Changes
         public void SetContext(DBADashContext _context)
         {
             if (_context.Clone() is not DBADashContext context) return;
-            context.Report = context.InstanceID > 0 ? InstanceMetadataHistoryReport : InstanceMetadataReport;
+            context.Report = context.InstanceID > 0 ? InstanceMetadataReport.HistoryInstance : InstanceMetadataReport.Instance;
             splitContainer1.Panel1Collapsed = context.InstanceID == 0;
             customReportView1.SetContext(context);
         }
@@ -182,122 +182,6 @@ namespace DBADashGUI.Changes
         {
             customReportView1.RefreshData();
         }
-
-        private SystemReport _instanceMetadataReport;
-
-        private SystemReport InstanceMetadataReport
-        {
-            get
-            {
-                if (_instanceMetadataReport != null) return _instanceMetadataReport;
-                _instanceMetadataReport = InstanceMetadataHistoryReport.DeepCopy() as SystemReport;
-                _instanceMetadataReport.ProcedureName = "InstanceMetadata_Get";
-                _instanceMetadataReport.QualifiedProcedureName = "dbo.InstanceMetadata_Get";
-                _instanceMetadataReport.Params = new Params()
-                {
-                    ParamList = new List<Param>
-                    {
-                        new()
-                        {
-                            ParamName = "@InstanceIDs",
-                            ParamType = "IDS"
-                        },
-                    }
-                };
-                _instanceMetadataReport.Pickers = new List<Picker>();
-                return _instanceMetadataReport;
-            }
-        }
-
-        private readonly SystemReport InstanceMetadataHistoryReport = new()
-        {
-            ReportName = "Cloud Provider Metadata",
-            SchemaName = "dbo",
-            ProcedureName = "InstanceMetadataHistory_Get",
-            QualifiedProcedureName = "dbo.InstanceMetadataHistory_Get",
-            Params = new Params
-            {
-                ParamList = new List<Param>
-                {
-                    new()
-                    {
-                        ParamName = "@InstanceID",
-                        ParamType = "INT"
-                    },
-                    new()
-                    {
-                        ParamName = "@Top",
-                        ParamType = "INT"
-                    },
-                }
-            },
-            Pickers = new List<Picker>
-            {
-                new()
-                {
-                    ParameterName = "@Top",
-                    Name = "Top",
-                    DefaultValue = 100,
-                    PickerItems = new()
-                    {
-                        { 100, "100" },
-                        { 200, "200" },
-                        { 500, "500" },
-                        { 1000, "1000" },
-                        { 5000, "5000" },
-                        { 10000, "10000" }
-                    }
-                },
-            },
-            CustomReportResults = new Dictionary<int, CustomReportResult>
-            {
-                {
-                    0, new CustomReportResult
-                    {
-                        ResultName = "History",
-                        Columns = new Dictionary<string, ColumnMetadata>
-                        {
-                            { "InstanceID", new ColumnMetadata { Alias = "InstanceID", Visible = false } },
-                            { "InstanceDisplayName", new ColumnMetadata { Alias = "Instance", Visible = false } },
-                            { "Provider", new ColumnMetadata { Alias = "Provider" } },
-                            { "Metadata", new ColumnMetadata {
-                                Alias = "Metadata",
-                                Link = new TextLinkColumnInfo
-                                {
-                                    TargetColumn = "Metadata",
-                                    TextHandling = CodeEditorModes.Json
-                                }
-                            } },
-                            { "Name", new ColumnMetadata { Alias = "Name" } },
-                            { "VMSize", new ColumnMetadata { Alias = "VM Size" } },
-                            { "SKU", new ColumnMetadata { Alias = "SKU" } },
-                            { "ResourceGroup", new ColumnMetadata { Alias = "Resource Group" } },
-                            { "PrivateIPs", new ColumnMetadata { Alias = "Private IPs" } },
-                            { "PublicIPs", new ColumnMetadata { Alias = "Public IPs" } },
-                            { "IPAddresses", new ColumnMetadata { Alias = "IPs" } },
-                            { "Location", new ColumnMetadata { Alias = "Location" } },
-                            { "AvailabilityZone", new ColumnMetadata { Alias = "Availability Zone" } },
-                            { "SubscriptionID", new ColumnMetadata { Alias = "Subscription ID" } },
-                            { "Tags", new ColumnMetadata { Alias = "Tags" } },
-                            { "AccountID", new ColumnMetadata { Alias = "Account Id" } },
-                            { "ImageId", new ColumnMetadata { Alias = "Image Id" } },
-                            { "InstanceId", new ColumnMetadata { Alias = "InstanceId" } },
-                            { "VMHostName", new ColumnMetadata { Alias = "VM Host Name" } },
-                            { "IAMRole", new ColumnMetadata { Alias = "IAM Role" } },
-                            { "SecurityGroups", new ColumnMetadata { Alias = "Security Groups" } },
-                            { "LocalHostname", new ColumnMetadata { Alias = "Local Hostname" } },
-                            { "BillingProducts", new ColumnMetadata { Alias = "Billing Products" } },
-                            { "ClusterIP", new ColumnMetadata { Alias = "Cluster IP" } },
-                            { "ClusterName", new ColumnMetadata { Alias = "Cluster Name" } },
-                            { "SnapshotDate", new ColumnMetadata { Alias = "First Snapshot Date" } },
-                            { "LastSnapshotDate", new ColumnMetadata { Alias = "Last Snapshot Date" } },
-                            { "ValidFrom", new ColumnMetadata { Alias = "Valid From" } },
-                            { "ValidTo", new ColumnMetadata { Alias = "Valid To" } }
-                        }
-                    }
-                }
-            }
-        };
 
         private void NodeMouseClick(object sender, TreeNodeMouseClickEventArgs e)
         {

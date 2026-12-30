@@ -15,32 +15,43 @@ namespace DBADash.Reports
     /// The charts of the app's Performance tab.  The app draws them with controls that load their own data rather than from a report's
     /// procedure, so they're read here for the email.
     /// </summary>
-    internal class PerformanceReportCharts
+    public class PerformanceReportCharts
     {
-        private readonly SqlConnection cn;
+        /// <summary>Runs a procedure for its first result</summary>
+        public delegate Task<DataTable> RunProcedure(string procedure, IReadOnlyList<SqlParameter> parameters);
+
+        private readonly RunProcedure run;
         private readonly int instanceID;
         private readonly int? databaseID;
         private readonly DateTime fromUtc;
         private readonly DateTime toUtc;
         private readonly TimeZoneInfo timeZone;
-        private readonly int commandTimeout;
-        private readonly CancellationToken cancellationToken;
 
-        private PerformanceReportCharts(SqlConnection cn, ScheduledReportOptions options, DateTime nowUtc, TimeZoneInfo timeZone, int commandTimeout, CancellationToken cancellationToken)
+        private PerformanceReportCharts(RunProcedure run, int instanceID, int? databaseID, DateTime fromUtc, DateTime toUtc, TimeZoneInfo timeZone)
         {
-            this.cn = cn;
-            instanceID = options.InstanceID ?? throw new InvalidOperationException("The Performance report needs an instance.");
-            databaseID = options.DatabaseID;
-            fromUtc = nowUtc.AddMinutes(-options.PeriodMinutes);
-            toUtc = nowUtc;
+            this.run = run;
+            this.instanceID = instanceID;
+            this.databaseID = databaseID;
+            this.fromUtc = fromUtc;
+            this.toUtc = toUtc;
             this.timeZone = timeZone;
-            this.commandTimeout = commandTimeout;
-            this.cancellationToken = cancellationToken;
         }
 
-        public static async Task<List<ReportChart>> GetAsync(SqlConnection cn, ScheduledReportOptions options, DateTime nowUtc, TimeZoneInfo timeZone, int commandTimeout, CancellationToken cancellationToken)
+        public static Task<List<ReportChart>> GetAsync(SqlConnection cn, ScheduledReportOptions options, DateTime nowUtc, TimeZoneInfo timeZone, int commandTimeout, CancellationToken cancellationToken) =>
+            GetAsync(async (procedure, parameters) =>
+            {
+                await using var cmd = new SqlCommand(procedure, cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
+                foreach (var parameter in parameters) cmd.Parameters.Add(parameter);
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                var table = new DataTable();
+                table.Load(reader);
+                return table;
+            }, options.InstanceID ?? throw new InvalidOperationException("The Performance report needs an instance."), options.DatabaseID, nowUtc.AddMinutes(-options.PeriodMinutes), nowUtc, timeZone);
+
+        /// <param name="run">Runs each chart's procedure, as whoever is looking at them</param>
+        public static async Task<List<ReportChart>> GetAsync(RunProcedure run, int instanceID, int? databaseID, DateTime fromUtc, DateTime toUtc, TimeZoneInfo timeZone)
         {
-            var charts = new PerformanceReportCharts(cn, options, nowUtc, timeZone, commandTimeout, cancellationToken);
+            var charts = new PerformanceReportCharts(run, instanceID, databaseID, fromUtc, toUtc, timeZone);
             return new List<ReportChart>
             {
                 await charts.GetCPUAsync(),
@@ -169,14 +180,7 @@ namespace DBADash.Reports
         /// <param name="datesOffsetMinutes">The offset the procedure has already added to its dates</param>
         private async Task<DataTable> LoadAsync(string procedure, int datesOffsetMinutes, params (string Name, object Value)[] parameters)
         {
-            await using var cmd = new SqlCommand(procedure, cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = commandTimeout };
-            foreach (var (name, value) in parameters)
-            {
-                if (value != null) cmd.Parameters.AddWithValue(name, value);
-            }
-            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-            var table = new DataTable();
-            table.Load(reader);
+            var table = await run(procedure, parameters.Where(p => p.Value != null).Select(p => new SqlParameter(p.Name, p.Value)).ToList());
             if (datesOffsetMinutes != 0)
             {
                 foreach (var column in table.Columns.Cast<DataColumn>().Where(c => c.DataType == typeof(DateTime)))

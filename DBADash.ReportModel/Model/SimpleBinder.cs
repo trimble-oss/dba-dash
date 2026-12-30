@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using System;
 using System.Collections.Generic;
@@ -8,7 +9,8 @@ namespace DBADashGUI.CustomReports
 {
     /// <summary>
     /// Saves the types in a report's metadata by class name alone, and finds them again by it.  A saved report therefore doesn't say
-    /// which assembly its types were in, and still loads when they move.
+    /// which assembly its types were in, and still loads when they move.  Only the types reports are made of can be loaded: what is saved
+    /// can be changed by anyone who can edit a report, and must not be able to create anything else in the app of whoever opens it.
     /// </summary>
     public class SimpleBinder : DefaultSerializationBinder
     {
@@ -34,10 +36,9 @@ namespace DBADashGUI.CustomReports
 
         public override Type BindToType(string assemblyName, string typeName)
         {
-            if (string.IsNullOrWhiteSpace(typeName)) return base.BindToType(assemblyName, typeName);
-
             // As given first, in case it has its namespace
-            return Find(typeName) ?? Namespaces.Select(ns => Find($"{ns}.{typeName}")).FirstOrDefault(t => t != null) ?? base.BindToType(assemblyName, typeName);
+            return (string.IsNullOrWhiteSpace(typeName) ? null : Find(typeName) ?? Namespaces.Select(ns => Find($"{ns}.{typeName}")).FirstOrDefault(t => t != null))
+                   ?? throw new JsonSerializationException($"'{typeName}' isn't a type a report can have.");
         }
 
         private static Type Find(string fullName) => assemblies.Select(a => a.GetType(fullName)).FirstOrDefault(t => t != null);

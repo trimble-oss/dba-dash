@@ -59,11 +59,14 @@ namespace DBADash.Reports
         /// The chart as an image and its legend, for the email to show as text.  Drawn on the chart, a legend of long names (the text of queries)
         /// leaves no space for the chart itself.
         /// </summary>
-        public (byte[] Png, List<ReportChartLegendItem> Legend) Render(int width, int height)
+        /// <param name="text">The colour of the text.  Null for the colours of an email</param>
+        /// <param name="background">What the chart is drawn on</param>
+        public (byte[] Png, List<ReportChartLegendItem> Legend) Render(int width, int height, System.Drawing.Color? text = null, System.Drawing.Color? background = null)
         {
+            var back = background is { } color ? Skia(color) : SKColors.White;
             var style = new ChartTextStyle
             {
-                Paint = new SolidColorPaint(Skia(DashColors.TrimbleBlueDark)),
+                Paint = new SolidColorPaint(Skia(text ?? DashColors.TrimbleBlueDark)),
                 LabelFontSize = FontSize,
                 NameFontSize = FontSize,
                 FormatDate = FormatDate
@@ -85,10 +88,10 @@ namespace DBADash.Reports
             }
             chart.Width = width;
             chart.Height = height;
-            chart.Background = SKColors.White;
+            chart.Background = back;
 
             using var surface = SKSurface.Create(new SKImageInfo(width * Scale, height * Scale));
-            surface.Canvas.Clear(SKColors.White);
+            surface.Canvas.Clear(back);
             surface.Canvas.Scale(Scale);
             chart.DrawOnCanvas(surface.Canvas);
             using var image = surface.Snapshot();

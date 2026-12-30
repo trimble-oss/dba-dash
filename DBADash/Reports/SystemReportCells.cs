@@ -92,7 +92,10 @@ namespace DBADash.Reports
         public const string EstimatedCompletion = "EstimatedCompletionTime";
 
         /// <summary>The cells of a result set of an emailed report, or null where the report has none of these</summary>
-        public static Func<DataRow, Dictionary<string, SystemReportCell>> Find(string procedureName, DataTable table, string connectionString, DateTime now)
+        public static Func<DataRow, Dictionary<string, SystemReportCell>> Find(string procedureName, DataTable table, string connectionString, DateTime now) =>
+            Find(procedureName, table, () => PatchingThresholds.Load(connectionString), now);
+
+        public static Func<DataRow, Dictionary<string, SystemReportCell>> Find(string procedureName, DataTable table, Func<PatchingThresholds> getPatchingThresholds, DateTime now)
         {
             Func<DataRow, Dictionary<string, SystemReportCell>> Get(string column, Func<DataRow, Dictionary<string, SystemReportCell>> cells) =>
                 table.Columns.Contains(column) ? cells : null; // Not for the report's other results
@@ -112,7 +115,7 @@ namespace DBADash.Reports
                     return Get(EstimatedCompletion, row => GetRunningJob(row, now));
 
                 case "SQLPatchingReport_Get" when table.Columns.Contains("DaysUntilSupportExpires"):
-                    var thresholds = PatchingThresholds.Load(connectionString);
+                    var thresholds = getPatchingThresholds();
                     return row => GetPatching(row, thresholds);
 
                 default:
@@ -133,9 +136,12 @@ namespace DBADash.Reports
         public int MainstreamSupportEndsWarning { get; init; } = 365;
         public int MainstreamSupportEndsCritical { get; init; }
 
-        public static PatchingThresholds Load(string connectionString)
+        public static PatchingThresholds Load(string connectionString) => From(name => RepositorySettings.GetSetting(name, connectionString));
+
+        /// <param name="getSetting">A repository setting's value, or null if it isn't set</param>
+        public static PatchingThresholds From(Func<string, object> getSetting)
         {
-            int Get(string name, int defaultValue) => Convert.ToInt32(RepositorySettings.GetSetting("GUI" + name + "Threshold", connectionString) ?? defaultValue);
+            int Get(string name, int defaultValue) => Convert.ToInt32(getSetting("GUI" + name + "Threshold") ?? defaultValue);
             var defaults = new PatchingThresholds();
             return new PatchingThresholds
             {

@@ -75,7 +75,7 @@ namespace DBADashGUI.CustomReports
             if (!ScheduledReport.CanSchedule(report)) return;
             try
             {
-                DBADash.DailyReport.DailyReportRepository.UpdateReportLayout(Common.ConnectionString, report.SchemaName, report.ProcedureName, ScheduledReport.GetLayout(report).ToJson());
+                DBADash.DailyReport.DailyReportRepository.UpdateReportLayout(Common.ConnectionString, report.SchemaName, report.ProcedureName, ReportLayouts.GetLayout(report).ToJson());
             }
             catch (Exception ex)
             {
