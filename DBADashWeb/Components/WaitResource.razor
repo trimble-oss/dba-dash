@@ -1,0 +1,83 @@
+@using DBADash.PerformanceInsights
+@using DBADashWeb.Reports
+@using DBADashWeb.Tree
+@using DBADashWeb.Viewers
+@implements IDisposable
+@inject InstanceMessenger Messenger
+@inject PageErrors Errors
+@* What a session is waiting for, and finding out from the instance what that is. *@
+
+<SessionDetailList Sections="[new SessionDetailSection(Resource, Details)]" />
+<div class="report-bar">
+    @if (Instance is { CanRead: true })
+    {
+        <button type="button" disabled="@loading" title="Find the table or index that this is part of" @onclick="DecipherAsync">
+            @if (loading)
+            {
+                <span class="spinner" aria-hidden="true"></span><text> Asking the instance…</text>
+            }
+            else
+            {
+                <text>Decipher from the instance</text>
+            }
+        </button>
+    }
+    <button type="button" title="A script to run on the instance yourself, to find the table or index that this is part of" @onclick="() => showScript = !showScript">@(showScript ? "Hide script" : "Script")</button>
+</div>
+@if (error != null)
+{
+    <p class="error" role="alert">@error</p>
+}
+@if (note != null)
+{
+    <p class="note">@note</p>
+}
+@if (found != null)
+{
+    <ReportGrid Result="found" Wrap="true" EmptyText="The instance didn't find anything for this." />
+}
+@if (showScript)
+{
+    <pre tabindex="0" aria-label="Script">@DBADash.SqlStrings.GetDecipherWaitResource(Resource, Instance?.DisplayName ?? string.Empty)</pre>
+}
+
+@code {
+    [Parameter, EditorRequired] public int InstanceID { get; set; }
+
+    /// <summary>Null if it isn't one that is in the tree</summary>
+    [Parameter] public InstanceRow? Instance { get; set; }
+    [Parameter, EditorRequired] public string Resource { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<SessionDetail> Details { get; set; } = null!;
+
+    private readonly CancellationTokenSource closed = new();
+    private RunResult? found;
+    private bool loading;
+    private bool showScript;
+    private string? note;
+    private string? error;
+
+    private async Task DecipherAsync()
+    {
+        (loading, note, error, found) = (true, null, null, null);
+        try
+        {
+            if (await Messenger.DecipherWaitResourceAsync(InstanceID, Resource, closed.Token) is { } table) found = ViewerGrid.Create(table, ViewerGrid.Columns(table));
+            else (note, showScript) = ("This version of SQL Server needs a script to be run on the instance to find what this is.", true);
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+        loading = false;
+    }
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        closed.Dispose();
+    }
+}

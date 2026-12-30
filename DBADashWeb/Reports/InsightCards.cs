@@ -1,7 +1,9 @@
 using DBADash.DailyReport;
 using DBADash.PerformanceInsights;
+using DBADash.Reports;
 using DBADashWeb.Data;
 using System.Data;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace DBADashWeb.Reports;
@@ -114,8 +116,28 @@ public sealed class RunningQueriesBehaviour : ReportBehaviour
         return SessionInsights.Build(session, SessionPeers.In(everything, session), hasSnapshotIsolation, idle);
     }
 
-    /// <summary>The session ID opens the session, where that isn't what is shown</summary>
-    public override bool HasLink(ReportRequest request, string column) => column != "session_id" || !IsOneTime(request) || !IsSession(request);
+    /// <summary>The session ID opens the session, where that isn't what is shown.  What was running from one time to another isn't there to do anything to</summary>
+    public override bool HasLink(ReportRequest request, string column) => column switch
+    {
+        "session_id" => !IsOneSession(request),
+        "Kill" or "Live Plan" => IsOneTime(request),
+        _ => true
+    };
+
+    /// <summary>What a session was doing at each time starts with that, rather than what is the same for all of them</summary>
+    public override void Describe(ReportRequest request, ReportScope scope, ReportResultLayout layout)
+    {
+        if (IsOneTime(request)) return;
+        var columns = layout.Columns.Where(c => c.Value.DisplayIndex >= 0).OrderBy(c => Array.IndexOf(FirstOverTime, c.Key) is >= 0 and var first ? first : FirstOverTime.Length + c.Value.DisplayIndex).Select(c => c.Value).ToList();
+        for (var i = 0; i < columns.Count; i++) columns[i].DisplayIndex = i;
+    }
+
+    public override string? Note(ReportRequest request, ReportScope scope, int rows)
+    {
+        if (rows > 0 || IsOneTime(request) || request.Values.GetValueOrDefault("@SnapshotDateFrom") is not DateTime from || request.Values.GetValueOrDefault("@SnapshotDateTo") is not DateTime to) return null;
+        string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), scope.Zone).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        return $"Session {request.Values["@SessionID"]} isn't in any of the snapshots from {Local(from)} to {Local(to)}.  They are taken at intervals, so a query can start and finish between two of them, and they are only kept for so long.";
+    }
 
     public override DateTime? SnapshotOf(ReportRequest request) => request.Values.GetValueOrDefault("@SnapshotDate") as DateTime?;
 
@@ -139,6 +161,11 @@ public sealed class RunningQueriesBehaviour : ReportBehaviour
             ? new SnapshotMove(request.With("@SnapshotDate", other))
             : new SnapshotMove(null, to == SnapshotTo.Previous ? "There are no snapshots before this one." : "This is the latest snapshot.");
     }
+
+    private static readonly string[] FirstOverTime = ["SnapshotDateUTC", "session_id", "Duration", "status", "Plan", "wait_type", "wait_time", "wait_resource", "TopSessionWaits", "blocking_session_id", "text", "batch_text", "cpu_time", "logical_reads", "reads", "writes"];
+
+    /// <summary>Is it of one session in one snapshot?</summary>
+    internal static bool IsOneSession(ReportRequest request) => IsOneTime(request) && IsSession(request);
 
     private static bool IsOneTime(ReportRequest request) => request.Values.GetValueOrDefault("@SnapshotDate") is DateTime;
 

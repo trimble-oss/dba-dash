@@ -1,0 +1,118 @@
+@using DBADash.QueryPlan.Model
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using System.Data
+@implements IDisposable
+@inject Repository Repository
+@inject PageErrors Errors
+@* When an object was created, changed and dropped, and what each change was. *@
+
+@if (error != null)
+{
+    <p class="error" role="alert">@error</p>
+}
+@if (changes == null)
+{
+    @if (error == null)
+    {
+        <p class="loading">Loading…</p>
+    }
+    return;
+}
+@if (changes.Rows.Count == 0)
+{
+    <p class="note">No schema snapshots include this object.  They are collected on a schedule of their own, and are off for an instance until they are set up.</p>
+    return;
+}
+<div class="history">
+    <ReportGrid Result="changes" OnLink="link => ShowAsync(link.Row)" IsCurrent="row => row == current" />
+</div>
+@if (lines != null && current != null)
+{
+    <div class="report-bar">
+        <h3>@current["Action"] @current["From"]</h3>
+        <span class="space"></span>
+        @if (IsChange)
+        {
+            <label><input type="checkbox" checked="@onlyChanges" @onchange="e => ShowAsync(current, e.Value is true)" /> Only what changed</label>
+        }
+    </div>
+    <pre class="diff" tabindex="0" aria-label="What changed">@foreach (var line in lines)
+    {<span class="@line.Kind.ToString().ToLowerInvariant()">@(line.Kind switch { DiffKind.Added => "+ ", DiffKind.Removed => "- ", DiffKind.Skipped => "… ", _ => IsChange ? "  " : null })@line.Text
+</span>}</pre>
+}
+
+@code {
+    [Parameter, EditorRequired] public long ObjectID { get; set; }
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = null!;
+
+    private static readonly PlanGridColumn[] Columns =
+    [
+        new("Action", "Action", typeof(string)), new("From", "Snapshot Valid From", typeof(string)), new("To", "Snapshot Valid To", typeof(string)), new("ObjectDateCreated", "Date Created", typeof(DateTime)), new("ObjectDateModified", "Date Modified", typeof(DateTime))
+    ];
+
+    private readonly CancellationTokenSource closed = new();
+    private RunResult? changes;
+    private DataRow? current;
+    private List<DiffLine>? lines;
+    private bool onlyChanges = true;
+    private string? error;
+
+    private bool IsChange => current is { } row && row["DDLID"] is long && row["DDLIDOld"] is long;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(async () =>
+        {
+            var table = await Repository.GetObjectChangesAsync(ObjectID, closed.Token);
+            table.Columns.Add("From", typeof(string));
+            table.Columns.Add("To", typeof(string));
+            foreach (DataRow row in table.Rows)
+            {
+                (row["From"], row["To"]) = (Local(row["SnapshotValidFrom"]), Local(row["SnapshotValidTo"]));
+            }
+            for (var i = 0; i < Columns.Length; i++) table.Columns[Columns[i].Name]!.SetOrdinal(i);
+            changes = ViewerGrid.Create(table, Columns, ["Action"]);
+        });
+        if (changes is { Rows: [var latest, ..] }) await ShowAsync(latest);
+    }
+
+    /// <summary>The last version is until the end of 9999</summary>
+    private string Local(object date) => date is DateTime { Year: < 9999 } utc ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString("yyyy-MM-dd HH:mm:ss") : string.Empty;
+
+    private Task ShowAsync(DataRow row, bool? only = null) => RunAsync(async () =>
+    {
+        onlyChanges = only ?? onlyChanges;
+        current = row;
+        var definitions = await Repository.GetObjectDefinitionsAsync(ObjectID, new[] { row["DDLID"], row["DDLIDOld"] }.OfType<long>(), closed.Token);
+        string? Definition(string column) => row[column] is long id ? definitions.GetValueOrDefault(id) : null;
+        var (before, after) = (Definition("DDLIDOld"), Definition("DDLID"));
+        var both = before != null && after != null;
+        var compared = await Task.Run(() => DefinitionDiff.Compare(before ?? string.Empty, after ?? string.Empty, both && onlyChanges), closed.Token);
+        // There is nothing to compare a new one, or one that was dropped, to
+        if (current == row) lines = both ? compared : compared.Where(l => l.Kind == (after != null ? DiffKind.Added : DiffKind.Removed) || l.Kind == DiffKind.Skipped).Select(l => l with { Kind = l.Kind == DiffKind.Skipped ? l.Kind : DiffKind.Same }).ToList();
+    });
+
+    private async Task RunAsync(Func<Task> load)
+    {
+        error = null;
+        try
+        {
+            await load();
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+    }
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        closed.Dispose();
+    }
+}

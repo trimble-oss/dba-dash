@@ -204,8 +204,12 @@
                 {
                     <h3>@result.Result.Name</h3>
                 }
-                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(result, column, row)" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(result, link.Column, link.Row)" />
+                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
             }
+        }
+        @if (RunningQueriesBehaviour.IsOneSession(run.Request))
+        {
+            <SessionPanel Run="run" BusyText="BusyText" Dark="Dark" History="History" Entry="@Entry" OnNavigate="OnNavigate" OnDates="OnDates" OnLink="link => FollowAsync(link.Run, link.Run.Results[0], link.Column, link.Row)" />
         }
     }
     @switch (viewer)
@@ -254,6 +258,9 @@
     [Parameter, EditorRequired] public PageHistory History { get; set; } = null!;
     /// <summary>The entry of it to show</summary>
     [Parameter, EditorRequired] public string Entry { get; set; } = null!;
+
+    /// <summary>What the history has it by, where that isn't the name of the report: for one that is part of another</summary>
+    [Parameter] public string? Name { get; set; }
 
     private readonly Dictionary<string, string?> typed = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Picker, IReadOnlyList<(object Value, string Text)>> pickerItems = [];
@@ -319,7 +326,7 @@
     {
         if (shownScope == null)
         {
-            name = Request.Report.ReportName;
+            name = Name ?? Request.Report.ReportName;
             (current, viewer) = Step();
             Describe();
         }
@@ -438,10 +445,10 @@
     private bool IsCollecting(IEnumerable<string> collections) => collections.All(c => Collections.IsRunning(InstanceID!.Value, c));
 
     /// <summary>What to show in place of a link that is doing something already, or has done it</summary>
-    private (string Text, bool IsRunning)? BusyText(RunResult result, string column, DataRow row) => result.Links.GetValueOrDefault(column) switch
+    private (string Text, bool IsRunning)? BusyText(ReportRun of, RunResult result, string column, DataRow row) => result.Links.GetValueOrDefault(column) switch
     {
         CollectLink when row["InstanceID"] is int instanceID && row["Reference"] is string collection && Collections.IsRunning(instanceID, collection) => ("Collecting…", true),
-        ChangeLink link when Changes.HasAny && ReportLinks.Open(link, column, row, run!, Catalogue) is LinkTarget.Change { What: var change } => Changes.TextFor(change, loadedAt),
+        ChangeLink link when Changes.HasAny && ReportLinks.Open(link, column, row, of, Catalogue) is LinkTarget.Change { What: var change } => Changes.TextFor(change, loadedAt),
         _ => null
     };
 
@@ -636,23 +643,24 @@
         return current.Values.Where(v => request.Parameter(v.Key) != null).Aggregate(request, (r, v) => r.With(v.Key, v.Value));
     }
 
-    private Task FollowAsync(RunResult result, string column, DataRow row) => result.Links.TryGetValue(column, out var link) ? FollowAsync(link, column, row) : Task.CompletedTask;
+    private Task FollowAsync(ReportRun of, RunResult result, string column, DataRow row) => result.Links.TryGetValue(column, out var link) ? FollowAsync(of, link, column, row) : Task.CompletedTask;
 
     /// <summary>A point of a chart was clicked</summary>
     [JSInvokable]
     public async Task OpenPointAsync(string chart, int id)
     {
         if (loading || images.FirstOrDefault(i => i.Link != null && i.Key == chart) is not { } image || id < 0 || id >= image.Rows.Count) return;
-        await FollowAsync(image.Link!, image.Title ?? string.Empty, image.Rows[id]);
+        await FollowAsync(run!, image.Link!, image.Title ?? string.Empty, image.Rows[id]);
         StateHasChanged();
     }
 
-    private async Task FollowAsync(LinkColumnInfo link, string column, DataRow row)
+    /// <param name="of">What the row is of: what is shown, or the history under it</param>
+    private async Task FollowAsync(ReportRun of, LinkColumnInfo link, string column, DataRow row)
     {
         if (run == null) return;
         try
         {
-            var opened = ReportLinks.Open(link, column, row, run, Catalogue);
+            var opened = ReportLinks.Open(link, column, row, of, Catalogue);
             if (opened is LinkTarget.Lookup lookup)
             {
                 var from = run;

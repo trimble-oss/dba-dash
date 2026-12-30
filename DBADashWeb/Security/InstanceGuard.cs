@@ -28,7 +28,7 @@ public static class InstanceGuard
         "dbo.JobSteps_Get@JobID", "dbo.JobExecution_Get@job_id", "dbo.JobExecution_Get@instance_id",
         "dbo.ElasticJobHistory_Get@JobID", "dbo.ElasticJobHistory_Get@StepID", "dbo.ElasticJobHistory_Get@job_execution_id",
         "dbo.ElasticJobSteps_Get@JobID",
-        "dbo.DBOptionsDetail_Get@InstanceGroupName", "dbo.TableIndexes_Get@object_id", "dbo.PerformanceCounter_Get@CounterID", "dbo.RunningQueries_Get@SessionID", "dbo.RunningQueriesSessionLatestSnapshot_Get@session_id", "dbo.DBFileSnapshot_Get@DataSpaceID",
+        "dbo.DBOptionsDetail_Get@InstanceGroupName", "dbo.TableIndexes_Get@object_id", "dbo.PerformanceCounter_Get@CounterID", "dbo.RunningQueries_Get@SessionID", "dbo.RunningQueriesSessionLatestSnapshot_Get@session_id", "dbo.SessionWaits_Get@SessionID", "dbo.DBFileSnapshot_Get@DataSpaceID",
         "dbo.SlowQueriesSummary_Get@SessionID", "dbo.SlowQueriesSummary_Get@ExcludeSessionID", "dbo.SlowQueriesDetail_Get@SessionID", "dbo.SlowQueriesDetail_Get@ExcludeSessionID",
         "dbo.QueryStats_Get@StatementID", "dbo.QueryStats_Get@MissingIndexID", "dbo.QueryStats_Get@PlanIndexID"
     };

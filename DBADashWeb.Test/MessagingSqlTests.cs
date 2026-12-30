@@ -74,6 +74,15 @@ public partial class RepositorySqlTests
     }
 
     [TestMethod]
+    public async Task Messages_DecipherAWaitResource()
+    {
+        var found = Query("SELECT TOP(1) CONCAT('KEY: ', DB_ID(), ':', hobt_id, ' (8194443284a0)') FROM sys.partitions WHERE object_id = OBJECT_ID('dbo.Instances') AND index_id = 1").Rows[0][0];
+        var row = (await Reader().DecipherWaitResourceAsync(ids[Monitored], (string)found, default))!.Rows[0];
+        Assert.AreEqual("Instances", row["object_name"]);
+        await Assert.ThrowsAsync<InstanceAccessException>(() => Reader().DecipherWaitResourceAsync(ids["SQL2"], (string)found, default));
+    }
+
+    [TestMethod]
     public async Task Actions_AreOnlyForTheInstancesOfTheirProfile()
     {
         // The first profile is what they see everything with, and only reads the repository

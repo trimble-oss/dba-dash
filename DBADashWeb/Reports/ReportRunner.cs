@@ -158,11 +158,14 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
             {
                 foreach (var row in table.Rows.Cast<DataRow>().Where(r => !rowsFor.Contains(r))) row[name] = DBNull.Value;
             }
-            if (definition.Columns[name].Link is not RunningQueryPlanLink) continue;
-            foreach (DataRow row in table.Rows)
+            Func<DataRow, bool>? has = definition.Columns[name].Link switch
             {
-                if (row["has_plan"] is not true) row[name] = DBNull.Value;
-            }
+                RunningQueryPlanLink => row => row["has_plan"] is true,
+                SlowQuerySessionLink => row => row["session_id"] is not DBNull,
+                _ => null
+            };
+            if (has == null) continue;
+            foreach (var row in table.Rows.Cast<DataRow>().Where(r => !has(r))) row[name] = DBNull.Value;
         }
         var cells = request.Report.SchemaName == "dbo" ? SystemReportCells.Find(request.Report.ProcedureName, table, () => patching, Local(DateTime.UtcNow, scope)) : null;
         var result = new ReportResult(table, resultLayout, $"Result{index + 1}", cells, keepButtons: true);

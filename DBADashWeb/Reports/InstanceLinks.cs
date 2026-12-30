@@ -74,5 +74,12 @@ public static class InstanceReads
         return script.Rows.Count == 0 ? null : script.Rows[0]["DDL"] as string;
     }
 
+    /// <summary>What a wait resource is, such as the index that a key is in.  Null if the instance's version needs a script to be run to find that</summary>
+    public static async Task<DataTable?> DecipherWaitResourceAsync(this InstanceMessenger messenger, int instanceID, string waitResource, CancellationToken token)
+    {
+        var found = await messenger.ReadTableAsync(instanceID, null, target => new DecipherWaitResourceMessage { ConnectionID = target.ConnectionID, WaitResource = waitResource, Lifetime = TimeoutSeconds }, token);
+        return found.Columns.Contains("RequiresScript") && found.Rows.Count > 0 && Convert.ToBoolean(found.Rows[0]["RequiresScript"]) ? null : found;
+    }
+
     private static string? Text(DataRow row, string column) => row.Table.Columns.Contains(column) && row[column] is string { Length: > 0 } text ? text : null;
 }

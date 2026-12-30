@@ -20,7 +20,17 @@ The dashed lines on the CPU, Waits, IO and Blocking charts of Performance are th
 
 On Object Execution, click an object to show its chart above the list, and choose what is in it with Measures. Choose a Baseline to compare the list and the chart to an earlier period, or to the median of the last 4 weeks.
 
-On Slow Queries, click a group to split it by the next thing (instance, database, app, client, object and so on), and a count to list the queries it counted. In that list, the object opens Object Execution, and the session ID opens what the session was seen running at the time.
+On Slow Queries, click a group to split it by the next thing (instance, database, app, client, object and so on), and a count to list the queries it counted. In that list, the object opens Object Execution. **While Running** (or the session ID) opens each running queries snapshot taken while the query ran, with its waits and plan at the time.
+
+To go the other way, click a Session ID in a Running Queries snapshot. Under the session are the same tabs as in the Windows app's session window. **Slow Query Capture** has the batch or procedure call once it has completed, with the values of its parameters, so that you can run it again. It needs slow query capture to be set up, and the call to have taken long enough to be kept. **Batch Text** and **Text** have what was running, **Session History** has the earlier snapshots of the same request or transaction, and **Waits** has what the session has waited for. **Overview** has everything that was collected about the session.
+
+The other tabs are there when there is something for them:
+
+- **Object Execution** and **Schema History**, when it was running a procedure or other object that is in the repository. Schema History shows each change to the object, line by line. It needs schema snapshots to be set up.
+- **Query Stats**, when the query has a query hash.
+- **Wait Resource**, when it is waiting for something in particular. **Decipher from the instance** finds the table or index that is part of. It needs the access to [read from instances](#read-from-instances-and-collect-now), and **Script** has a script to run yourself instead.
+- **Blocked Sessions** and **Blocking Chain**, when it is blocking others or is blocked.
+- **Query Store**, when it is on for the database. It needs the access to [read from instances](#read-from-instances-and-collect-now).
 
 Click a point, bar or slice of a chart to open what is behind it, where the tooltip says that you can: the queries behind Query Stats, the deadlocks behind the deadlock charts, what was running at a time on Running Queries and on the Blocking chart of Performance, and the object on its Object Execution chart. The charts of custom reports with a drill-down work the same way. From the keyboard, tab to the chart, choose a point with the arrow keys, and press Enter.
 

@@ -136,6 +136,14 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .confirm-body label { display: flex; align-items: center; gap: 8px; margin: 8px 0; } .confirm-body input, .confirm-body select { flex: 1; min-width: 0; }
 .confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .viewer pre { flex: 1; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; font: 13px Consolas, monospace; background: var(--grid-back); }
+.session { margin-top: 12px; } .session > .tabs { margin-bottom: 8px; }
+.session pre { margin: 0; padding: 12px; min-height: 80px; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px Consolas, monospace; background: var(--grid-back); border: 1px solid var(--line); }
+.session div.note { white-space: normal; } .session .note p, .session .note ul { margin: 0 0 8px; }
+.details { columns: 380px; column-gap: 8px; margin-bottom: 8px; } .details section { break-inside: avoid; margin-bottom: 8px; background: var(--grid-back); border: 1px solid var(--line); }
+.details h3 { margin: 0; padding: 4px 8px; font-size: inherit; color: var(--tab-fore); background: var(--tab-back); }
+.details dl { display: grid; grid-template-columns: minmax(110px, 2fr) 3fr; margin: 0; } .details dt, .details dd { margin: 0; padding: 3px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .details dd { white-space: pre-wrap; } .details dd.large { color: var(--warning); font-weight: 700; }
+.history .table { max-height: 30vh; } .diff span { display: block; } .diff .added { background: #2e9e4a40; } .diff .removed { background: #d13b4240; } .diff .skipped { opacity: .7; font-style: italic; }
+.completed { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; } .completed > pre { flex: 2 1 420px; min-width: 0; } .completed > .table { flex: 1 1 320px; min-width: 0; } .completed > .pages { display: none; }
 .graph-viewer { inset: 2vh 1.5vw; }
 .graph-viewer .viewer-bar { gap: 8px; } .graph-viewer .summary { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-viewer > p { margin: 8px 12px; }

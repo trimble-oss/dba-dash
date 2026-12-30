@@ -239,7 +239,7 @@ public static partial class ReportLinks
     }
 
     /// <summary>A date as it came from the procedure, before it was changed to the person's time zone</summary>
-    private static DateTime ToUtc(DateTime date, string column, DataRow row, ReportRun run)
+    internal static DateTime ToUtc(DateTime date, string column, DataRow row, ReportRun run)
     {
         var index = run.Results.FirstOrDefault(r => r.Result.Table == row.Table)?.Index ?? 0;
         if (run.Layout.Results.GetValueOrDefault(index)?.Columns.GetValueOrDefault(column)?.ConvertToLocalTimeZone == false) return date;

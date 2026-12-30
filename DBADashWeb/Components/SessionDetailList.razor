@@ -1,0 +1,44 @@
+@using DBADash.PerformanceInsights
+@using DBADashWeb.Reports
+@using System.Globalization
+@* What is known about a session, in sections. *@
+
+<div class="details">
+    @foreach (var section in Sections)
+    {
+        <section>
+            <h3>@section.Title</h3>
+            <dl>
+                @foreach (var detail in section.Details)
+                {
+                    <dt>@detail.Name</dt>
+                    <dd class="@(IsLarge(detail) ? "large" : null)">@Text(detail)</dd>
+                }
+            </dl>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SessionDetailSection> Sections { get; set; } = null!;
+
+    /// <summary>The query text has tabs of its own</summary>
+    private const int MaxLength = 400;
+
+    /// <summary>Numbers that are amounts, where the others are IDs</summary>
+    private static readonly HashSet<string> Amounts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Duration (ms)", "logical_reads", "reads", "writes", "granted_query_memory_kb", "tempdb_current_mb", "tempdb_allocations_mb", "transaction_duration_ms", "total_elapsed_time", "cpu_time", "wait_time", "BlockCount", "BlockCountRecursive", "sleeping_session_idle_time_sec"
+    };
+
+    private static bool IsLarge(SessionDetail detail) => detail.Column.Equals("granted_query_memory_kb", StringComparison.OrdinalIgnoreCase) && Convert.ToDouble(detail.Value, CultureInfo.InvariantCulture) >= QueryInsights.LargeMemoryGrantKB;
+
+    private static string? Text(SessionDetail detail) => detail.Value switch
+    {
+        DateTime date => date.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+        bool yes => yes ? "Yes" : "No",
+        IFormattable amount when Amounts.Contains(detail.Column) => amount.ToString("#,0.##", CultureInfo.InvariantCulture),
+        string { Length: > MaxLength } text => text[..MaxLength] + "…",
+        var value => ReportParameters.Text(value)
+    };
+}

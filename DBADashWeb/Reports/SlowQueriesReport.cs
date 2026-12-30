@@ -82,6 +82,8 @@ public sealed class SlowQueriesReport : ReportBehaviour
         ])
     };
 
+    internal const string WhileRunning = "While Running";
+
     public static WebReport Detail { get; } = new()
     {
         ReportName = "Slow Queries", SchemaName = "dbo", ProcedureName = "SlowQueriesDetail_Get", QualifiedProcedureName = "dbo.SlowQueriesDetail_Get",
@@ -93,7 +95,7 @@ public sealed class SlowQueriesReport : ReportBehaviour
         [
             ("InstanceDisplayName", "Instance", null, null), ("DatabaseName", "Database", null, null), ("event_type", "Event Type", null, null),
             ("object_name", "Object Name", null, new ObjectExecutionLinkColumnInfo { TargetColumn = "object_name", DatabaseNameColumn = "DatabaseName" }),
-            ("timestamp", "Time", null, null), ("Duration", "Duration", null, null), ("DurationSec", "Duration (sec)", "N3", null), ("CPUTimeSec", "CPU (sec)", "N3", null),
+            ("timestamp", "Time", null, null), ("Duration", "Duration", null, null), (WhileRunning, WhileRunning, null, new SlowQuerySessionLink()), ("DurationSec", "Duration (sec)", "N3", null), ("CPUTimeSec", "CPU (sec)", "N3", null),
             ("logical_reads", "Logical Reads", "N0", null), ("physical_reads", "Physical Reads", "N0", null), ("writes", "Writes", "N0", null), ("row_count", "Row Count", "N0", null),
             ("username", "UserName", null, null), ("client_hostname", "Client", null, null), ("client_app_name", "App", null, null), ("context_info", "Context Info", null, null), ("result", "Result", null, null),
             ("session_id", "Session ID", "0", new SlowQuerySessionLink()), ("text", "Text", null, new TextLinkColumnInfo { TargetColumn = "text" }), ("workload_group", "Workload Group", null, null), ("resource_pool", "Resource Pool", null, null),
@@ -125,6 +127,7 @@ public sealed class SlowQueriesReport : ReportBehaviour
     {
         var all = columns.Select((c, i) => (c.Name, Column: new ColumnMetadata { Alias = c.Alias, FormatString = c.Format, Link = c.Link, DisplayIndex = i })).ToDictionary(c => c.Name, c => c.Column);
         foreach (var column in hidden ?? []) all[column] = new ColumnMetadata { Visible = false };
+        if (all.TryGetValue(WhileRunning, out var seen)) seen.Description = "The running queries snapshots that the session is in from when the query started to when it finished: its waits, plan and progress each time";
         if (highlight is { } h) all[h.Column].Highlighting = h.Rules;
         return new() { [0] = new CustomReportResult { ResultName = name, Columns = all } };
     }
