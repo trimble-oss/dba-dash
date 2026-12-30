@@ -1,11 +1,9 @@
-using DBADashGUI.AgentJobs;
 using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
-namespace DBADashGUI.ElasticJobs
+namespace DBADash.Timeline
 {
     /// <summary>
     /// The rows and bars of the elastic job timeline, from dbo.ElasticJobTimeline_Get (unmerged, with steps):
@@ -17,20 +15,52 @@ namespace DBADashGUI.ElasticJobs
     /// </list>
     /// Executions of a step against its targets share the job execution's ID, which is how they're grouped into runs.
     /// </summary>
-    internal static class ElasticJobTimelineModel
+    public static class ElasticJobTimelineModel
     {
         /// <summary>
         /// What the chart's bars don't carry.  For a bar of a target's execution, the <see cref="Target"/> and its <see cref="Lifecycle"/>
         /// (Skipped rather than the chart's Cancelled, say).  For a bar of a step's run, its targets by lifecycle, worst first.  StartUtc:
         /// the bar's start in UTC, for a run's duration across a DST change.
         /// </summary>
-        internal sealed record BarInfo(string Target, string Lifecycle, IReadOnlyList<(string Lifecycle, int Count)> TargetOutcomes, DateTime? StartUtc = null);
+        public sealed record BarInfo(string Target, string Lifecycle, IReadOnlyList<(string Lifecycle, int Count)> TargetOutcomes, DateTime? StartUtc = null);
 
         /// <summary>A step row's key, to keep it expanded or collapsed when the data is loaded again</summary>
-        internal static string StepKey(TimelineRowModel row) => row.JobName + "|" + row.Label;
+        public static string StepKey(TimelineRowModel row) => row.JobName + "|" + row.Label;
 
         /// <summary>True if the data has the target of each execution - not merged, so a row per target can be shown</summary>
         public static bool HasTargets(DataTable dt) => dt.Columns.Contains("target_database_name") && !dt.Columns.Contains("FailedRuns");
+
+        /// <summary>Executions are merged into spans of bars too close together to tell apart beyond this many (dbo.ElasticJobTimeline_Get's @MaxRows)</summary>
+        public const int MergeAboveRows = 20000;
+
+        /// <summary>
+        /// The timeline for dbo.ElasticJobTimeline_Get's data: with steps, a bar per run of a step and a row per target beneath it, and as
+        /// SQL Agent jobs are shown without them or where executions are merged.  The bars' HistoryId is the index of their row, as the
+        /// data has no ID that is a number.
+        /// </summary>
+        /// <param name="before">The model it replaces, if any.  Steps expanded in it stay expanded</param>
+        public static JobTimelineModel Build(DataTable dt, int instanceId, bool steps, JobTimelineModel before, Dictionary<TimelineBar, BarInfo> info)
+        {
+            if (steps && HasTargets(dt))
+            {
+                var stepCollapsed = (before?.Roots ?? Enumerable.Empty<TimelineRowModel>())
+                    .SelectMany(job => job.Children)
+                    .GroupBy(StepKey)
+                    .ToDictionary(g => g.Key, g => g.First().Collapsed);
+                return Build(dt, instanceId, stepCollapsed, info);
+            }
+            for (var i = 0; i < dt.Rows.Count; i++)
+            {
+                if ((int)dt.Rows[i]["Executions"] == 1 && dt.Rows[i]["job_execution_id"] != DBNull.Value)
+                {
+                    dt.Rows[i]["instance_id"] = i;
+                }
+            }
+            return JobTimelineModel.Build(dt, false, steps, instanceId);
+        }
+
+        /// <summary>Said when executions were merged.  Null when they weren't</summary>
+        public static string MergedText(DataTable dt) => dt.Columns.Contains("FailedRuns") ? "Executions close together are combined.  Select a shorter period to see each one." : null;
 
         /// <param name="dt">Timeline data with dates already converted to the app time zone, except RunDateTimeUtc.  The bars' HistoryId is the index of their row.</param>
         /// <param name="instanceId">The instance (job database) the data is for</param>
@@ -192,7 +222,7 @@ namespace DBADashGUI.ElasticJobs
         /// step runs against more than one server).  A server or pool is a target group member that was expanded into its databases -
         /// it's only listed where that failed.
         /// </summary>
-        internal static (string Label, string Description) TargetName(DataRow r, bool includeServer)
+        public static (string Label, string Description) TargetName(DataRow r, bool includeServer)
         {
             var server = r["target_server_name"] as string;
             var pool = r.Table.Columns.Contains("target_elastic_pool_name") ? r["target_elastic_pool_name"] as string : null;
@@ -218,7 +248,7 @@ namespace DBADashGUI.ElasticJobs
         }
 
         /// <summary>WaitingForRetry -&gt; Waiting for retry, TimedOut -&gt; Timed out</summary>
-        internal static string LifecycleText(string lifecycle) =>
+        public static string LifecycleText(string lifecycle) =>
             string.IsNullOrEmpty(lifecycle) ? lifecycle
                 : System.Text.RegularExpressions.Regex.Replace(lifecycle, "(?<=[a-z])(?=[A-Z])", " ") is var spaced && spaced.Length > 1
                     ? spaced[..1] + spaced[1..].ToLowerInvariant()
@@ -254,7 +284,7 @@ namespace DBADashGUI.ElasticJobs
             }
             lines.Add(("Start", bar.Start.ToString("G")));
             lines.Add(("End", bar.IsRunning ? "(still running)" : bar.End.ToString("G")));
-            lines.Add((bar.IsRunning ? "Elapsed" : "Duration", JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(bar.DurationSec), true)));
+            lines.Add((bar.IsRunning ? "Elapsed" : "Duration", TimelineView.FormatDuration(TimeSpan.FromSeconds(bar.DurationSec), true)));
             return lines;
         }
     }

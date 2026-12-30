@@ -1,10 +1,10 @@
+using DBADash.Timeline;
 using DBADashGUI.AgentJobs;
 using DBADashGUI.Performance;
 using Microsoft.Data.SqlClient;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -23,12 +23,6 @@ namespace DBADashGUI.ElasticJobs
     /// </summary>
     internal sealed class ElasticJobTimeline : UserControl, ISetContext, IRefreshData
     {
-        /// <summary>
-        /// Executions are merged into spans of bars too close together to tell apart beyond this many - a job that runs every minute
-        /// against hundreds of databases, over a long period.  A merged bar has no single execution to show.
-        /// </summary>
-        private const int MergeAboveRows = 20000;
-
         private readonly JobTimelineChart chart;
         private readonly ToolStripButton tsSteps;
         private readonly ToolStripButton tsProblemsOnly;
@@ -109,40 +103,19 @@ namespace DBADashGUI.ElasticJobs
             var problemsOnly = tsProblemsOnly.Checked;
             try
             {
-                // Merged on the server only if there are more than MergeAboveRows executions - one call either way, rather than fetching them
+                // Merged on the server only if there are more than that many executions - one call either way, rather than fetching them
                 // all to find out.  Merged bars are a few pixels wide at most - the narrowest the chart draws.
                 var mergeGapSec = Math.Max(1, (int)((toUtc - fromUtc).TotalSeconds / Math.Max(chart.ChartPixelWidth, 500) * 3));
-                var dt = await Task.Run(() => GetTimelineData(instanceId, fromUtc, toUtc, steps, problemsOnly, mergeGapSec, MergeAboveRows), cts.Token);
+                var dt = await Task.Run(() => GetTimelineData(instanceId, fromUtc, toUtc, steps, problemsOnly, mergeGapSec, ElasticJobTimelineModel.MergeAboveRows), cts.Token);
                 if (cts.IsCancellationRequested || IsDisposed) return;
 
                 var info = new Dictionary<TimelineBar, ElasticJobTimelineModel.BarInfo>();
-                JobTimelineModel newModel;
-                if (steps && ElasticJobTimelineModel.HasTargets(dt))
-                {
-                    // Steps as a bar per run, with a row per target beneath.  Steps the user expanded stay expanded.
-                    var stepCollapsed = (model?.Roots ?? Enumerable.Empty<TimelineRowModel>())
-                        .SelectMany(job => job.Children)
-                        .GroupBy(ElasticJobTimelineModel.StepKey)
-                        .ToDictionary(g => g.Key, g => g.First().Collapsed);
-                    newModel = ElasticJobTimelineModel.Build(dt, instanceId, stepCollapsed, info);
-                }
-                else
-                {
-                    // The chart's ID for a single execution: the row it came from (see the class summary)
-                    for (var i = 0; i < dt.Rows.Count; i++)
-                    {
-                        if ((int)dt.Rows[i]["Executions"] == 1 && dt.Rows[i]["job_execution_id"] != DBNull.Value)
-                        {
-                            dt.Rows[i]["instance_id"] = i;
-                        }
-                    }
-                    newModel = JobTimelineModel.Build(dt, false, steps, instanceId);
-                }
+                var newModel = ElasticJobTimelineModel.Build(dt, instanceId, steps, model, info);
                 data = dt;
                 model = newModel;
                 barInfo = info;
                 chart.Title = context.InstanceName;
-                chart.Banner = dt.Columns.Contains("FailedRuns") ? "Executions close together are combined.  Select a shorter period to see each one." : null;
+                chart.Banner = ElasticJobTimelineModel.MergedText(dt);
                 chart.SetData(newModel, fromUtc.ToAppTimeZone(), toUtc.ToAppTimeZone(), resetView);
                 resetView = false;
             }

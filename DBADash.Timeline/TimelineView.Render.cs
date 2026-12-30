@@ -1,18 +1,18 @@
-﻿using SkiaSharp;
+using DBADashSharedGUI;
+using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
-namespace DBADashGUI.AgentJobs
+namespace DBADash.Timeline
 {
-    internal sealed partial class JobTimelineChart
+    public sealed partial class TimelineView
     {
-        /// <summary>Set while rendering for an image, which is taller than the control so every row fits.</summary>
+        /// <summary>Set while rendering for an image, which is taller than the view so every row fits.</summary>
         private int? _exportHeight;
 
-        private float CanvasHeight => _exportHeight ?? _canvas.Height;
+        private float CanvasHeight => _exportHeight ?? Height;
 
         private SKTypeface _typeface;
         private SKTypeface _boldTypeface;
@@ -81,12 +81,11 @@ namespace DBADashGUI.AgentJobs
             public SKColor TipFore;
         }
 
-        private static Palette GetPalette()
+        private Palette GetPalette()
         {
-            var theme = DBADashUser.SelectedTheme;
-            var back = theme.TimelineChartBackColor.ToSKColor();
-            var fore = theme.TimelineLabelColor.ToSKColor();
-            var grid = theme.TimelineGridColor.ToSKColor();
+            var back = Theme.Back.ToSKColor();
+            var fore = Theme.Label.ToSKColor();
+            var grid = Theme.Grid.ToSKColor();
             return new Palette
             {
                 Back = back,
@@ -99,8 +98,8 @@ namespace DBADashGUI.AgentJobs
                 Grid = grid.WithAlpha(35),
                 GridStrong = grid.WithAlpha(90),
                 Accent = DashColors.Information.ToSKColor(),
-                TipBack = theme.TimelineToolTipBackColor.ToSKColor(),
-                TipFore = theme.TimelineToolTipForeColor.ToSKColor()
+                TipBack = Theme.TipBack.ToSKColor(),
+                TipFore = Theme.TipFore.ToSKColor()
             };
         }
 
@@ -497,7 +496,7 @@ namespace DBADashGUI.AgentJobs
                 var text = _legendCounts.GetValueOrDefault(status).ToString("N0");
                 var textWidth = _smallFont.MeasureText(text, (SKPaint)null);
                 var rect = new SKRect(x - 2 * Dpi, y - 10 * Dpi, x + 14 * Dpi + textWidth + 4 * Dpi, y + 4 * Dpi);
-                var color = TimelineBar.StatusColor(status).ToSKColor();
+                var color = TimelineBar.StatusColor(status, Theme.IsDark).ToSKColor();
                 _fill.Color = hidden ? color.WithAlpha(60) : color;
                 canvas.DrawRoundRect(new SKRect(x, y - 8 * Dpi, x + 10 * Dpi, y + 2 * Dpi), 2 * Dpi, 2 * Dpi, _fill);
                 _text.Color = hidden ? p.Dim.WithAlpha(120) : p.Fore;
@@ -529,7 +528,7 @@ namespace DBADashGUI.AgentJobs
 
         private SKColor BarColor(TimelineBar bar)
         {
-            var color = TimelineBar.StatusColor(ShownStatus(bar)).ToSKColor();
+            var color = TimelineBar.StatusColor(ShownStatus(bar), Theme.IsDark).ToSKColor();
             if (_selectedBar != null && !SameJob(bar, _selectedBar)) color = color.WithAlpha(90);
             if (bar == _hoverBar) color = Blend(color, SKColors.White, 0.2f);
             return color;
@@ -597,8 +596,8 @@ namespace DBADashGUI.AgentJobs
             if (bar.IsDense) DrawHatch(canvas, rect, radius, color);
 
             // Overlaps no move could avoid faintly, then the ones a move could change over them
-            DrawHighlights(canvas, bar, bar.FaintHighlights, TimelineBar.FaintHighlightColor.ToSKColor(), rect, radius, color.Alpha);
-            DrawHighlights(canvas, bar, bar.Highlights, TimelineBar.HighlightColor.ToSKColor(), rect, radius, color.Alpha);
+            DrawHighlights(canvas, bar, bar.FaintHighlights, TimelineBar.FaintHighlightColor(Theme.IsDark).ToSKColor(), rect, radius, color.Alpha);
+            DrawHighlights(canvas, bar, bar.Highlights, TimelineBar.HighlightColor(Theme.IsDark).ToSKColor(), rect, radius, color.Alpha);
 
             if (bar.IsRunning || bar.GhostStart.HasValue)
             {
@@ -715,7 +714,7 @@ namespace DBADashGUI.AgentJobs
             var rect = new SKRect(left, top, right, top + LaneHeight - 4 * Dpi);
             rect.Inflate(-0.5f * Dpi, -0.5f * Dpi);
             _dashed.PathEffect = DashEffect(2 * Dpi, 2 * Dpi);
-            _dashed.Color = TimelineBar.StatusColor(status).ToSKColor();
+            _dashed.Color = TimelineBar.StatusColor(status, Theme.IsDark).ToSKColor();
             canvas.DrawRoundRect(rect, 3 * Dpi, 3 * Dpi, _dashed);
         }
 
@@ -759,7 +758,7 @@ namespace DBADashGUI.AgentJobs
             _fill.Color = p.Panel;
             canvas.DrawRect(new SKRect(0, RowsTop, LabelWidth, RowsBottom), _fill);
             var hasGroups = _model.Roots.Any(r => r.IsGroup);
-            var focusRow = _canvas.Focused && _exportHeight == null ? FocusRow : null;
+            var focusRow = IsFocused && _exportHeight == null ? FocusRow : null;
 
             foreach (var row in rows)
             {
@@ -792,7 +791,7 @@ namespace DBADashGUI.AgentJobs
                     var badge = failures.ToString("N0");
                     var w = _smallFont.MeasureText(badge, (SKPaint)null) + 10 * Dpi;
                     var pill = new SKRect(right - w, lane.MidY - 8 * Dpi, right, lane.MidY + 8 * Dpi);
-                    _fill.Color = TimelineBar.StatusColor(RunStatus.Failed).ToSKColor();
+                    _fill.Color = TimelineBar.StatusColor(RunStatus.Failed, Theme.IsDark).ToSKColor();
                     canvas.DrawRoundRect(pill, pill.Height / 2, pill.Height / 2, _fill);
                     _text.Color = SKColors.White;
                     canvas.DrawText(badge, pill.MidX, CenterBaseline(pill, _smallFont), SKTextAlign.Center, _smallFont, _text);
@@ -804,7 +803,7 @@ namespace DBADashGUI.AgentJobs
                 if (status != null)
                 {
                     var w = _smallFont.MeasureText(status, (SKPaint)null);
-                    _text.Color = row.LoadError != null ? TimelineBar.StatusColor(RunStatus.Failed).ToSKColor() : p.Dim;
+                    _text.Color = row.LoadError != null ? TimelineBar.StatusColor(RunStatus.Failed, Theme.IsDark).ToSKColor() : p.Dim;
                     canvas.DrawText(status, right - w, CenterBaseline(lane, _smallFont), SKTextAlign.Left, _smallFont, _text);
                     right -= w + 6 * Dpi;
                 }
@@ -813,7 +812,8 @@ namespace DBADashGUI.AgentJobs
                 _text.Color = row.Parent != null ? Blend(p.Fore, p.Back, 0.15f) : p.Fore;
                 canvas.DrawText(Ellipsize(row.Label, font, right - x), x, CenterBaseline(lane, font), SKTextAlign.Left, font, _text);
 
-                if (row.Collapsed)
+                // An instance's jobs, and how many targets a step has, aren't steps
+                if (row.Collapsed && row.Kind == TimelineRowKind.Job)
                 {
                     _text.Color = p.Dim;
                     var stepCount = row.Children.Count;
@@ -869,7 +869,7 @@ namespace DBADashGUI.AgentJobs
         private void DrawNowLine(SKCanvas canvas, Palette p)
         {
             if (!ShowNowLine) return;
-            var now = DateTime.UtcNow.ToAppTimeZone();
+            var now = Now();
             if (now < _viewFrom || now > _viewTo) return;
             var x = TimeToX(now);
             using var dash = SKPathEffect.CreateDash(new[] { 4 * Dpi, 3 * Dpi }, 0);
@@ -893,20 +893,28 @@ namespace DBADashGUI.AgentJobs
             _stroke.PathEffect = null;
 
             var t = XToTime(_mouse.X);
-            var format = ViewTicks < TimeSpan.FromHours(6).Ticks ? "HH:mm:ss" : "dd MMM HH:mm";
-            DrawPill(canvas, t.ToString(format), _mouse.X, HeaderHeight - 14 * Dpi, p.Fore, p.Back);
+            DrawPill(canvas, TimeText(t), _mouse.X, HeaderHeight - 14 * Dpi, p.Fore, p.Back);
 
             // How many were running then, on the band
-            if (ShowConcurrency && ConcurrencyAt(t) is int running)
+            if (RunningText(t) is { } running)
             {
-                DrawPill(canvas, running == 1 ? "1 job running" : $"{running:N0} jobs running", _mouse.X, HeaderHeight + ConcurrencyBandHeight / 2, p.Accent, SKColors.White);
+                DrawPill(canvas, running, _mouse.X, HeaderHeight + ConcurrencyBandHeight / 2, p.Accent, SKColors.White);
             }
             // And the CPU then
-            if (ShowCpu && CpuAt(t) is { } cpu)
+            if (CpuText(t) is { } cpu)
             {
-                DrawPill(canvas, $"CPU {cpu.Sql + cpu.Other:0}% (SQL {cpu.Sql:0}%), peak {cpu.Max:0}%", _mouse.X, HeaderHeight + ConcurrencyBandHeight + CpuBandHeight / 2, CpuColor, SKColors.White);
+                DrawPill(canvas, cpu, _mouse.X, HeaderHeight + ConcurrencyBandHeight + CpuBandHeight / 2, CpuColor, SKColors.White);
             }
         }
+
+        /// <summary>A time pointed at, with seconds when zoomed in enough for them to matter</summary>
+        public string TimeText(DateTime t) => t.ToString(ViewTicks < TimeSpan.FromHours(6).Ticks ? "HH:mm:ss" : "dd MMM HH:mm");
+
+        /// <summary>How many jobs were running at a time, or null without the band or outside its data</summary>
+        public string RunningText(DateTime t) => ShowConcurrency && ConcurrencyAt(t) is int running ? running == 1 ? "1 job running" : $"{running:N0} jobs running" : null;
+
+        /// <summary>The CPU at a time, or null without the band or where there's no data</summary>
+        public string CpuText(DateTime t) => ShowCpu && CpuAt(t) is { } cpu ? $"CPU {cpu.Sql + cpu.Other:0}% (SQL {cpu.Sql:0}%), peak {cpu.Max:0}%" : null;
 
         private static readonly SKColor CpuColor = new(0x1f, 0x77, 0xb4);
         private static readonly SKColor CpuOtherColor = new(0x9a, 0xa5, 0xb1);
@@ -921,10 +929,10 @@ namespace DBADashGUI.AgentJobs
             var top = HeaderHeight + ConcurrencyBandHeight;
             var bottom = top + CpuBandHeight;
             _fill.Color = p.Panel;
-            canvas.DrawRect(new SKRect(0, top, _canvas.Width, bottom), _fill);
+            canvas.DrawRect(new SKRect(0, top, Width, bottom), _fill);
             _stroke.Color = p.GridStrong;
             _stroke.StrokeWidth = 1;
-            canvas.DrawLine(0, bottom, _canvas.Width, bottom, _stroke);
+            canvas.DrawLine(0, bottom, Width, bottom, _stroke);
 
             // The samples in view
             var inView = _cpu.Where(s => s.End > _viewFrom && s.Start < _viewTo).ToList();
@@ -978,10 +986,10 @@ namespace DBADashGUI.AgentJobs
             var top = HeaderHeight;
             var bottom = HeaderHeight + ConcurrencyBandHeight;
             _fill.Color = p.Panel;
-            canvas.DrawRect(new SKRect(0, top, _canvas.Width, bottom), _fill);
+            canvas.DrawRect(new SKRect(0, top, Width, bottom), _fill);
             _stroke.Color = p.GridStrong;
             _stroke.StrokeWidth = 1;
-            canvas.DrawLine(0, bottom, _canvas.Width, bottom, _stroke);
+            canvas.DrawLine(0, bottom, Width, bottom, _stroke);
 
             // The slices in view, and the highest of them for the scale
             var first = _bandPeaks.Length == 0 ? 0 : Math.Max(0, BandSliceAt(_viewFrom < _bandEdges[0] ? _bandEdges[0] : _viewFrom));
@@ -1079,7 +1087,7 @@ namespace DBADashGUI.AgentJobs
                         if (!IsVisible(bar)) continue;
                         var x1 = PeriodTimeToX(bar.Start < _periodFrom ? _periodFrom : bar.Start, local);
                         var x2 = Math.Max(x1 + 1, PeriodTimeToX(bar.End > _periodTo ? _periodTo : bar.End, local));
-                        _fill.Color = TimelineBar.StatusColor(ShownStatus(bar)).ToSKColor().WithAlpha(200);
+                        _fill.Color = TimelineBar.StatusColor(ShownStatus(bar), Theme.IsDark).ToSKColor().WithAlpha(200);
                         canvas.DrawRect(new SKRect(x1, y, x2, y + rowHeight), _fill);
                     }
                 }
@@ -1091,10 +1099,10 @@ namespace DBADashGUI.AgentJobs
         private void DrawOverview(SKCanvas canvas, Palette p)
         {
             _fill.Color = p.Header;
-            canvas.DrawRect(new SKRect(0, RowsBottom, _canvas.Width, CanvasHeight), _fill);
+            canvas.DrawRect(new SKRect(0, RowsBottom, Width, CanvasHeight), _fill);
             _stroke.Color = p.GridStrong;
             _stroke.StrokeWidth = 1;
-            canvas.DrawLine(0, RowsBottom, _canvas.Width, RowsBottom, _stroke);
+            canvas.DrawLine(0, RowsBottom, Width, RowsBottom, _stroke);
 
             var strip = OverviewRect;
             _fill.Color = p.Back;
@@ -1140,6 +1148,14 @@ namespace DBADashGUI.AgentJobs
             canvas.DrawRoundRect(thumb, thumb.Width / 2, thumb.Width / 2, _fill);
         }
 
+        /// <summary>What can be done with a bar, for its tooltip.  Null for nothing</summary>
+        public string Hint(TimelineBar bar) => bar.IsSummary ? (bar.Row.Collapsed ? "Double-click to show the instance's jobs" : null)
+            : RowShiftSnap.HasValue ? "Drag sideways to move the job's start time"
+            : ActivateHint && BarActivated != null && bar.IsSingleExecution ? $"Double-click for {BarActivatedText.ToLowerInvariant()}" : null;
+
+        /// <summary>The colour of a bar's tooltip title</summary>
+        public Color TipColor(TimelineBar bar) => bar.TooltipColor ?? TimelineBar.StatusColor(ShownStatus(bar), Theme.IsDark);
+
         private void DrawTooltip(SKCanvas canvas, Palette p, TimelineBar bar, int width, int height)
         {
             var lines = BarDetails(bar);
@@ -1149,9 +1165,7 @@ namespace DBADashGUI.AgentJobs
             var labelWidth = lines.Select(l => _smallFont.MeasureText(l.Item1, (SKPaint)null)).DefaultIfEmpty().Max() + 10 * Dpi;
             var valueWidth = lines.Select(l => _font.MeasureText(l.Item2, (SKPaint)null)).DefaultIfEmpty().Max();
             var titleWidth = Math.Min(_boldFont.MeasureText(bar.JobName, (SKPaint)null), 420 * Dpi);
-            var hint = bar.IsSummary ? (bar.Row.Collapsed ? "Double-click to show the instance's jobs" : null)
-                : RowShiftSnap.HasValue ? "Drag sideways to move the job's start time"
-                : ActivateHint && BarActivated != null && bar.IsSingleExecution ? $"Double-click for {BarActivatedText.ToLowerInvariant()}" : null;
+            var hint = Hint(bar);
             var hintWidth = hint == null ? 0 : _smallFont.MeasureText(hint, (SKPaint)null);
             var w = Math.Max(Math.Max(titleWidth, hintWidth), labelWidth + valueWidth) + pad * 2;
             var h = titleHeight + (lines.Count + (hint == null ? 0 : 1)) * lineHeight + pad;
@@ -1173,7 +1187,7 @@ namespace DBADashGUI.AgentJobs
             var title = new SKRect(rect.Left, rect.Top, rect.Right, rect.Top + titleHeight);
             canvas.Save();
             canvas.ClipRoundRect(new SKRoundRect(rect, radius), antialias: true);
-            _fill.Color = (bar.TooltipColor ?? TimelineBar.StatusColor(ShownStatus(bar))).ToSKColor();
+            _fill.Color = TipColor(bar).ToSKColor();
             canvas.DrawRect(title, _fill);
             canvas.Restore();
             _text.Color = SKColors.White;

@@ -1,8 +1,8 @@
+using DBADash.Timeline;
 using Microsoft.Data.SqlClient;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -26,12 +26,6 @@ namespace DBADashGUI.AgentJobs
 
         /// <summary>The banner a failed CPU fetch put up - taken down when a later one works</summary>
         private string cpuError;
-
-        /// <summary>Groupings to fetch CPU at, in minutes.  Collected a minute at a time; an hour or more comes from the hourly table.</summary>
-        private static readonly int[] CpuGroupings = { 1, 2, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440 };
-
-        /// <summary>About this many pixels a column</summary>
-        private const int CpuPixelsPerGroup = 3;
 
         private bool CpuAvailable => context != null && !MultiInstance;
 
@@ -70,8 +64,7 @@ namespace DBADashGUI.AgentJobs
             if (!chart.ShowCpu || chart.ViewTo <= chart.ViewFrom) return;
             if (!ViewToUtc(out var viewFrom, out var viewTo)) return;
             var span = viewTo - viewFrom;
-            var target = span.TotalMinutes / Math.Max(1, chart.TimeAxisWidth / CpuPixelsPerGroup);
-            var group = CpuGroupings.FirstOrDefault(g => g >= target, CpuGroupings[^1]);
+            var group = TimelineData.CpuGroupMinutes(span, chart.TimeAxisWidth);
             if (!force && cpuFromUtc <= viewFrom && cpuToUtc >= viewTo && cpuGroupMins == group) return;
 
             var periodFrom = FromDateUtc;
@@ -100,7 +93,7 @@ namespace DBADashGUI.AgentJobs
         }
 
         /// <summary>CPU grouped to <paramref name="groupMins"/> minutes, each group converted to the app time zone</summary>
-        private static List<JobTimelineChart.CpuSample> GetCpu(int instanceId, DateTime fromUtc, DateTime toUtc, int groupMins)
+        private static List<TimelineView.CpuSample> GetCpu(int instanceId, DateTime fromUtc, DateTime toUtc, int groupMins)
         {
             using var cn = new SqlConnection(Common.ConnectionString);
             using var cmd = new SqlCommand("dbo.CPU_Get", cn) { CommandType = CommandType.StoredProcedure, CommandTimeout = Config.DefaultCommandTimeout };
@@ -111,14 +104,7 @@ namespace DBADashGUI.AgentJobs
             cmd.Parameters.AddWithValue("@DateGroupingMin", groupMins);
             var dt = new DataTable();
             da.Fill(dt);
-            return dt.Rows.Cast<DataRow>()
-                .Select(r =>
-                {
-                    var startUtc = (DateTime)r["EventTime"];
-                    return new JobTimelineChart.CpuSample(startUtc.ToAppTimeZone(), startUtc.AddMinutes(groupMins).ToAppTimeZone(),
-                        Convert.ToSingle(r["SQLProcessCPU"]), Convert.ToSingle(r["OtherCPU"]), Convert.ToSingle(r["MaxCPU"]));
-                })
-                .ToList();
+            return TimelineData.Cpu(dt, groupMins, DateHelper.ToAppTimeZone);
         }
     }
 }

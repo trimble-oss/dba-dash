@@ -1,4 +1,5 @@
-﻿using DBADashGUI.AgentJobs;
+using DBADash.Timeline;
+using DBADashGUI.AgentJobs;
 using DBADashGUI.CustomReports;
 using DBADashGUI.Performance;
 using Humanizer;
@@ -10,7 +11,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using System.Windows.Forms;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
 namespace DBADashGUI.Checks
 {

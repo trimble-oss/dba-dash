@@ -1,3 +1,4 @@
+using DBADash.Timeline;
 using DBADashGUI.Performance;
 using DBADashGUI.Theme;
 using Microsoft.Data.SqlClient;
@@ -7,9 +8,7 @@ using System.Data;
 using System.Drawing;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
 namespace DBADashGUI.AgentJobs
 {
@@ -212,26 +211,7 @@ namespace DBADashGUI.AgentJobs
                     _endUtc = dt.AsEnumerable().Max(r => (DateTime)r["FinishDateTime"]);
                 }
                 DateHelper.ConvertUTCToAppTimeZone(ref dt);
-                dt.Columns.Add("Status", typeof(string));
-                dt.Columns.Add("Duration", typeof(string));
-                dt.Columns.Add("Typical", typeof(string));
-                dt.Columns.Add("IsSlow", typeof(bool));
-                foreach (DataRow r in dt.Rows)
-                {
-                    var status = (RunStatus)(int)r["run_status"];
-                    var duration = (int)r["RunDurationSec"];
-                    r["Status"] = status == RunStatus.InProgress ? "In Progress" : status.ToString();
-                    r["Duration"] = JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(duration), true);
-                    if (r["TypicalDurationSec"] is long typical)
-                    {
-                        r["Typical"] = JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(typical), true);
-                        r["IsSlow"] = IsSlow(duration, typical);
-                    }
-                    else
-                    {
-                        r["IsSlow"] = false;
-                    }
-                }
+                JobExecution.Describe(dt);
 
                 // Pin the form to the execution: once a running one has finished, a refresh stays on it rather than
                 // following the next run.  While it's running, remember a time inside it for the same reason.
@@ -250,11 +230,11 @@ namespace DBADashGUI.AgentJobs
                 }
 
                 _dt = dt;
-                _summary.Text = Summary(dt);
+                _summary.Text = JobExecution.Summary(dt, _jobName);
                 _runningQueries.Enabled = dt.Rows.Count > 0;
 
                 var model = JobTimelineModel.Build(dt, singleJob: true, includeSteps: true);
-                var (from, to) = Period(dt);
+                var (from, to) = JobExecution.Period(dt);
                 _chart.SetData(model, from, to, _newExecution);
                 _newExecution = false;
 
@@ -278,12 +258,8 @@ namespace DBADashGUI.AgentJobs
                 }
                 else
                 {
-                    // Start on the step that failed - that's usually why someone is looking - then any other step that didn't
-                    // succeed, then a step that ran long, else the outcome.
-                    SelectRow(r => (int)r["step_id"] != 0 && (int)r["run_status"] == (int)RunStatus.Failed);
-                    if (_grid.SelectedRows.Count == 0) SelectRow(r => (int)r["step_id"] != 0 && (int)r["run_status"] != (int)RunStatus.Succeeded);
-                    if (_grid.SelectedRows.Count == 0) SelectRow(r => (int)r["step_id"] != 0 && (bool)r["IsSlow"]);
-                    if (_grid.SelectedRows.Count == 0) SelectRow(r => (int)r["step_id"] == 0);
+                    var start = JobExecution.StartRow(dt);
+                    SelectRow(r => r == start);
                 }
                 _selectHistoryId = null;
             }
@@ -291,46 +267,6 @@ namespace DBADashGUI.AgentJobs
             {
                 CommonShared.ShowExceptionDialog(ex, "Error loading job execution");
             }
-        }
-
-        /// <summary>At least twice the typical duration, and a minute longer - so a 2 second step taking 5 isn't flagged.</summary>
-        private static bool IsSlow(long durationSec, long typicalSec) => durationSec >= typicalSec * 2 && durationSec - typicalSec >= 60;
-
-        /// <summary>The span of the execution, with a little room either side so the bars aren't against the edges.</summary>
-        private static (DateTime From, DateTime To) Period(DataTable dt)
-        {
-            if (dt.Rows.Count == 0) return (DateTime.Now.AddMinutes(-1), DateTime.Now);
-            var start = dt.AsEnumerable().Min(r => (DateTime)r["RunDateTime"]);
-            var end = dt.AsEnumerable().Max(r => (DateTime)r["FinishDateTime"]);
-            var margin = TimeSpan.FromTicks(Math.Max((end - start).Ticks / 40, TimeSpan.TicksPerSecond));
-            return (start - margin, end + margin);
-        }
-
-        private string Summary(DataTable dt)
-        {
-            if (dt.Rows.Count == 0) return $"{_jobName}{Environment.NewLine}No history found for this execution.  It may have been purged from the repository.";
-            var outcome = dt.AsEnumerable().FirstOrDefault(r => (int)r["step_id"] == 0);
-            var steps = dt.AsEnumerable().Where(r => (int)r["step_id"] != 0).ToList();
-            var sb = new StringBuilder(_jobName).AppendLine();
-            if (outcome != null)
-            {
-                sb.Append((string)outcome["Status"]);
-                sb.Append($"  ·  Started {(DateTime)outcome["RunDateTime"]:G}");
-                sb.Append((int)outcome["run_status"] == (int)RunStatus.InProgress ? $"  ·  Elapsed {outcome["Duration"]}" : $"  ·  Finished {(DateTime)outcome["FinishDateTime"]:G}  ·  Duration {outcome["Duration"]}");
-                if (outcome["Typical"] is string typical) sb.Append($" (typical {typical})");
-            }
-            else
-            {
-                sb.Append("No job outcome recorded");
-            }
-            sb.Append($"  ·  {steps.Select(r => (int)r["step_id"]).Distinct().Count()} steps run");
-            var retries = steps.Count(r => (int)r["run_status"] == (int)RunStatus.Retry);
-            if (retries > 0) sb.Append($"  ·  {retries} {(retries == 1 ? "retry" : "retries")}");
-            var failed = steps.Count(r => (int)r["run_status"] == (int)RunStatus.Failed);
-            if (failed > 0) sb.Append($"  ·  {failed} failed");
-            var slow = steps.Count(r => (bool)r["IsSlow"]);
-            if (slow > 0) sb.Append($"  ·  {slow} ran long");
-            return sb.ToString();
         }
 
         private void SelectRow(Func<DataRow, bool> match)
@@ -385,37 +321,7 @@ namespace DBADashGUI.AgentJobs
         private void ShowMessage()
         {
             var row = SelectedRow;
-            _message.Text = row == null ? string.Empty : StepDetails(row, _formatMessage.Checked);
-        }
-
-        private static string StepDetails(DataRow r, bool format)
-        {
-            var sb = new StringBuilder();
-            var stepId = (int)r["step_id"];
-            sb.AppendLine(stepId == 0 ? "Job outcome" : $"Step {stepId}: {r["step_name"]}");
-            sb.Append($"Status: {r["Status"]}    Start: {(DateTime)r["RunDateTime"]:G}    Duration: {r["Duration"]}");
-            if (r["Typical"] is string typical) sb.Append($" (typical {typical})");
-            if (r["retries_attempted"] is int retries && retries > 0) sb.Append($"    Retries: {retries}");
-            if (r["sql_message_id"] is int msgId && msgId != 0) sb.Append($"    Message ID: {msgId}");
-            if (r["sql_severity"] is int severity && severity != 0) sb.Append($"    Severity: {severity}");
-            sb.AppendLine().AppendLine();
-            var message = Convert.ToString(r["message"]);
-            sb.Append(format ? FormatAgentMessage(message) : message);
-            return sb.ToString().Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
-        }
-
-        /// <summary>
-        /// Agent stores a step's output as one line.  For a T-SQL step each message printed ends with its SQLSTATE and
-        /// number, e.g. "Done [SQLSTATE 01000] (Message 50000)", and Agent's own sentences are separated by two spaces
-        /// ("Executed as user: X.  The step failed.").  Break the text at those points.
-        /// </summary>
-        internal static string FormatAgentMessage(string message)
-        {
-            if (string.IsNullOrEmpty(message)) return string.Empty;
-            // Keep a full stop that follows the last message on its line: "(Message 50000).  The step succeeded."
-            var text = Regex.Replace(message, @"(\[SQLSTATE \w{5}\]\s*\((?:Message|Error) -?\d+\)\.?)\s*", "$1\n");
-            text = Regex.Replace(text, @"\.\s{2,}(?=\S)", ".\n");
-            return text.Trim();
+            _message.Text = row == null ? string.Empty : JobExecution.StepDetails(row, _formatMessage.Checked);
         }
 
         private void Grid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -425,7 +331,7 @@ namespace DBADashGUI.AgentJobs
             {
                 case "Status":
                     {
-                        var color = TimelineBar.StatusColor((RunStatus)(int)drv["run_status"]);
+                        var color = TimelineBar.StatusColor((RunStatus)(int)drv["run_status"], DBADashUser.IsDarkTheme);
                         e.CellStyle.BackColor = color;
                         e.CellStyle.ForeColor = Color.White;
                         e.CellStyle.SelectionBackColor = ControlPaint.Dark(color, 0.05f);
@@ -478,7 +384,7 @@ namespace DBADashGUI.AgentJobs
             var sb = new StringBuilder(_summary.Text).AppendLine().AppendLine();
             foreach (DataRow r in _dt.Rows)
             {
-                sb.AppendLine(StepDetails(r, _formatMessage.Checked)).AppendLine();
+                sb.AppendLine(JobExecution.StepDetails(r, _formatMessage.Checked)).AppendLine();
             }
             Clipboard.SetText(sb.ToString());
         }

@@ -1,3 +1,4 @@
+using DBADash.Timeline;
 using DBADash.JobSchedules;
 using System;
 using System.Collections.Generic;
@@ -112,8 +113,8 @@ namespace DBADashGUI.AgentJobs
             var before = anyMoves ? _plan.InBusyHours(job, Busy, false, _rangeFrom, _rangeTo) : after;
             r["BusyRuns"] = after.Runs;
             r["BusyRunsChange"] = after.Runs - before.Runs;
-            r["BusyDetail"] = $"Runs in busy hours over the range: {after.Runs:N0} ({JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(after.Seconds))})" +
-                              (anyMoves ? $", was {before.Runs:N0} ({JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(before.Seconds))}) before the moves" : "");
+            r["BusyDetail"] = $"Runs in busy hours over the range: {after.Runs:N0} ({TimelineView.FormatDuration(TimeSpan.FromSeconds(after.Seconds))})" +
+                              (anyMoves ? $", was {before.Runs:N0} ({TimelineView.FormatDuration(TimeSpan.FromSeconds(before.Seconds))}) before the moves" : "");
         }
 
         /// <summary>Which previewed runs are in busy hours, for the amber outlines - and how many</summary>

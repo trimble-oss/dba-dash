@@ -1,3 +1,4 @@
+using DBADash.Timeline;
 using DBADash.JobSchedules;
 using System;
 using System.Collections.Generic;
@@ -241,6 +242,6 @@ namespace DBADashGUI.AgentJobs
 
         private static string OwnCopy(int count) => count == 1 ? "1 job its own copy" : $"{count} jobs their own copies";
 
-        private static string Format(double seconds) => seconds == 0 ? "none" : JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(seconds));
+        private static string Format(double seconds) => seconds == 0 ? "none" : TimelineView.FormatDuration(TimeSpan.FromSeconds(seconds));
     }
 }

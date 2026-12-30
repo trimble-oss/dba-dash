@@ -1,4 +1,5 @@
-﻿using DBADash.JobSchedules;
+using DBADash.Timeline;
+using DBADash.JobSchedules;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -150,7 +151,7 @@ namespace DBADashGUI.AgentJobs
 
         /// <summary>+4m 10s, -1h 2m, or blank for no change</summary>
         private static string FormatChange(double seconds) =>
-            Math.Abs(seconds) < 0.5 ? "" : (seconds > 0 ? "+" : "-") + JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(Math.Abs(seconds)));
+            Math.Abs(seconds) < 0.5 ? "" : (seconds > 0 ? "+" : "-") + TimelineView.FormatDuration(TimeSpan.FromSeconds(Math.Abs(seconds)));
 
         /// <summary>Which pairs of previewed jobs overlap, with the moves, and how that's changed - beside the jobs</summary>
         private readonly DBADashDataGridView _pairsGrid = new()
@@ -564,7 +565,7 @@ namespace DBADashGUI.AgentJobs
             var min = EffectiveMinDurationSec();
             _whatIfTable.DefaultView.RowFilter = min <= 0 ? "" : $"ExpectedSec IS NULL OR ExpectedSec >= {min.ToString(CultureInfo.InvariantCulture)}";
             var hidden = _plan.Jobs.Count(j => !LongEnough(j));
-            var shown = min <= 0 ? "all durations" : JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(min)) + " or longer";
+            var shown = min <= 0 ? "all durations" : TimelineView.FormatDuration(TimeSpan.FromSeconds(min)) + " or longer";
             DurationFilterText = min <= 0 ? "All jobs" : $"Jobs {shown}" + (_minDuration == null ? " (auto)" : "");
             DurationFilterDetail = hidden == 0 ? "Every job is listed." : $"{hidden} shorter {(hidden == 1 ? "job is" : "jobs are")} left off the plan.";
             DurationFilterChanged?.Invoke(this, EventArgs.Empty);
@@ -613,7 +614,7 @@ namespace DBADashGUI.AgentJobs
                 var seconds = Convert.ToDouble(e.Value);
                 var change = grid.Rows[e.RowIndex].DataBoundItem is DataRowView { Row: var row } && row[changeColumn] is double c ? c : 0;
                 var changeText = FormatChange(change);
-                e.Value = (seconds < 0.5 ? (Math.Abs(change) < 0.5 ? "" : "none") : JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(seconds))) +
+                e.Value = (seconds < 0.5 ? (Math.Abs(change) < 0.5 ? "" : "none") : TimelineView.FormatDuration(TimeSpan.FromSeconds(seconds))) +
                           (changeText.Length == 0 ? "" : $" ({changeText})");
                 if (Math.Abs(change) >= 0.5) e.CellStyle.ForeColor = change > 0 ? DashColors.Fail : DashColors.Success;
                 e.FormattingApplied = true;
@@ -637,7 +638,7 @@ namespace DBADashGUI.AgentJobs
             }
             if (!DurationColumns.Contains(name)) return;
             var duration = Convert.ToDouble(e.Value);
-            e.Value = duration == 0 ? "" : JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(duration));
+            e.Value = duration == 0 ? "" : TimelineView.FormatDuration(TimeSpan.FromSeconds(duration));
             e.FormattingApplied = true;
         }
 
@@ -832,7 +833,7 @@ namespace DBADashGUI.AgentJobs
         private static string DurationDetail(DataRow stats, double? busy)
         {
             if (stats == null) return "No successful runs in the last 14 days";
-            string Time(object seconds) => seconds is DBNull or null ? "-" : JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(Convert.ToDouble(seconds)));
+            string Time(object seconds) => seconds is DBNull or null ? "-" : TimelineView.FormatDuration(TimeSpan.FromSeconds(Convert.ToDouble(seconds)));
             var runs = Convert.ToInt32(stats["Runs"]);
             var scheduled = stats["FromScheduled"] is true;
             var other = stats["OtherRuns"] is int o ? o : 0;
@@ -1043,7 +1044,7 @@ namespace DBADashGUI.AgentJobs
             _shown = (included, runs, overlaps, from, to, anyMoves);
             if (_preview == null) return;
             // The outcomes there are, counted as on the timeline, then the overlaps - over the whole range, not just what's in view
-            var statusCounts = new Dictionary<TimelineRow.RunStatus, int>();
+            var statusCounts = new Dictionary<RunStatus, int>();
             var (overlapping, unavoidableOnly) = (0, 0);
             for (var i = 0; i < runs.Count; i++)
             {
@@ -1057,13 +1058,13 @@ namespace DBADashGUI.AgentJobs
                 }
             }
             var legend = statusCounts
-                .OrderBy(c => c.Key switch { TimelineRow.RunStatus.Succeeded => 0, TimelineRow.RunStatus.Failed => 1, _ => 2 })
-                .Select(c => new LegendEntry(TimelineBar.StatusColor(c.Key), c.Key == TimelineRow.RunStatus.Predicted ? $"{c.Value:N0} predicted" : c.Value.ToString("N0")))
+                .OrderBy(c => c.Key switch { RunStatus.Succeeded => 0, RunStatus.Failed => 1, _ => 2 })
+                .Select(c => new LegendEntry(TimelineBar.StatusColor(c.Key, DBADashUser.IsDarkTheme), c.Key == RunStatus.Predicted ? $"{c.Value:N0} predicted" : c.Value.ToString("N0")))
                 .ToList();
-            legend.Add(new LegendEntry(TimelineBar.HighlightColor, $"{overlapping:N0} overlap"));
-            if (unavoidableOnly > 0) legend.Add(new LegendEntry(TimelineBar.FaintHighlightColor, $"{unavoidableOnly:N0} unavoidable"));
+            legend.Add(new LegendEntry(TimelineBar.HighlightColor(DBADashUser.IsDarkTheme), $"{overlapping:N0} overlap"));
+            if (unavoidableOnly > 0) legend.Add(new LegendEntry(TimelineBar.FaintHighlightColor(DBADashUser.IsDarkTheme), $"{unavoidableOnly:N0} unavoidable"));
             // The dotted outline where a moved run was is explained in the summary: there isn't room for it here too
-            if (anyMoves) legend.Add(new LegendEntry(TimelineBar.StatusColor(PreviewActual ? TimelineRow.RunStatus.Succeeded : TimelineRow.RunStatus.Predicted), "moved", LegendSwatch.Striped));
+            if (anyMoves) legend.Add(new LegendEntry(TimelineBar.StatusColor(PreviewActual ? RunStatus.Succeeded : RunStatus.Predicted, DBADashUser.IsDarkTheme), "moved", LegendSwatch.Striped));
             // Runs of jobs that could keep clear of busy hours that are in them: outlined in amber
             var inBusy = FlagBusyRuns(included, runs);
             if (inBusy > 0) legend.Add(new LegendEntry(TimelineBar.BusyOutlineColor, $"{inBusy:N0} in busy hours", LegendSwatch.Dotted));
@@ -1170,7 +1171,7 @@ namespace DBADashGUI.AgentJobs
                 {
                     foreach (var r in _plan.ReplacedRuns(job, window.From, window.To))
                     {
-                        var outline = (Start: Display(r.Start), End: Display(r.End), Status: (TimelineRow.RunStatus)(r.Status ?? (int)TimelineRow.RunStatus.Succeeded));
+                        var outline = (Start: Display(r.Start), End: Display(r.End), Status: (RunStatus)(r.Status ?? (int)RunStatus.Succeeded));
                         if (row.Outlines.Count > 0 && row.Outlines[^1] is var previous && previous.Status == outline.Status && outline.Start - previous.End < denseGap)
                         {
                             row.Outlines[^1] = (previous.Start, outline.End, previous.Status);
@@ -1256,7 +1257,7 @@ namespace DBADashGUI.AgentJobs
         }
 
         /// <summary>A band for runs <paramref name="first"/> up to <paramref name="end"/> of job <paramref name="i"/>, the runs that overlap picked out - merged where they're less than a pixel apart</summary>
-        private TimelineBar DenseBar(JobScheduleInput job, IReadOnlyList<JobRun> runs, PlanOverlaps overlaps, int i, int first, int end, TimelineRow.RunStatus status, int index, TimeSpan mergeGap)
+        private TimelineBar DenseBar(JobScheduleInput job, IReadOnlyList<JobRun> runs, PlanOverlaps overlaps, int i, int first, int end, RunStatus status, int index, TimeSpan mergeGap)
         {
             var count = end - first;
             double busy = 0;
@@ -1274,7 +1275,7 @@ namespace DBADashGUI.AgentJobs
             var every = count > 1 ? (runs[end - 1].Start - start).TotalSeconds / (count - 1) : 0;
             var movedBy = runs[first].MovedBySec;
             _denseSpans[index] = new DenseSpan(count, start, finish, busy, every, i, first, end);
-            var each = JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(busy / count));
+            var each = TimelineView.FormatDuration(TimeSpan.FromSeconds(busy / count));
             return new TimelineBar
             {
                 InstanceId = _instanceId,
@@ -1287,7 +1288,7 @@ namespace DBADashGUI.AgentJobs
                 Status = status,
                 Executions = count,
                 SourceIndex = index,
-                DenseLabel = $"every {JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(Math.Round(every)))}, {each} each",
+                DenseLabel = $"every {TimelineView.FormatDuration(TimeSpan.FromSeconds(Math.Round(every)))}, {each} each",
                 Highlights = highlights.Count == 0 ? null : highlights.Select(s => (Display(s.Start), Display(s.End))).ToList(),
                 FaintHighlights = faint.Count == 0 ? null : faint.Select(s => (Display(s.Start), Display(s.End))).ToList(),
                 GhostStart = movedBy == 0 ? null : Display(start.AddSeconds(-movedBy)),
@@ -1523,14 +1524,14 @@ namespace DBADashGUI.AgentJobs
                 yield return ("Runs", $"{d.Runs:N0} - too close together to show apart at this zoom.  Zoom in to see each one.");
                 yield return ("From", d.Start.ToString("G", CultureInfo.CurrentCulture) + " (server)");
                 yield return ("To", d.End.ToString("G", CultureInfo.CurrentCulture) + " (server)");
-                if (d.Runs > 1) yield return ("Every", "About " + JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(Math.Round(d.EverySec)), true));
-                yield return ("Duration", JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(d.BusySec / d.Runs), true) + " on average");
+                if (d.Runs > 1) yield return ("Every", "About " + TimelineView.FormatDuration(TimeSpan.FromSeconds(Math.Round(d.EverySec)), true));
+                yield return ("Duration", TimelineView.FormatDuration(TimeSpan.FromSeconds(d.BusySec / d.Runs), true) + " on average");
                 var spanSec = Math.Max(1, (d.End - d.Start).TotalSeconds);
                 yield return ("Running", $"{d.BusySec / spanSec:P0} of the time");
                 var (with, overlapSec, unavoidableSec) = d.Overlaps(_shown.Overlaps);
                 yield return ("Overlaps", with.Count == 0 ? "None" : string.Join(", ", with.OrderBy(n => n)));
-                if (overlapSec > 0) yield return ("Overlap", JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(overlapSec), true) + " that moving could change");
-                if (unavoidableSec > 0) yield return ("Unavoidable", JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(unavoidableSec), true) + " with jobs no start times can keep it apart from (shown faintly)");
+                if (overlapSec > 0) yield return ("Overlap", TimelineView.FormatDuration(TimeSpan.FromSeconds(overlapSec), true) + " that moving could change");
+                if (unavoidableSec > 0) yield return ("Unavoidable", TimelineView.FormatDuration(TimeSpan.FromSeconds(unavoidableSec), true) + " with jobs no start times can keep it apart from (shown faintly)");
                 if (p.Run.MovedBySec != 0) yield return ("Moved by", ScheduleMath.Shift(p.Run.MovedBySec));
                 if (AnyRunInBusy(d.JobIndex, d.First, d.Last)) yield return ("In busy hours", "Some of these runs - the job could run outside busy hours");
                 yield break;
@@ -1539,8 +1540,8 @@ namespace DBADashGUI.AgentJobs
             if (ShowAppTimeZone) yield return ("Your time", Display(p.Run.Start).ToString("G", CultureInfo.CurrentCulture));
             yield return ("End", p.Run.End.ToString("G", CultureInfo.CurrentCulture) + " (server)");
             var predicted = !PreviewActual || p.Run.Predicted;
-            yield return ("Duration", !predicted ? JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(p.Run.Seconds), true)
-                : p.Job.ExpectedDurationSec.HasValue ? JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(p.Run.Seconds), true) + " expected" : "Unknown");
+            yield return ("Duration", !predicted ? TimelineView.FormatDuration(TimeSpan.FromSeconds(p.Run.Seconds), true)
+                : p.Job.ExpectedDurationSec.HasValue ? TimelineView.FormatDuration(TimeSpan.FromSeconds(p.Run.Seconds), true) + " expected" : "Unknown");
             var runOverlaps = _shown.Overlaps.Detail(p.JobIndex, p.RunIndex, p.RunIndex + 1);
             var overlapsWith = runOverlaps.With[0]?.Distinct().ToList();
             yield return ("Overlaps", overlapsWith == null ? "None" : string.Join(", ", overlapsWith));
@@ -1614,8 +1615,8 @@ namespace DBADashGUI.AgentJobs
         }
 
         /// <summary>What a previewed run is coloured as: a prediction (the predicted preview, or before a schedule changed), or how it ended</summary>
-        private TimelineRow.RunStatus ShownStatus(JobRun run) =>
-            !PreviewActual || run.Predicted ? TimelineRow.RunStatus.Predicted : (TimelineRow.RunStatus)(run.Status ?? (int)TimelineRow.RunStatus.Succeeded);
+        private RunStatus ShownStatus(JobRun run) =>
+            !PreviewActual || run.Predicted ? RunStatus.Predicted : (RunStatus)(run.Status ?? (int)RunStatus.Succeeded);
 
         /// <summary>When a job's schedules changed and how, for its note</summary>
         private string DescribeChange(JobScheduleChange change)
