@@ -1,49 +1,27 @@
-using DBADashGUI.Controls;
-using DBADashGUI.Theme;
 using Humanizer;
 using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Windows.Forms;
+using System.Data;
 
-namespace DBADashGUI.Performance
+namespace DBADash.PerformanceInsights
 {
-    internal enum InsightSeverity
+    /// <param name="WarningSec">How long (seconds) a sleeping session can have had a transaction open before it's a warning</param>
+    /// <param name="CriticalSec">And before it's critical</param>
+    public sealed record IdleTransactionThresholds(double WarningSec, double CriticalSec)
     {
-        Info,
-        Warning,
-        Critical
-    }
+        public const string WarningSetting = "IdleWarningThresholdForSleepingSessionWithOpenTran";
+        public const string CriticalSetting = "IdleCriticalThresholdForSleepingSessionWithOpenTran";
 
-    /// <summary>A single insight (issue or observation) shown as a card. Text supports markdown-style [text](url) links.</summary>
-    internal sealed class Insight
-    {
-        public InsightSeverity Severity { get; }
-        public string Text { get; }
+        /// <summary>Where they haven't been set in the repository</summary>
+        public static readonly IdleTransactionThresholds Default = new(1, 600);
 
-        /// <summary>Optional in-app actions keyed by the <c>action:&lt;key&gt;</c> links used in <see cref="Text"/>.</summary>
-        public IReadOnlyDictionary<string, Action> Actions { get; }
-
-        /// <summary>Optional hover tooltips keyed by the full link url (e.g. <c>action:&lt;key&gt;</c>) used in <see cref="Text"/>.</summary>
-        public IReadOnlyDictionary<string, string> Tooltips { get; }
-
-        /// <summary>True for a general summary shown when no issues were detected - not counted as an insight.</summary>
-        public bool IsSummary { get; init; }
-
-        public Insight(InsightSeverity severity, string text, IReadOnlyDictionary<string, Action> actions = null, IReadOnlyDictionary<string, string> tooltips = null)
-        {
-            Severity = severity;
-            Text = text;
-            Actions = actions;
-            Tooltips = tooltips;
-        }
+        public InsightLevel LevelFor(double idleSec) => idleSec >= CriticalSec ? InsightLevel.Critical : idleSec >= WarningSec ? InsightLevel.Warning : InsightLevel.Info;
     }
 
     /// <summary>
     /// Thresholds and wording helpers shared by the running query insights - for a single session
-    /// (<see cref="SessionDetailViewer"/>) and for a whole snapshot (<see cref="SnapshotInsights"/>).
+    /// (<see cref="SessionInsights"/>) and for a whole snapshot (<see cref="SnapshotInsights"/>).
     /// </summary>
-    internal static class QueryInsights
+    public static class QueryInsights
     {
         // Wait time (ms) at or above which each kind of wait is escalated from a warning to a critical issue.
         // Thresholds vary by wait type - e.g. an allocation-page latch should never take long, whereas queuing
@@ -62,8 +40,8 @@ namespace DBADashGUI.Performance
         // wait is treated as widespread contention (rather than an isolated blip) even when the wait time is 0.
         public const int AllocationContentionWaiterThreshold = 3;
 
-        public static InsightSeverity WaitSeverity(double waitMs, double criticalThresholdMs) =>
-            waitMs >= criticalThresholdMs ? InsightSeverity.Critical : InsightSeverity.Warning;
+        public static InsightLevel WaitSeverity(double waitMs, double criticalThresholdMs) =>
+            waitMs >= criticalThresholdMs ? InsightLevel.Critical : InsightLevel.Warning;
 
         /// <summary>True for an allocation page type (PFS/GAM/SGAM) - the pages involved in allocation contention.</summary>
         public static bool IsAllocationPage(string pageType) => pageType is "PFS" or "GAM" or "SGAM";
@@ -101,7 +79,7 @@ namespace DBADashGUI.Performance
             "The page isn't a PFS/GAM/SGAM allocation page, so this isn't allocation contention. It's commonly tempdb metadata contention (latches on system table pages caused by a high rate of temp table creation and deletion), which SQL Server 2019+ can reduce with memory-optimized tempdb metadata. It can also be contention on the pages of a heavily used temp table.";
 
         /// <summary>
-        /// Render a wait type as a markdown link to its sqlskills.com reference page (used by CreateContentLabel).
+        /// Render a wait type as a markdown link to its sqlskills.com reference page.
         /// </summary>
         public static string WaitTypeLink(string waitType)
         {
@@ -146,144 +124,16 @@ namespace DBADashGUI.Performance
             var human = HumanizeMs(waitMs);
             return human == null ? string.Empty : $" (waiting {human})";
         }
-    }
 
-    /// <summary>
-    /// A vertical stack of <see cref="InsightCard"/>s. Implements <see cref="IThemedControl"/> so theming doesn't
-    /// overwrite the cards' severity colours - the cards keep their pale severity background in either theme.
-    /// </summary>
-    internal sealed class InsightsPanel : FlowLayoutPanel, IThemedControl
-    {
-        private Font boldFont;
+        /// <summary>A value of a running queries snapshot, or 0 if there is none or the snapshot doesn't have the column</summary>
+        internal static int Int(DataRow row, string column) => Value(row, column) is { } value ? Convert.ToInt32(value) : 0;
 
-        public InsightsPanel()
-        {
-            Dock = DockStyle.Top;
-            FlowDirection = FlowDirection.TopDown;
-            WrapContents = false;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(10, 8, 10, 10);
-        }
+        internal static double Dbl(DataRow row, string column) => Value(row, column) is { } value ? Convert.ToDouble(value) : 0;
 
-        /// <summary>Replace the cards with one per insight, in the order given.</summary>
-        public void SetInsights(IEnumerable<Insight> insights)
-        {
-            SuspendLayout();
-            try
-            {
-                ClearInsights();
-                foreach (var insight in insights)
-                {
-                    Controls.Add(CreateCard(insight));
-                }
-                InsightCard.FitToWidth(this);
-            }
-            finally
-            {
-                ResumeLayout(true);
-            }
-            ApplyTheme(ThemeExtensions.CurrentTheme);
-        }
+        internal static string Str(DataRow row, string column) => Convert.ToString(Value(row, column)) ?? string.Empty;
 
-        /// <summary>Remove (and dispose) all the cards.</summary>
-        public void ClearInsights()
-        {
-            while (Controls.Count > 0)
-            {
-                var card = Controls[^1];
-                InsightCard.ReleaseActiveControl(card);
-                Controls.RemoveAt(Controls.Count - 1);
-                card.Dispose();
-            }
-        }
+        internal static bool Bool(DataRow row, string column) => Value(row, column) is { } value && Convert.ToBoolean(value);
 
-        private InsightCard CreateCard(Insight insight)
-        {
-            var icon = insight.Severity switch
-            {
-                InsightSeverity.Critical => InsightCard.CardIcon.Critical,
-                InsightSeverity.Warning => InsightCard.CardIcon.Warning,
-                _ => InsightCard.CardIcon.Information
-            };
-            var textColor = InsightCard.TextFor(icon);
-            var backColor = InsightCard.FillFor(icon);
-
-            var card = new InsightCard
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Margin = new Padding(0, 0, 0, 8),
-                Padding = new Padding(InsightCard.AccentWidth + InsightCard.IconGutter, 12, 16, 12),
-                FillColor = backColor,
-                AccentColor = InsightCard.AccentFor(icon),
-                Icon = icon
-            };
-
-            var lbl = InsightCard.CreateContentLabel(insight.Text, insight.Actions, insight.Tooltips);
-            lbl.Dock = DockStyle.Top;
-            lbl.BackColor = backColor;
-            lbl.ForeColor = textColor;
-            if (insight.Severity == InsightSeverity.Critical)
-            {
-                lbl.Font = boldFont ??= new Font(Font, FontStyle.Bold);
-            }
-            card.Controls.Add(lbl);
-            return card;
-        }
-
-        public void ApplyTheme(BaseTheme theme)
-        {
-            // The cards blend their rounded corners into this panel's background.
-            BackColor = theme.BackgroundColor;
-            ForeColor = theme.ForegroundColor;
-            foreach (Control card in Controls)
-            {
-                foreach (Control c in card.Controls)
-                {
-                    if (c is LinkLabel link)
-                    {
-                        // Keep links legible against the pale severity background in either theme.
-                        link.LinkColor = DashColors.LinkColor;
-                    }
-                }
-                card.Invalidate();
-            }
-        }
-
-        protected override void OnClientSizeChanged(EventArgs e)
-        {
-            base.OnClientSizeChanged(e);
-            // Also catches a vertical scroll bar appearing when the panel's height is capped.
-            InsightCard.FitToWidth(this);
-            RelayoutParent();
-        }
-
-        private bool relayoutPending;
-
-        /// <summary>
-        /// Re-wrapping the cards changes this panel's preferred height, but a width change arrives during the parent's
-        /// layout, which has already sized this panel from the old card heights (e.g. leaving a gap below the cards after
-        /// maximizing).  Lay the parent out again once that pass has finished so the auto size picks up the new height.
-        /// </summary>
-        private void RelayoutParent()
-        {
-            if (relayoutPending || !IsHandleCreated || Parent == null) return;
-            relayoutPending = true;
-            BeginInvoke(() =>
-            {
-                relayoutPending = false;
-                Parent?.PerformLayout(this, nameof(Height));
-            });
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                boldFont?.Dispose();
-            }
-            base.Dispose(disposing);
-        }
+        private static object Value(DataRow row, string column) => row.Table.Columns.Contains(column) && row[column] is not DBNull ? row[column] : null;
     }
 }

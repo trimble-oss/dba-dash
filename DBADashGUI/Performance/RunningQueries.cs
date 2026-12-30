@@ -1,5 +1,6 @@
 ﻿using DBADash;
 using DBADash.Messaging;
+using DBADash.PerformanceInsights;
 using DBADashGUI.AgentJobs;
 using DBADashGUI.CustomReports;
 using DBADashGUI.Interface;
@@ -947,13 +948,8 @@ namespace DBADashGUI.Performance
             try
             {
                 // Built even when the panel is toggled off, so the button can show how many insights there are.
-                var insights = SnapshotInsights.Build(snapshotDT, new SnapshotInsightActions
-                {
-                    OpenSession = OpenSessionFromSnapshot,
-                    ShowRootBlockers = () => ApplyInsightAction(ShowRootBlockers),
-                    ShowBlockedQueries = () => ApplyInsightAction(() => BlockedQueriesToolStripMenuItem_Click(this, EventArgs.Empty)),
-                    ApplyFilter = (filter, description) => ApplyInsightAction(() => ApplyInsightFilter(filter, description))
-                }, InsightsSummaryVisible);
+                var insights = SnapshotInsights.Build(snapshotDT, Config.IdleTransactionThresholds, InsightsSummaryVisible)
+                    .Select(i => Insight.From(i, OpenInsightLink)).ToList();
                 var count = insights.Count(i => !i.IsSummary);
                 if (count > 0)
                 {
@@ -1019,6 +1015,22 @@ namespace DBADashGUI.Performance
                 : InsightsMode.WithSummary;
             UpdateInsightsModeMenu();
             UpdateInsights();
+        }
+
+        private void OpenInsightLink(InsightLink link)
+        {
+            if (link.SessionID is { } sessionId)
+            {
+                OpenSessionFromSnapshot(sessionId);
+                return;
+            }
+            ApplyInsightAction(link.Key switch
+            {
+                // Shown in the Blocking menu, as when they're picked from it
+                SnapshotInsights.RootBlockers => ShowRootBlockers,
+                SnapshotInsights.BlockedQueries => () => BlockedQueriesToolStripMenuItem_Click(this, EventArgs.Empty),
+                _ => () => ApplyInsightFilter(link.Filter, link.FilterDescription)
+            });
         }
 
         /// <summary>Run an insight's grid action against the full snapshot (undoing any Group By first).</summary>

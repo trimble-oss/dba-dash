@@ -1,7 +1,9 @@
+using DBADash.PerformanceInsights;
 using DBADashGUI.Charts;
 using DBADashSharedGUI;
 using LiveChartsCore;
 using LiveChartsCore.Defaults;
+using LiveChartsCore.Kernel;
 using LiveChartsCore.Kernel.Drawing;
 using LiveChartsCore.Kernel.Sketches;
 using LiveChartsCore.Measure;
@@ -22,6 +24,9 @@ namespace DBADash.Reports
     {
         /// <summary>Which of the layout's charts it is, or null if it isn't from a layout</summary>
         public int? LayoutIndex { get; init; }
+
+        /// <summary>What a baseline can be drawn of on it, or null.  See <see cref="PerformanceBaseline"/></summary>
+        public BaselineMeasure Baseline { get; init; }
 
         /// <summary>Drawn at twice the size, so it's sharp on a high DPI screen</summary>
         private const int Scale = 2;
@@ -157,21 +162,30 @@ namespace DBADash.Reports
             {
                 var xAxis = cartesian.XAxes.First();
                 var yAxes = cartesian.YAxes.ToList();
-                foreach (var group in points.SelectMany(s => s.Points.Select(p => (s.Series, s.Index, Point: p))).GroupBy(p => p.Point.Coordinate.SecondaryValue).OrderBy(g => g.Key))
+                var steps = points.Where(p => ChartBuilder.GetOverlay(p.Series)?.IsSteps == true).ToList();
+                foreach (var group in points.Except(steps).SelectMany(s => s.Points.Select(p => (s.Series, s.Index, Point: p))).GroupBy(p => p.Point.Coordinate.SecondaryValue).OrderBy(g => g.Key))
                 {
                     var items = new List<ReportChartPoint>();
+                    ReportChartPoint Item(ISeries s, int index, double value, double from, double to)
+                    {
+                        var axis = (s as ICartesianSeries)?.ScalesYAt ?? 0;
+                        double Pixel(double y) => Math.Round(cartesian.ScaleDataToPixels(new LiveChartsCore.Drawing.LvcPointD(group.Key, y), 0, axis).Y, 1);
+                        var (y1, y2) = (Pixel(from), Pixel(to));
+                        return new ReportChartPoint(index, axis < yAxes.Count && yAxes[axis].Labeler is { } labeler ? labeler(value) : value.ToString("N2"), Math.Min(y1, y2), Math.Max(y1, y2), Id(s, group.Key, value));
+                    }
                     // The chart's own series first, as in the app
                     foreach (var (s, index, point) in group.OrderBy(p => ChartBuilder.IsOverlaySeries(p.Series)))
                     {
-                        var axis = (s as ICartesianSeries)?.ScalesYAt ?? 0;
                         var value = point.Coordinate.PrimaryValue;
                         if (point.StackedValue != null && value == 0) continue; // There is nothing of it to point at
-                        double Pixel(double y) => Math.Round(cartesian.ScaleDataToPixels(new LiveChartsCore.Drawing.LvcPointD(group.Key, y), 0, axis).Y, 1);
                         var (from, to) = point.StackedValue is { } stack ? (stack.Start, stack.End) : s is IBarSeries ? (0, value) : (value, value);
-                        var (y1, y2) = (Pixel(from), Pixel(to));
-                        items.Add(new ReportChartPoint(index, axis < yAxes.Count && yAxes[axis].Labeler is { } labeler ? labeler(value) : value.ToString("N2"), Math.Min(y1, y2), Math.Max(y1, y2), Id(s, group.Key, value)));
+                        items.Add(Item(s, index, value, from, to));
                     }
                     if (items.Count == 0) continue;
+                    foreach (var (s, index, ends) in steps)
+                    {
+                        if (StepAt(ends, group.Key) is { } value) items.Add(Item(s, index, value, value, value));
+                    }
                     var x = Math.Round(cartesian.ScaleDataToPixels(new LiveChartsCore.Drawing.LvcPointD(group.Key, 0), 0, 0).X, 1);
                     groups.Add(new ReportChartPointGroup(x, XLabel(group.Key, xAxis), items));
                 }
@@ -190,6 +204,17 @@ namespace DBADash.Reports
                 }
             }
             return new ReportChartPoints(width, height, series.Select(s => s.Name ?? "Value").ToList(), series.Select(GetHtmlColor).ToList(), groups, pie);
+        }
+
+        /// <summary>The value of the flat line that is over a place on the X axis.  Where one ends and the next starts, it's the next</summary>
+        private static double? StepAt(List<ChartPoint> ends, double x)
+        {
+            double? value = null;
+            for (var i = 0; i + 1 < ends.Count; i += 2)
+            {
+                if (x >= ends[i].Coordinate.SecondaryValue && x <= ends[i + 1].Coordinate.SecondaryValue) value = ends[i].Coordinate.PrimaryValue;
+            }
+            return value;
         }
 
         private static string XLabel(double value, ICartesianAxis axis)

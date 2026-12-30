@@ -183,6 +183,49 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void BaselineLine_IsFlatAcrossTheHoursShown()
+        {
+            var w = InsightWindow.For(From.AddMinutes(30), To);
+            var line = PerformanceBaseline.GetOverlay(Data(w, 4, h => Hour(0, h, cpu: 90)), InstanceID, w, BaselineSource.Default, TimeZoneInfo.FindSystemTimeZoneById("Tokyo Standard Time"), BaselineMeasure.CPU);
+            var rows = line.Table.Rows.Cast<System.Data.DataRow>().Select(r => ((DateTime)r["Time"], (double)r["Baseline"])).ToList();
+
+            Assert.AreEqual(12, rows.Count, "The start and end of each hour");
+            Assert.AreEqual((From.AddHours(9.5), 20d), rows[0], "From the start of the range, in the time zone");
+            Assert.AreEqual((From.AddHours(10), 20d), rows[1]);
+            Assert.AreEqual((To.AddHours(9), 20d), rows[^1]);
+            StringAssert.StartsWith(line.Overlay.SeriesNames["Baseline"], "Baseline (");
+        }
+
+        [TestMethod]
+        public void BaselineLine_NeedsEnoughHistory()
+        {
+            var w = InsightWindow.For(From, To);
+            Assert.IsNull(PerformanceBaseline.GetOverlay(Data(w, 1), InstanceID, w, BaselineSource.Default, TimeZoneInfo.Utc, BaselineMeasure.CPU), "One week");
+            Assert.IsNull(PerformanceBaseline.GetOverlay(Data(w, 4), InstanceID + 1, w, BaselineSource.Default, TimeZoneInfo.Utc, BaselineMeasure.CPU), "Another instance");
+            Assert.IsNull(PerformanceBaseline.GetOverlay(Data(w, 4), InstanceID, w, BaselineSource.Default, TimeZoneInfo.Utc, new BaselineMeasure(_ => null)), "Not collected");
+        }
+
+        [TestMethod]
+        public void BaselineLine_IsInTheTooltipsOfTheChartsOwnPoints()
+        {
+            var w = InsightWindow.For(From, To);
+            var table = new System.Data.DataTable();
+            table.Columns.Add("Time", typeof(DateTime));
+            table.Columns.Add("CPU", typeof(double));
+            foreach (var minutes in new[] { 10, 60, 90 }) table.Rows.Add(From.AddMinutes(minutes), 50);
+            var chart = new DBADash.Reports.ReportChart("CPU", table, new DBADashGUI.Charts.ChartConfiguration { XColumn = "Time", MetricColumns = ["CPU"], ChartType = DBADashGUI.Charts.ChartTypes.Line, YAxisFormat = "0" });
+            Assert.AreSame(chart, PerformanceBaseline.AddTo([chart], Data(w, 4), InstanceID, w, BaselineSource.Default, TimeZoneInfo.Utc)[0], "Nothing to compare");
+
+            var data = Data(w, 4);
+            data.Instances[0].Hours.RemoveAll(h => h.HourOffset == 1);
+            data.Instances[0].Hours.AddRange(Enumerable.Range(0, 5).Select(period => Hour(period, 1, cpu: 30)));
+            var points = PerformanceBaseline.AddTo([chart with { Baseline = BaselineMeasure.CPU }], data, InstanceID, w, BaselineSource.Default, TimeZoneInfo.Utc)[0].Render(600, 300, withPoints: true).Points;
+
+            Assert.AreEqual(3, points.Groups.Count, "None for the ends of the lines");
+            CollectionAssert.AreEqual(new[] { "50/20", "50/30", "50/30" }, points.Groups.Select(g => string.Join("/", g.Points.Select(p => p.Value))).ToArray());
+        }
+
+        [TestMethod]
         public void LongerThanAWeek_IsThresholdsOnly()
         {
             var w = InsightWindow.For(From, From.AddDays(10));

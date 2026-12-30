@@ -1,5 +1,6 @@
 using DBADash;
 using DBADash.Messaging;
+using DBADash.PerformanceInsights;
 using DBADashGUI.CustomReports;
 using DBADashGUI.Controls;
 using DBADashGUI.Messaging;
@@ -16,7 +17,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Forms.Integration;
-using static DBADashGUI.Performance.QueryInsights;
 
 namespace DBADashGUI.Performance
 {
@@ -55,24 +55,8 @@ namespace DBADashGUI.Performance
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public string StaleWarning { get; set; }
 
-        // Number of other sessions in the same snapshot queued on RESOURCE_SEMAPHORE (waiting for a memory grant).
-        // Computed lazily from the full snapshot (in-memory when available, otherwise queried) when the Overview loads.
-        private int ResourceSemaphoreWaiterCount;
-
-        // Number of other sessions in the same snapshot also experiencing allocation-page (PFS/GAM/SGAM) contention
-        // in the same database as this session. Used to judge whether allocation contention is widespread or an isolated blip.
-        private int AllocationContentionPeerCount;
-
-        // Number of sessions blocked (directly) by this session that are readers running under Read Committed and would
-        // therefore benefit from RCSI. Used to decide whether to recommend RCSI when this session is the blocker.
-        private int BlockedReaderPeerCount;
-
-        // True when this session is blocked by a reader (SELECT/CONDITIONAL) running under Read Committed - under RCSI
-        // that reader wouldn't take shared locks, so it wouldn't block this query (even when this query is a writer).
-        private bool IsBlockedByReadCommittedReader;
-
-        // True once the peer counts above have been computed (avoids recomputing / re-querying on tab reload).
-        private bool peerCountsComputed;
+        // What the rest of the snapshot says about this session.  Null until the Overview first loads, as it can take a query for the full snapshot.
+        private SessionPeers peers;
 
         /// <summary>Name of the Wait Resource tab - see <see cref="SelectTab"/>.</summary>
         public const string WaitResourceTab = "Wait Resource";
@@ -121,12 +105,7 @@ namespace DBADashGUI.Performance
             HistoryFromUtc = GetHistoryFromUtc();
             StaleWarning = staleWarning;
 
-            // Reset lazily-computed peer state so it recomputes for the new snapshot.
-            peerCountsComputed = false;
-            ResourceSemaphoreWaiterCount = 0;
-            AllocationContentionPeerCount = 0;
-            BlockedReaderPeerCount = 0;
-            IsBlockedByReadCommittedReader = false;
+            peers = null; // For the new snapshot
 
             InstanceName = Convert.ToString(Row["InstanceDisplayName"]);
 
@@ -986,7 +965,7 @@ DBCC FREEPROCCACHE({planHandle});";
 
             // Only relevant when there is blocking - used to avoid recommending RCSI when it's already enabled.
             bool? rcsiEnabled = null;
-            if (IsBlockingScenario())
+            if (SessionInsights.IsBlocking(Row.Row))
             {
                 try
                 {
@@ -998,12 +977,12 @@ DBCC FREEPROCCACHE({planHandle});";
                 }
             }
 
-            // Peer counts (memory-grant waiters, allocation-contention peers) come from the full snapshot.
+            // How many others wait for memory grants and allocation pages, and so on, comes from the full snapshot.
             // Use the in-memory snapshot when it's complete; otherwise (e.g. opened from session history, which
             // spans multiple snapshots) query the full snapshot for this date off the UI thread.
-            await Task.Run(EnsurePeerCounts);
+            await Task.Run(EnsurePeers);
 
-            var insightsPanel = BuildInsightsPanel(BuildInsights(rcsiEnabled, ResourceSemaphoreWaiterCount, AllocationContentionPeerCount));
+            var insightsPanel = BuildInsightsPanel(SessionInsights.Build(Row.Row, peers ?? SessionPeers.None, rcsiEnabled, Config.IdleTransactionThresholds));
             page.Controls.Add(insightsPanel);
 
             SizeOverviewGrid(dgv); // Size the Attribute column to its content and let Value fill the rest
@@ -1014,330 +993,8 @@ DBCC FREEPROCCACHE({planHandle});";
 
         #region Overview insights
 
-        /// <summary>Inspect the row and surface any notable issues (blocking, sleeping open transactions, memory waits, etc.).</summary>
-        private List<Insight> BuildInsights(bool? rcsiEnabled = null, int resourceSemaphoreWaiters = 0, int allocationContentionPeers = 0)
-        {
-            var list = new List<Insight>();
-
-            var blockingSessionId = RowInt("blocking_session_id");
-            var blockCount = RowInt("BlockCount");
-            var blockCountRecursive = Math.Max(RowInt("BlockCountRecursive"), blockCount);
-            var openTran = RowInt("open_transaction_count");
-            var isSleeping = string.Equals(RowStr("status"), "sleeping", StringComparison.OrdinalIgnoreCase);
-            var isSleepingBlocking = isSleeping && openTran > 0 && blockCountRecursive > 0;
-            var waitType = RowStr("wait_type").ToUpperInvariant();
-
-            // Allocation-page (PFS/GAM/SGAM) latch contention. Detected early because RCSI advice doesn't apply to it -
-            // RCSI only helps reader/writer lock blocking, not allocation-page latch contention.
-            var pageType = RowStr("page_type");
-            var isAllocationPage = IsAllocationContention(pageType, waitType);
-
-            // Cases where the RCSI recommendation shouldn't be shown even when there is reader/writer blocking:
-            //  - allocation-page latch contention (see above) - RCSI only relieves row/key lock blocking
-            //  - system databases (master/model/msdb/tempdb) - RCSI there is managed by SQL Server and shouldn't be changed
-            //  - the blocking is a compile lock (serialized plan compilation) - RCSI has no effect on it
-            var rcsiNotApplicable = isAllocationPage || IsSystemDatabase() || RowBool("wait_is_compile") == true;
-
-            // The current wait time for this query.  A longer wait is a stronger signal, so it feeds both the wording and the severity.
-            // The point at which a wait becomes "critical" depends on the wait type (see WaitSeverity thresholds).
-            var waitMs = RowDouble("wait_time");
-            var waited = WaitedSuffix(waitMs);
-
-            // This query is blocked by a transaction that has no session (orphaned DTC / deferred recovery).
-            // -4/-5 are page latch waits where the latch owner isn't known/tracked - not blocking, so not reported here.
-            var specialBlocker = SpecialBlockerDescription(blockingSessionId);
-            if (specialBlocker != null)
-            {
-                list.Add(new Insight(InsightSeverity.Critical, $"This query is blocked by {specialBlocker}{waited}."));
-            }
-
-            // This query is blocked by another session
-            if (blockingSessionId > 0)
-            {
-                var actions = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["open-blocker"] = () => OpenSession(blockingSessionId)
-                };
-                list.Add(new Insight(InsightSeverity.Critical,
-                    $"This query is blocked by session [{blockingSessionId}](action:open-blocker){waited}.",
-                    actions));
-                // RCSI helps in both directions: when this query is a reader blocked by a writer (this query is a
-                // Read Committed read), and when this query is blocked by a reader (the blocker is a Read Committed
-                // read that under RCSI wouldn't take shared locks) - so a writer blocked by a SELECT/CONDITIONAL qualifies too.
-                var thisQueryIsBlockedReader = IsReadingCommand() && IsReadCommittedIsolation();
-                if ((thisQueryIsBlockedReader || IsBlockedByReadCommittedReader) && rcsiEnabled != true && !rcsiNotApplicable)
-                {
-                    list.Add(RcsiInsight());
-                }
-            }
-
-            // This query is blocking others (the sleeping + blocking case is described in the sleeping section below)
-            if (blockCountRecursive > 0)
-            {
-                var blockWait = BlockWaitSuffix();
-                if (!isSleepingBlocking)
-                {
-                    var rootNote = RowBool("IsRootBlocker") == true
-                        ? " This query is the root blocker (it is not itself blocked)."
-                        : string.Empty;
-                    list.Add(new Insight(InsightSeverity.Critical,
-                        $"This query is blocking {Pluralize(blockCountRecursive, "query", "queries")}{blockWait}.{rootNote}"));
-                }
-
-                // The RCSI advice depends on the blocked victims being readers
-                if (BlockedReaderPeerCount > 0 && rcsiEnabled != true && !rcsiNotApplicable)
-                {
-                    list.Add(RcsiInsight());
-                }
-            }
-
-            // Sleeping session - always report how long it's been sleeping, escalating emphasis the longer it has been idle
-            if (isSleeping)
-            {
-                var idleSec = RowDouble("sleeping_session_idle_time_sec");
-                var idleText = RowStr("sleeping_session_idle_time");
-                if (string.IsNullOrEmpty(idleText))
-                {
-                    idleText = TimeSpan.FromSeconds(idleSec).Humanize(precision: 2, maxUnit: TimeUnit.Day);
-                }
-
-                var idleSeverity = idleSec >= Config.IdleCriticalThresholdForSleepingSessionWithOpenTran
-                    ? InsightSeverity.Critical
-                    : idleSec >= Config.IdleWarningThresholdForSleepingSessionWithOpenTran
-                        ? InsightSeverity.Warning
-                        : InsightSeverity.Info;
-
-                if (isSleepingBlocking)
-                {
-                    list.Add(new Insight(InsightSeverity.Critical,
-                        $"This session is sleeping (idle for {idleText}) and blocking {Pluralize(blockCountRecursive, "query", "queries")}{BlockWaitSuffix()}. SQL Server is waiting for the application to submit more work while a transaction has been left open, causing blocking for other queries."));
-                }
-                else if (openTran > 0)
-                {
-                    // Idle + open transaction is a risk regardless, but emphasise when it's been idle a long time
-                    var severity = idleSeverity == InsightSeverity.Info ? InsightSeverity.Warning : idleSeverity;
-                    list.Add(new Insight(severity,
-                        $"This session is sleeping with an open transaction and has been idle for {idleText}. This can cause blocking or prevent transaction log truncation. Sleeping sessions with open transactions usually indicate an application issue."));
-                }
-                else
-                {
-                    list.Add(new Insight(idleSeverity,
-                        $"This session is sleeping and has been idle for {idleText}."));
-                }
-            }
-
-            // Wait resource: tempdb / allocation page contention
-            if (isAllocationPage)
-            {
-                var isTempDb = IsTempDbWait();
-                var db = isTempDb ? "tempdb" : string.IsNullOrEmpty(RowStr("wait_db")) ? "a database" : RowStr("wait_db");
-                // Allocation contention happens in user databases too (heavy concurrent inserts), so the remediation differs from tempdb.
-                var remedy = isTempDb
-                    ? " Common solutions include ensuring tempdb has multiple, evenly-sized data files, tuning the workload to write less data to tempdb, and updating to a later CU / version of SQL Server."
-                    : " Common solutions include adding more, evenly-sized data files to the filegroup, spreading the inserts across multiple objects, and avoiding sequential/hotspot inserts into a single heap or clustered index.";
-
-                // Judge how significant this looks. A single allocation-page hit with no actual wait time and no other
-                // sessions hitting allocation contention in the same database is most likely a transient blip.
-                var widespread = allocationContentionPeers >= AllocationContentionWaiterThreshold;
-                var otherWaitersNote = allocationContentionPeers > 0
-                    ? $" {(allocationContentionPeers == 1 ? "1 other query in this snapshot is" : $"{allocationContentionPeers} other queries in this snapshot are")} also waiting on allocation pages in {db}."
-                    : $" No other queries in this snapshot are waiting on allocation pages in {db}.";
-
-                if (waitMs <= 0 && !widespread)
-                {
-                    // Not actually waiting and not widespread - surface for awareness only.
-                    list.Add(new Insight(InsightSeverity.Info,
-                        $"This query is on a {pageType} allocation page in {db} but has no recorded wait time.{otherWaitersNote} This looks like a transient blip rather than sustained allocation contention and can probably be ignored."));
-                }
-                else
-                {
-                    // Escalate to critical for a long wait; otherwise warn (widespread or a measurable wait).
-                    var severity = waitMs >= AllocationCriticalMs ? InsightSeverity.Critical : InsightSeverity.Warning;
-                    list.Add(new Insight(severity,
-                        $"This query is waiting on a {pageType} allocation page in {db}{waited}, which looks like allocation contention.{otherWaitersNote}{remedy}"));
-                }
-            }
-            else if (IsTempDbWait() && IsPageLatchWait(waitType))
-            {
-                // Lock waits on tempdb objects are blocking (covered above) and PAGEIOLATCH is I/O - neither is tempdb contention.
-                list.Add(new Insight(WaitSeverity(waitMs, TempDbCriticalMs),
-                    $"This query is waiting on a page latch in tempdb ({WaitTypeLink(waitType)}){waited}. {TempDbPageLatchExplanation} Use the 'Wait Resource' tab to inspect the exact resource."));
-            }
-
-            // Compilation waits
-            if (RowBool("wait_is_compile") == true)
-            {
-                list.Add(new Insight(WaitSeverity(waitMs, CompileLockCriticalMs),
-                    $"This query is blocked waiting on a compile lock{waited}. {CompileLockExplanation}"));
-            }
-            if (waitType == "RESOURCE_SEMAPHORE_QUERY_COMPILE")
-            {
-                list.Add(new Insight(WaitSeverity(waitMs, CompileMemoryCriticalMs),
-                    $"This query is waiting for memory to compile its plan ({WaitTypeLink(waitType)}){waited}. {CompileMemoryExplanation}"));
-            }
-
-            // Waiting for a memory grant to run
-            if (waitType == "RESOURCE_SEMAPHORE")
-            {
-                list.Add(new Insight(WaitSeverity(waitMs, MemoryGrantCriticalMs),
-                    $"This query is in a queue waiting for a memory grant before it can run ({WaitTypeLink(waitType)}){waited}. Look for queries running with large memory grants and reduce them (e.g. eliminate unnecessary sorts) or consider adding more memory."));
-            }
-
-            // Running with a large memory grant - a common cause of RESOURCE_SEMAPHORE waits for other queries.
-            // This is only a warning unless other queries are actually queued waiting for memory (RESOURCE_SEMAPHORE).
-            if (HasLargeMemoryGrant())
-            {
-                var grantKb = RowDouble("granted_query_memory_kb");
-                var grantText = HumanizeKb(grantKb);
-                var waiterNote = resourceSemaphoreWaiters > 0
-                    ? $" {(resourceSemaphoreWaiters == 1 ? "1 other query is" : $"{resourceSemaphoreWaiters} other queries are")} currently queued waiting for a memory grant ({WaitTypeLink("RESOURCE_SEMAPHORE")}), so this grant may be contributing to memory pressure."
-                    : string.Empty;
-                list.Add(new Insight(resourceSemaphoreWaiters > 0 ? InsightSeverity.Critical : InsightSeverity.Warning,
-                    $"This query has a large memory grant of {grantText}.{waiterNote} Right-sizing a memory grant is a balance: too small a grant can slow this query (sorts and hashes spill to tempdb), while too large a grant reserves memory that other queries can't use and can lead to RESOURCE_SEMAPHORE waits. If the grant is over-sized, consider reducing it by removing unnecessary sorts (an appropriate index can allow SQL Server to return rows in order without a sort operator), improving cardinality estimates, or adding more memory. As a last resort, query hints (e.g. MAX_GRANT_PERCENT) or Resource Governor can be used to cap memory grants."));
-            }
-
-            // Client not consuming results fast enough
-            if (waitType == "ASYNC_NETWORK_IO")
-            {
-                list.Add(new Insight(WaitSeverity(waitMs, AsyncNetworkIoCriticalMs),
-                    $"This query is waiting on {WaitTypeLink(waitType)}{waited}. This usually means the client application isn't consuming the results fast enough (for example processing rows one at a time, or a slow/overloaded client) rather than a SQL Server problem. Review how the application reads results and consider returning less data."));
-            }
-
-            // Service Broker RECEIVE waiting on an empty queue - expected idle behaviour, not a problem
-            if (waitType == "BROKER_RECEIVE_WAITFOR")
-            {
-                list.Add(new Insight(InsightSeverity.Info,
-                    $"This is a Service Broker query waiting for a message to arrive on the queue ({WaitTypeLink(waitType)}){waited}. It occurs when the queue is empty and the RECEIVE is waiting for the next message - this is normal idle behaviour and doesn't indicate a problem that needs fixing."));
-            }
-
-            // WAITFOR - a deliberate, user-initiated delay in the query itself
-            if (waitType == "WAITFOR")
-            {
-                list.Add(new Insight(InsightSeverity.Info,
-                    $"This query is executing a WAITFOR statement ({WaitTypeLink(waitType)}){waited} - a deliberate, user-initiated delay coded into the query (WAITFOR DELAY / WAITFOR TIME). It isn't consuming CPU while it waits and is usually intentional, so it often needs no action. However, it could be worth reviewing whether the wait is needed."));
-            }
-
-            // Implicit transactions
-            if (RowBool("is_implicit_transaction") == true)
-            {
-                list.Add(new Insight(InsightSeverity.Warning,
-                    "This session is using implicit transactions, which are best avoided. Transactions can be started without an explicit BEGIN TRAN and may be left open unintentionally, causing blocking or log growth."));
-            }
-
-            // When nothing notable was detected, describe the current state of the query instead of a generic
-            // "no issues" message so the user still gets useful context about what the session is doing.
-            if (list.Count == 0)
-            {
-                var statusInsight = BuildStatusInsight(waitType, waitMs, waited);
-                if (statusInsight != null)
-                {
-                    list.Add(statusInsight);
-                }
-            }
-
-            return list;
-        }
-
-        /// <summary>
-        /// Describe the current execution state of the session (running / runnable / suspended / etc.) as an
-        /// informational insight. Used when no specific issue was detected so the user still gets context.
-        /// See https://dba.stackexchange.com/questions/211034 for the meaning of these statuses.
-        /// </summary>
-        private Insight BuildStatusInsight(string waitType, double waitMs, string waited)
-        {
-            var status = RowStr("status").ToLowerInvariant();
-            switch (status)
-            {
-                case "running":
-                    return new Insight(InsightSeverity.Info,
-                        "The query is currently running - it is actively executing on a scheduler (CPU).");
-
-                case "runnable":
-                    return new Insight(InsightSeverity.Info,
-                        "The query is currently in a runnable state. It has everything it needs to run and is briefly waiting in the runnable queue for its turn (a quantum) on the scheduler (CPU). This is a normal part of query execution.");
-
-                case "suspended":
-                    if (!string.IsNullOrEmpty(waitType))
-                    {
-                        return new Insight(InsightSeverity.Info,
-                            $"The query is currently suspended, waiting on {WaitTypeLink(waitType)}{waited}.");
-                    }
-                    return new Insight(InsightSeverity.Info,
-                        $"The query is currently suspended{waited}. It is waiting for a resource to become available before it can continue.");
-
-                case "background":
-                    return new Insight(InsightSeverity.Info,
-                        "This is a background task run by SQL Server itself rather than a user query.");
-
-                default:
-                    return new Insight(InsightSeverity.Info, "No issues were automatically detected for this query.");
-            }
-        }
-
-        // Current SPID is performing a pure read that RCSI can unblock.
-        private bool IsReadingCommand() => IsReadCommand(RowStr("command"));
-
-        // RCSI only changes the behaviour of the default Read Committed isolation level, so the advice only applies
-        // when the session is running under Read Committed. Higher levels (Repeatable Read / Serializable),
-        // Snapshot, or locking hints (HOLDLOCK/UPDLOCK/XLOCK) are not helped by RCSI.
-        private bool IsReadCommittedIsolation() =>
-            QueryInsights.IsReadCommittedIsolation(RowStr("transaction_isolation_level"));
-
-        // Shared RCSI recommendation, used both when this query is a blocked reader and when it is a writer blocking
-        // readers. Kept in one place so the wording stays consistent. The message carries a clickable footnote link
-        // that discloses the cases the gating logic can't detect (e.g. SELECTs with locking hints such as
-        // HOLDLOCK/UPDLOCK/XLOCK, which still block under RCSI) - detecting those reliably would require parsing the
-        // query text, so we disclose instead of over-engineering the detection.
-        private const string RcsiRecommendation =
-            "Read Committed Snapshot Isolation level (RCSI) can eliminate reader/writer blocking. It's not enabled for this database and it could prevent blocking occurrences similar to this one.\u207D[\u00B9](action:rcsi-caveat)\u207E Although RCSI is beneficial for most workloads, it does have a cost associated with it and for existing databases it will require careful evaluation.";
-
-        private const string RcsiCaveat =
-            "The detection logic for this recommendation isn't accurate in all scenarios. In particular, RCSI won't relieve blocking where a query uses locking hints (e.g. HOLDLOCK, UPDLOCK, XLOCK), as these aren't visible to the detection logic.";
-
-        // The RCSI insight and its footnote tooltip, shared by both blocking directions.
-        private static Insight RcsiInsight() => new(
-            InsightSeverity.Warning,
-            RcsiRecommendation,
-            tooltips: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["action:rcsi-caveat"] = RcsiCaveat
-            });
-
         /// <summary>True when this query is running with a memory grant large enough to be worth highlighting.</summary>
-        private bool HasLargeMemoryGrant() => RowDouble("granted_query_memory_kb") >= LargeMemoryGrantKB;
-
-        /// <summary>" for X" suffix describing the total wait time of the sessions blocked by this query.</summary>
-        private string BlockWaitSuffix()
-        {
-            var ms = RowDouble("BlockWaitTimeRecursiveMs");
-            var human = HumanizeMs(ms);
-            return human == null ? string.Empty : $" for a total of {human}";
-        }
-
-        private static readonly HashSet<string> SystemDatabaseNames =
-            new(StringComparer.OrdinalIgnoreCase) { "master", "model", "msdb", "tempdb" };
-
-        /// <summary>
-        /// True when the session's database is a system database (master/model/msdb/tempdb). RCSI advice is
-        /// suppressed for these - their isolation behaviour is managed by SQL Server and shouldn't be reconfigured.
-        /// </summary>
-        private bool IsSystemDatabase()
-        {
-            var dbId = RowInt("database_id");
-            if (dbId is >= 1 and <= 4) return true; // master=1, tempdb=2, model=3, msdb=4
-            return SystemDatabaseNames.Contains(RowStr("database_name"));
-        }
-
-        private bool IsTempDbWait() =>
-            RowInt("wait_database_id") == 2 ||
-            string.Equals(RowStr("wait_db"), "tempdb", StringComparison.OrdinalIgnoreCase);
-
-
-        /// <summary>True when this session is involved in blocking (blocked and/or blocking others).</summary>
-        private bool IsBlockingScenario() =>
-            RowInt("blocking_session_id") > 0 ||
-            RowInt("BlockCount") > 0 ||
-            RowInt("BlockCountRecursive") > 0;
+        private bool HasLargeMemoryGrant() => RowDouble("granted_query_memory_kb") >= QueryInsights.LargeMemoryGrantKB;
 
         /// <summary>
         /// Look up whether Read Committed Snapshot Isolation is enabled for the session's database
@@ -1360,18 +1017,10 @@ DBCC FREEPROCCACHE({planHandle});";
             return Convert.ToBoolean(result);
         }
 
-        private static InsightsPanel BuildInsightsPanel(List<Insight> insights)
+        private InsightsPanel BuildInsightsPanel(List<PerformanceInsightItem> insights)
         {
-            if (insights.Count == 0)
-            {
-                insights = new List<Insight>
-                {
-                    new(InsightSeverity.Info, "No issues were automatically detected for this query.")
-                };
-            }
-
             var panel = new InsightsPanel();
-            panel.SetInsights(insights);
+            panel.SetInsights(insights.Select(i => Insight.From(i, link => OpenSession(link.SessionID ?? 0))));
             return panel;
         }
 
@@ -1423,26 +1072,14 @@ DBCC FREEPROCCACHE({planHandle});";
         }
 
         /// <summary>
-        /// Compute the peer counts used by the insights (memory-grant waiters and allocation-contention peers).
-        /// Uses the in-memory snapshot when it's complete, otherwise queries the full snapshot for this date.
-        /// Runs once; safe to call from a background thread.
+        /// Work out <see cref="peers"/> for the insights.  Uses the in-memory snapshot when it's complete, otherwise queries the full
+        /// snapshot for this date.  Runs once; safe to call from a background thread.
         /// </summary>
-        private void EnsurePeerCounts()
+        private void EnsurePeers()
         {
-            if (peerCountsComputed)
-            {
-                return;
-            }
-
+            if (peers != null) return;
             var snapshot = InMemorySnapshotIsComplete() ? Snapshot : TryLoadFullSnapshot();
-            if (snapshot != null)
-            {
-                ResourceSemaphoreWaiterCount = CountResourceSemaphoreWaiters(snapshot, SessionID);
-                AllocationContentionPeerCount = CountAllocationContentionPeers(snapshot, RowInt("wait_database_id"), RowStr("wait_db"), SessionID);
-                BlockedReaderPeerCount = CountBlockedReaderPeers(snapshot, SessionID);
-                IsBlockedByReadCommittedReader = BlockerIsReadCommittedReader(snapshot, RowInt("blocking_session_id"));
-            }
-            peerCountsComputed = true;
+            peers = snapshot == null ? SessionPeers.None : SessionPeers.In(snapshot, Row.Row);
         }
 
         /// <summary>
@@ -1487,113 +1124,6 @@ DBCC FREEPROCCACHE({planHandle});";
             {
                 return null;
             }
-        }
-
-        /// <summary>
-        /// Count other sessions in the snapshot that are waiting on RESOURCE_SEMAPHORE (queued for a memory grant).
-        /// </summary>
-        private static int CountResourceSemaphoreWaiters(DataTable snapshot, int excludeSessionId)
-        {
-            if (snapshot == null ||
-                !snapshot.Columns.Contains("wait_type") ||
-                !snapshot.Columns.Contains("session_id"))
-            {
-                return 0;
-            }
-
-            return snapshot.AsEnumerable().Count(r =>
-                string.Equals(r.CellStr("wait_type"), "RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase) &&
-                r.CellInt("session_id") != excludeSessionId);
-        }
-
-        /// <summary>
-        /// Count other sessions in the snapshot also experiencing allocation-page (PFS/GAM/SGAM) contention
-        /// in the same database as this session. Uses the already-loaded snapshot table so no extra DB query is needed.
-        /// </summary>
-        private static int CountAllocationContentionPeers(DataTable snapshot, int waitDatabaseId, string waitDb, int excludeSessionId)
-        {
-            if (snapshot == null ||
-                !snapshot.Columns.Contains("page_type") ||
-                !snapshot.Columns.Contains("wait_type") ||
-                !snapshot.Columns.Contains("session_id"))
-            {
-                return 0;
-            }
-
-            var hasWaitDbId = snapshot.Columns.Contains("wait_database_id");
-            var hasWaitDb = snapshot.Columns.Contains("wait_db");
-
-            return snapshot.AsEnumerable().Count(r =>
-            {
-                if (r.CellInt("session_id") == excludeSessionId)
-                {
-                    return false;
-                }
-
-                // Peer must also be waiting on a page latch on an allocation page (PFS/GAM/SGAM).
-                if (!IsAllocationContention(r.CellStr("page_type"), r.CellStr("wait_type")))
-                {
-                    return false;
-                }
-
-                // And in the same database as this query (prefer the database_id, falling back to the name).
-                if (hasWaitDbId && waitDatabaseId > 0)
-                {
-                    return r.CellInt("wait_database_id") == waitDatabaseId;
-                }
-                if (hasWaitDb && !string.IsNullOrEmpty(waitDb))
-                {
-                    return string.Equals(r.CellStr("wait_db"), waitDb, StringComparison.OrdinalIgnoreCase);
-                }
-                return false;
-            });
-        }
-
-        /// <summary>
-        /// Count sessions directly blocked by this session that are readers running under the default Read Committed
-        /// isolation level - i.e. the blocking victims that RCSI could unblock. Used to decide whether to recommend
-        /// RCSI when this session is the blocker.
-        /// </summary>
-        private static int CountBlockedReaderPeers(DataTable snapshot, int blockerSessionId)
-        {
-            if (snapshot == null ||
-                !snapshot.Columns.Contains("blocking_session_id") ||
-                !snapshot.Columns.Contains("command"))
-            {
-                return 0;
-            }
-
-            // If the isolation level isn't available, don't exclude on it (SQL Server reports 'ReadCommitted' even when RCSI is on).
-            var hasIsolation = snapshot.Columns.Contains("transaction_isolation_level");
-
-            return snapshot.AsEnumerable().Count(r =>
-                r.CellInt("blocking_session_id") == blockerSessionId &&
-                IsReadCommand(r.CellStr("command")) &&
-                (!hasIsolation || QueryInsights.IsReadCommittedIsolation(r.CellStr("transaction_isolation_level"))));
-        }
-
-        /// <summary>
-        /// True when the blocking session is itself a reader (SELECT/CONDITIONAL) running under Read Committed. Under
-        /// RCSI that reader wouldn't take shared locks, so it wouldn't block this session - which is why the advice is
-        /// relevant even when this session is a writer being blocked by a reader.
-        /// </summary>
-        private static bool BlockerIsReadCommittedReader(DataTable snapshot, int blockingSessionId)
-        {
-            if (blockingSessionId == 0 ||
-                snapshot == null ||
-                !snapshot.Columns.Contains("session_id") ||
-                !snapshot.Columns.Contains("command"))
-            {
-                return false;
-            }
-
-            // If the isolation level isn't available, don't exclude on it (SQL Server reports 'ReadCommitted' even when RCSI is on).
-            var hasIsolation = snapshot.Columns.Contains("transaction_isolation_level");
-
-            return snapshot.AsEnumerable().Any(r =>
-                r.CellInt("session_id") == blockingSessionId &&
-                IsReadCommand(r.CellStr("command")) &&
-                (!hasIsolation || QueryInsights.IsReadCommittedIsolation(r.CellStr("transaction_isolation_level"))));
         }
 
         private int RowInt(string column) =>
@@ -2132,7 +1662,7 @@ DBCC FREEPROCCACHE({planHandle});";
             if (!HasLargeMemoryGrant()) return;
 
             // Red only when the large grant is actually causing other queries to queue for memory; otherwise yellow.
-            var backColor = ResourceSemaphoreWaiterCount > 0 ? DashColors.RedPale : DashColors.YellowPale;
+            var backColor = peers?.MemoryGrantWaiters > 0 ? DashColors.RedPale : DashColors.YellowPale;
             var attribute = "granted_query_memory_kb".Titleize();
 
             foreach (DataGridViewRow gridRow in dgv.Rows)
