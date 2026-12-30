@@ -4032,20 +4032,7 @@ namespace DBADashGUI.CustomReports
             var point = ChartHelper.GetPointAt(chartControl, location);
             if (point == null) return null;
             var row = ChartHelper.FindSourceRow(reportDS.Tables[chartWrapper.TableIndex], chartWrapper.Config, point);
-            return row == null || IsExcludedFromDrillDown(chartWrapper, row) ? null : row;
-        }
-
-        /// <summary>
-        /// True where a mapped value is one the chart says isn't drillable - a rolled up "Other" slice, or
-        /// the "(none)" a report puts where the value was null.
-        /// </summary>
-        private static bool IsExcludedFromDrillDown(CustomReportChart chartWrapper, DataRow row)
-        {
-            if (chartWrapper.DrillDownExcludedValues is not { Count: > 0 } excluded) return false;
-            return chartWrapper.DrillDown.ColumnToParameterMap.Values
-                .Where(column => row.Table.Columns.Contains(column))
-                .Select(column => row[column].DBNullToNull()?.ToString())
-                .Any(value => value != null && excluded.Contains(value, StringComparer.OrdinalIgnoreCase));
+            return row == null || chartWrapper.IsExcludedFromDrillDown(row) ? null : row;
         }
 
         private DBADashContext GetContext()

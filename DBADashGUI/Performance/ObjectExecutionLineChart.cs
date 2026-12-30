@@ -1,17 +1,12 @@
 ﻿using DBADash.PerformanceInsights;
+using DBADash.Reports;
 using DBADashGUI.Charts;
 using DBADashGUI.Theme;
-using DBADashSharedGUI;
 using LiveChartsCore;
-using LiveChartsCore.Measure;
-using LiveChartsCore.SkiaSharpView;
-using LiveChartsCore.SkiaSharpView.Painting;
-using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Drawing;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,24 +44,8 @@ namespace DBADashGUI.Performance
             get => tsTitle.Text; set => tsTitle.Text = value;
         }
 
-        private readonly Dictionary<string, ColumnMetaData> columns = new()
-        {
-                {"AvgCPU", new ColumnMetaData{Name="Avg CPU (sec)",IsVisible=true, AxisName="Primary" } },
-                {"TotalCPU", new ColumnMetaData{Name="Total CPU (sec)",IsVisible=false, AxisName="Primary" } },
-                {"cpu_ms_per_sec", new ColumnMetaData{Name="CPU (ms/sec)",IsVisible=false, AxisName="Primary" } },
-                {"ExecutionsPerMin", new ColumnMetaData{Name="Executions/min",IsVisible=true, AxisName="Executions" } },
-                {"MaxExecutionsPerMin", new ColumnMetaData{Name="Max Executions/min",IsVisible=false, AxisName="Executions" } },
-                {"ExecutionCount", new ColumnMetaData{Name="Execution Count",IsVisible=false, AxisName="Executions" } },
-                {"AvgDuration", new ColumnMetaData{Name="Avg Duration (sec)",IsVisible=true, AxisName="Primary" } },
-                {"TotalDuration", new ColumnMetaData{Name="Total Duration (sec)",IsVisible=false, AxisName="Primary" } },
-                {"duration_ms_per_sec", new ColumnMetaData{Name="Duration (ms/sec)",IsVisible=false, AxisName="Primary" } },
-                {"AvgLogicalReads", new ColumnMetaData{Name="Avg Logical Reads",IsVisible=false, AxisName="Pages" } },
-                {"TotalLogicalReads", new ColumnMetaData{Name="Total Logical Reads",IsVisible=false, AxisName="Pages" } },
-                {"AvgPhysicalReads", new ColumnMetaData{Name="Avg Physical Reads",IsVisible=false, AxisName="Pages" } },
-                {"TotalPhysicalReads", new ColumnMetaData{Name="Total Physical Reads",IsVisible=false, AxisName="Pages" } },
-                {"AvgWrites", new ColumnMetaData{Name="Avg Writes",IsVisible=false, AxisName="Pages" } },
-                {"TotalWrites", new ColumnMetaData{Name="Total Writes",IsVisible=false, AxisName="Pages" } },
-            };
+        /// <summary>The measures shown, by column</summary>
+        private readonly HashSet<string> visibleMeasures = ObjectExecutionChart.Measures.Where(m => m.IsDefault).Select(m => m.Column).ToHashSet();
 
         /// <summary>The comparison period, drawn over the chart as dotted lines in each metric's colour.  Not set (MinValue) for no comparison.</summary>
         public DateTime CompareFrom = DateTime.MinValue;
@@ -90,14 +69,6 @@ namespace DBADashGUI.Performance
 
         /// <summary>Draw the comparison as a straight line at each series' average, rather than over time.  Set from the Baseline menu.</summary>
         public bool CompareAverage;
-
-        /// <summary>The name of a comparison series is the metric's name with this on the end</summary>
-        private const string BaselineSuffix = " (baseline)";
-
-
-        /// <summary>Overlay series name -> the metric's series on the chart, and the Y axis it's drawn on</summary>
-        private readonly Dictionary<string, (int Axis, Color Colour)> compareSeries = new();
-
 
         private CancellationTokenSource refreshCts;
 
@@ -167,210 +138,31 @@ namespace DBADashGUI.Performance
                 cts.Dispose();
             }
 
-            compareSeries.Clear();
-            if (dt == null || dt.Rows.Count == 0)
+            if (dt == null || dt.Rows.Count == 0 || visibleMeasures.Count == 0)
             {
                 chart1.Series = Array.Empty<ISeries>();
                 return;
             }
 
-            // Get visible columns
-            var visibleColumns = columns.Where(c => c.Value.IsVisible).Select(c => c.Key).ToArray();
-
-            if (visibleColumns.Length == 0)
+            var config = ObjectExecutionChart.GetConfig(visibleMeasures, FromDate.ToAppTimeZone(), ToDate.ToAppTimeZone(), dateGrouping) with
             {
-                chart1.Series = Array.Empty<ISeries>();
-                return;
-            }
-
-            // Create series names dictionary
-            var seriesNames = columns.ToDictionary(c => c.Key, c => c.Value.Name);
-
-            // Create column-to-axis-name mapping
-            var columnAxisNames = columns
-                .Where(c => c.Value.IsVisible)
-                .ToDictionary(c => c.Key, c => c.Value.AxisName);
-
-            // Setup Y-axes configurations
-            var yAxes = new List<YAxisConfiguration>();
-            var axisNameToIndexMap = new Dictionary<string, int>();
-
-            // Determine which axes to include based on visible columns
-            var hasPrimaryMetrics = columnAxisNames.Values.Any(a => a == "Primary");
-            var hasExecutionMetrics = columnAxisNames.Values.Any(a => a == "Executions");
-            var hasPagesMetrics = columnAxisNames.Values.Any(a => a == "Pages");
-
-            // Axis 0: Primary (CPU/Duration) - always include if has primary metrics
-            if (hasPrimaryMetrics)
-            {
-                axisNameToIndexMap["Primary"] = yAxes.Count;
-                yAxes.Add(new YAxisConfiguration
-                {
-                    Name = "Primary",
-                    Label = string.Empty,
-                    Format = "0.000",
-                    MinLimit = 0,
-                    Position = AxisPosition.Start
-                });
-            }
-
-            // Axis 1: Executions - include if has execution metrics
-            if (hasExecutionMetrics)
-            {
-                axisNameToIndexMap["Executions"] = yAxes.Count;
-                yAxes.Add(new YAxisConfiguration
-                {
-                    Name = "Executions",
-                    Label = "Executions",
-                    Format = "0.0",
-                    MinLimit = 0,
-                    Position = AxisPosition.End
-                });
-            }
-
-            // Axis 2: Pages - only include if has reads/writes metrics
-            if (hasPagesMetrics)
-            {
-                axisNameToIndexMap["Pages"] = yAxes.Count;
-                yAxes.Add(new YAxisConfiguration
-                {
-                    Name = "Pages",
-                    Label = "Pages",
-                    Format = "0.0",
-                    MinLimit = 0,
-                    Position = AxisPosition.End
-                });
-            }
-
-            // Each metric has its colour from the palette, so a comparison line can be drawn in its metric's colour as it's drawn - not after the theme has painted the chart
-            var colours = visibleColumns.Select((key, i) => (key, colour: ChartSeriesPalette.ColourAt(i))).ToDictionary(c => c.key, c => c.colour);
-
-            // Update chart using ChartHelper with name-based axis mapping
-            var config = new ChartConfiguration
-            {
-                XColumn = "SnapshotDate",
-                MetricColumns = visibleColumns,
-                ChartType = ChartTypes.Line,
-                LegendPosition = LegendPosition.Bottom,
                 LineSmoothness = lineSmoothness,
-                GeometrySize = geometrySize,
-                XAxisMin = FromDate.ToAppTimeZone(),
-                XAxisMax = ToDate.ToAppTimeZone(),
-                SeriesNames = seriesNames,
-                SeriesStyles = colours.ToDictionary(c => c.Key, c => ChartSeriesStyle.FromColor(c.Value) with { ThemeMarkerFill = true }),
-                YAxes = yAxes.ToArray(),
-                ColumnAxisNames = columnAxisNames,
-                DateUnit = TimeSpan.FromMinutes(dateGrouping)
+                GeometrySize = geometrySize
             };
-
-            var overlays = comparePeriods.Count > 0
-                ? BuildCompareOverlays(comparePeriods, BaselineSuffix, visibleColumns, seriesNames, columnAxisNames, axisNameToIndexMap, CompareAverage, colours)
-                : null;
-
-            ChartHelper.UpdateChart(chart1, dt, config, overlays);
-            if (overlays != null)
-            {
-                ChartHelper.StyleCompareLines(chart1, compareSeries);
-            }
+            foreach (var (table, shift) in comparePeriods) LineUp(table, shift);
+            ChartHelper.UpdateChart(chart1, dt, config, ObjectExecutionChart.GetBaseline(config, comparePeriods.Select(p => p.Table).ToList(), CompareAverage));
         }
 
         /// <summary>
-        /// The comparison periods as overlays on this chart's own axes.  Each row is moved by the difference between the
-        /// period's start and this period's start, so it lines up with the period being viewed - the same time of day, four weeks
-        /// ago, say - rather than being drawn at its own dates.  Where there's more than one period (the baseline weeks), each
-        /// point is the median of the periods' values at that time.
+        /// Moves a period's dates by the difference between its start and this period's start, so it lines up with the period being viewed - the same
+        /// time of day, four weeks ago, say - rather than being drawn at its own dates.
         /// </summary>
-        private List<ChartOverlayData> BuildCompareOverlays(List<(DataTable Table, TimeSpan Shift)> periods, string suffix, string[] visibleColumns,
-            Dictionary<string, string> seriesNames, Dictionary<string, string> columnAxisNames, Dictionary<string, int> axisNameToIndexMap, bool average,
-            Dictionary<string, Color> colours)
+        private static void LineUp(DataTable table, TimeSpan shift)
         {
-            var overlayNames = new Dictionary<string, string>();
-            var metricColumns = new List<string>();
-            foreach (var key in visibleColumns)
-            {
-                if (!periods.All(p => p.Table.Columns.Contains(key))) continue;
-                var overlayName = seriesNames[key] + suffix;
-                overlayNames[key] = overlayName;
-                metricColumns.Add(key);
-                compareSeries[overlayName] = (axisNameToIndexMap[columnAxisNames[key]], colours[key]);
-            }
-            if (metricColumns.Count == 0) return null;
-
-            // The values at each shifted time, for each metric
-            var valuesByTime = new SortedDictionary<DateTime, Dictionary<string, List<double>>>();
-            foreach (var (periodTable, shift) in periods)
-            {
-                foreach (DataRow row in periodTable.Rows)
-                {
-                    var time = ((DateTime)row["SnapshotDate"]).AppTimeZoneToUtc().Add(shift).ToAppTimeZone();
-                    if (!valuesByTime.TryGetValue(time, out var byMetric))
-                    {
-                        byMetric = metricColumns.ToDictionary(k => k, _ => new List<double>());
-                        valuesByTime[time] = byMetric;
-                    }
-                    foreach (var key in metricColumns)
-                    {
-                        if (row[key] != DBNull.Value) byMetric[key].Add(Convert.ToDouble(row[key]));
-                    }
-                }
-            }
-
-            var table = new DataTable();
-            table.Columns.Add("SnapshotDate", typeof(DateTime));
-            foreach (var key in metricColumns)
-            {
-                table.Columns.Add(key, typeof(double));
-            }
-            if (average)
-            {
-                // The average of the points compared to, as a straight line across the whole period
-                var averages = metricColumns.ToDictionary(k => k, k =>
-                {
-                    var points = valuesByTime.Values.Where(m => m[k].Count > 0).Select(m => ComparePeriods.Median(m[k])).ToList();
-                    return points.Count == 0 ? (double?)null : points.Average();
-                });
-                // A point at each bucket, not just the ends, so the line has a point under the mouse to show its tooltip
-                var start = FromDate.ToAppTimeZone();
-                var end = ToDate.ToAppTimeZone();
-                var step = TimeSpan.FromMinutes(Math.Max(1, dateGrouping));
-                var times = new List<DateTime>();
-                for (var time = start; time < end; time += step) times.Add(time);
-                times.Add(end);
-                foreach (var time in times)
-                {
-                    var avgRow = table.NewRow();
-                    avgRow["SnapshotDate"] = time;
-                    foreach (var key in metricColumns)
-                    {
-                        if (averages[key].HasValue) avgRow[key] = averages[key].Value;
-                    }
-                    table.Rows.Add(avgRow);
-                }
-            }
-            else
-            {
-                foreach (var (time, byMetric) in valuesByTime)
-                {
-                    var newRow = table.NewRow();
-                    newRow["SnapshotDate"] = time;
-                    foreach (var key in metricColumns)
-                    {
-                        newRow[key] = byMetric[key].Count == 0 ? DBNull.Value : ComparePeriods.Median(byMetric[key]);
-                    }
-                    table.Rows.Add(newRow);
-                }
-            }
-
-            var overlay = new ChartOverlay
-            {
-                XColumn = "SnapshotDate",
-                MetricColumns = metricColumns.ToArray(),
-                ChartType = ChartTypes.Line,
-                LineSmoothness = lineSmoothness,
-                GeometrySize = 0,
-                SeriesNames = overlayNames,
-            };
-            return new List<ChartOverlayData> { new(overlay, table) };
+            if (shift == TimeSpan.Zero) return;
+            var date = table.Columns["SnapshotDate"]!;
+            date.ReadOnly = false;
+            foreach (DataRow row in table.Rows) row[date] = ((DateTime)row[date]).AppTimeZoneToUtc().Add(shift).ToAppTimeZone();
         }
 
         private void TsLineSmoothness_Click(object sender, EventArgs e)
@@ -395,17 +187,16 @@ namespace DBADashGUI.Performance
 
         private void LoadMeasures()
         {
-            foreach (var k in columns.Keys)
+            foreach (var m in ObjectExecutionChart.Measures)
             {
-                var m = columns[k];
-                tsMeasures.DropDownItems.Add(new ToolStripMenuItem(m.Name, null, TsMeasure_Click) { Checked = m.IsVisible, Tag = k, CheckOnClick = true });
+                tsMeasures.DropDownItems.Add(new ToolStripMenuItem(m.Name, null, TsMeasure_Click) { Checked = m.IsDefault, Tag = m.Column, CheckOnClick = true });
             }
         }
 
         private void TsMeasure_Click(object sender, EventArgs e)
         {
             var ts = (ToolStripMenuItem)sender;
-            columns[((string)ts.Tag)!].IsVisible = ts.Checked;
+            if (ts.Checked) visibleMeasures.Add((string)ts.Tag); else visibleMeasures.Remove((string)ts.Tag);
             RefreshData();  // Refresh chart to apply visibility changes
         }
 
@@ -416,4 +207,4 @@ namespace DBADashGUI.Performance
             RefreshData();
         }
     }
-}
+}

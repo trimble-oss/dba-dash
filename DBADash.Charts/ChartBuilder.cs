@@ -99,7 +99,12 @@ namespace DBADashGUI.Charts
             var allYAxes = yAxes.ToList();
             foreach (var (overlay, overlaySeriesList) in overlaySeries)
             {
-                if (overlay.YAxis == null) continue;
+                if (overlay.YAxis == null)
+                {
+                    var named = overlay.YAxisName == null ? -1 : Array.FindIndex(config.YAxes ?? Array.Empty<YAxisConfiguration>(), a => a.Name == overlay.YAxisName);
+                    foreach (var s in overlaySeriesList.Where(_ => named > 0)) SetScalesYAt(s, named);
+                    continue;
+                }
                 var axis = CreateYAxis(overlay.YAxis, style);
                 // The chart's own axis draws the grid.  A second set of lines at a different scale is noise.
                 axis.ShowSeparatorLines = false;
@@ -609,7 +614,10 @@ namespace DBADashGUI.Charts
         /// <summary>
         /// True for a series drawn from a <see cref="ChartOverlay"/> rather than from the chart's own table.
         /// </summary>
-        public static bool IsOverlaySeries(ISeries series) => series != null && OverlaySeries.TryGetValue(series, out _);
+        public static bool IsOverlaySeries(ISeries series) => GetOverlay(series) != null;
+
+        /// <summary>The overlay that a series was drawn from, or null if it's one of the chart's own</summary>
+        internal static ChartOverlay GetOverlay(ISeries series) => series != null && OverlaySeries.TryGetValue(series, out var overlay) ? overlay : null;
 
         /// <summary>
         /// The series for each overlay that can be drawn on the chart.  An overlay that doesn't fit - a missing
@@ -891,7 +899,7 @@ namespace DBADashGUI.Charts
             GetFriendlyColumnName(columnName, config.SeriesNames);
 
         /// <param name="seriesNames">Overrides - key = column name.  May be null.</param>
-        private static string GetFriendlyColumnName(string columnName, Dictionary<string, string> seriesNames)
+        internal static string GetFriendlyColumnName(string columnName, Dictionary<string, string> seriesNames)
         {
             if (string.IsNullOrWhiteSpace(columnName))
                 return columnName;

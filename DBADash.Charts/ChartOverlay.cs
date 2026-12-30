@@ -44,6 +44,11 @@ namespace DBADashGUI.Charts
         public YAxisConfiguration YAxis { get; init; }
 
         /// <summary>
+        /// The name of the chart's Y axis to draw the overlay against, where the chart has several.  Null for its first.  Not used with an axis of the overlay's own.
+        /// </summary>
+        public string YAxisName { get; init; }
+
+        /// <summary>
         /// Display names for the series.  Key = metric column.  Columns not named here get a friendly
         /// version of the column name, as on the chart itself.
         /// </summary>

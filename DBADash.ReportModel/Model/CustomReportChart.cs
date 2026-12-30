@@ -1,5 +1,8 @@
 using DBADashGUI.Performance;
+using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Linq;
 
 namespace DBADashGUI.CustomReports
 {
@@ -73,6 +76,15 @@ namespace DBADashGUI.CustomReports
         /// Matched against the values the drill-down maps.
         /// </summary>
         public List<string> DrillDownExcludedValues { get; init; }
+
+        /// <summary>
+        /// True where a mapped value is one the chart says isn't drillable - see <see cref="DrillDownExcludedValues"/>.
+        /// </summary>
+        public bool IsExcludedFromDrillDown(DataRow row) =>
+            DrillDownExcludedValues is { Count: > 0 } excluded
+            && DrillDown.ColumnToParameterMap.Values
+                .Where(column => row.Table.Columns.Contains(column) && row[column] is not DBNull)
+                .Any(column => excluded.Contains(row[column].ToString(), StringComparer.OrdinalIgnoreCase));
 
         /// <summary>
         /// Series drawn over this chart from other result sets - CPU as a line over a chart of what might be
