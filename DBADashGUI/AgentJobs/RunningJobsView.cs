@@ -50,7 +50,7 @@ namespace DBADashGUI.AgentJobs
 
         #region Custom links
 
-        private sealed class RunningTimeLink : LinkColumnInfo
+        private sealed class RunningTimeLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

@@ -174,7 +174,7 @@ namespace DBADashGUI.CustomReports
             CaseSensitive = rule.CaseSensitive,
             BackColor = rule.BackColor,
             ForeColor = rule.ForeColor,
-            Bold = rule.Font?.Bold ?? rule.RelativeFontStyle?.HasFlag(FontStyle.Bold) ?? false,
+            Bold = rule.GetFont()?.Bold ?? rule.RelativeFontStyle?.HasFlag(ReportFontStyle.Bold) ?? false,
             Status = (int?)rule.Status,
             Culture = System.Globalization.CultureInfo.CurrentCulture.Name
         };

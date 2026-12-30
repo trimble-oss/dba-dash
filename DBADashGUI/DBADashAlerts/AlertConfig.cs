@@ -730,7 +730,7 @@ namespace DBADashGUI.DBADashAlerts
                                 "Details",
                                 new TextLinkColumnInfo()
                                 {
-                                    TextHandling = CodeEditor.CodeEditorModes.Json,
+                                    TextHandling = CodeEditorModes.Json,
                                     TargetColumn = "Details"
                                 }
                             },
@@ -738,7 +738,7 @@ namespace DBADashGUI.DBADashAlerts
                                 "Notes",
                                 new TextLinkColumnInfo()
                                 {
-                                    TextHandling = CodeEditor.CodeEditorModes.Markdown,
+                                    TextHandling = CodeEditorModes.Markdown,
                                     TargetColumn = "Notes"
                                 }
                             }
@@ -884,7 +884,7 @@ namespace DBADashGUI.DBADashAlerts
                                 "Notes",
                                 new TextLinkColumnInfo()
                                 {
-                                    TextHandling = CodeEditor.CodeEditorModes.Markdown,
+                                    TextHandling = CodeEditorModes.Markdown,
                                     TargetColumn = "Notes"
                                 }
                             }

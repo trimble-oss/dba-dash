@@ -574,7 +574,7 @@ namespace DBADashGUI.XETrace
             Main.MainFormInstance?.Instance_Selected(this, new Main.InstanceSelectedEventArgs
             {
                 InstanceID = instanceId,
-                Tab = Main.Tabs.ExtendedEvents,
+                Tab = Tabs.ExtendedEvents,
                 SearchFromRoot = true
             });
         }

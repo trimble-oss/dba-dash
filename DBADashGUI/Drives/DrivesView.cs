@@ -413,7 +413,7 @@ namespace DBADashGUI.Drives
 
         #region Custom links
 
-        private sealed class DriveConfigureLink : LinkColumnInfo
+        private sealed class DriveConfigureLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -424,7 +424,7 @@ namespace DBADashGUI.Drives
             }
         }
 
-        private sealed class DriveHistoryLink : LinkColumnInfo
+        private sealed class DriveHistoryLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -441,7 +441,7 @@ namespace DBADashGUI.Drives
             }
         }
 
-        private sealed class DriveFilesLink : LinkColumnInfo
+        private sealed class DriveFilesLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -520,7 +520,7 @@ namespace DBADashGUI.Drives
                             {
                                 Rules = new List<CellHighlightingRule>
                                 {
-                                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "False", RelativeFontStyle = FontStyle.Bold },
+                                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "False", RelativeFontStyle = ReportFontStyle.Bold },
                                 }
                             }
                         },

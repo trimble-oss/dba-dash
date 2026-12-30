@@ -21,7 +21,7 @@ namespace DBADashGUI.CustomReports
     /// </summary>
     internal class TableIndexesView : CustomReportView
     {
-        private readonly CodeEditor editor = new() { IsReadOnly = true, Mode = CodeEditor.CodeEditorModes.SQL };
+        private readonly CodeEditor editor = new() { IsReadOnly = true, Mode = CodeEditorModes.SQL };
         private readonly SplitContainer split;
         private bool splitPlaced;
 
@@ -126,13 +126,13 @@ namespace DBADashGUI.CustomReports
             var (instanceId, database, schema, name, _) = table.Value;
             if (missingIndexes != null)
             {
-                return loader.LoadAsync(fromInstance => MissingIndexScriptLinkColumnInfo.ScriptAsync(missingIndexes, includeDefinition: true, fromInstance),
-                    MissingIndexScriptLinkColumnInfo.PendingScript(missingIndexes, includeDefinition: true));
+                return loader.LoadAsync(fromInstance => MissingIndexScriptNavigator.ScriptAsync(missingIndexes, includeDefinition: true, fromInstance),
+                    MissingIndexScriptNavigator.PendingScript(missingIndexes, includeDefinition: true));
             }
 
             var request = new ObjectScriptRequest(database, schema, name);
-            return loader.LoadAsync(fromInstance => TableDefinitionLinkColumnInfo.ScriptAsync(instanceId, request, fromInstance),
-                TableDefinitionLinkColumnInfo.PendingScript(schema + "." + name));
+            return loader.LoadAsync(fromInstance => TableDefinitionNavigator.ScriptAsync(instanceId, request, fromInstance),
+                TableDefinitionNavigator.PendingScript(schema + "." + name));
         }
 
         /// <summary>The table the grid is for, from its first row - null when it has none.</summary>
@@ -178,5 +178,8 @@ namespace DBADashGUI.CustomReports
     {
         [Newtonsoft.Json.JsonIgnore]
         public MissingIndexTable MissingIndexes { get; init; }
+
+        public static TableIndexesSystemReport For(MissingIndexTable missingIndexes) =>
+            TableIndexesReport.Configure(new TableIndexesSystemReport { MissingIndexes = missingIndexes });
     }
 }

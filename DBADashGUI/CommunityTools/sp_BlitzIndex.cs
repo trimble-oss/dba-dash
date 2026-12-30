@@ -216,7 +216,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Create TSQL",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -227,7 +227,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "Drop TSQL",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -238,7 +238,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "More Info",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },

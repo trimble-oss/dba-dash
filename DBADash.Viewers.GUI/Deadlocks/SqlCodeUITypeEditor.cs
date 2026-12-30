@@ -24,7 +24,7 @@ namespace DBADashGUI.Deadlocks
                 using var frm = new CodeEditorForm
                 {
                     Code = sql,
-                    Syntax = CodeEditor.CodeEditorModes.SQL,
+                    Syntax = CodeEditorModes.SQL,
                     EditEnabled = false
                 };
 

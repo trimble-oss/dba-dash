@@ -329,76 +329,7 @@ namespace DBADashGUI
             }
         }
 
-        public enum Tabs
-        {
-            Performance,
-            PerformanceSummary,
-            ObjectExecutionSummary,
-            RunningQueries,
-            Metrics,
-            SlowQueries,
-            Waits,
-            Memory,
-            Backups,
-            LogShipping,
-            Drives,
-            Jobs,
-            DBADashErrorLog,
-            AG,
-            LastGood,
-            CollectionDates,
-            SQLAgentAlerts,
-            Files,
-            CustomChecks,
-            Mirroring,
-            AzureSummary,
-            QS,
-            IdentityColumns,
-            DBOptions,
-            OfflineInstances,
-            DBSpace,
-            SnapshotSummary,
-            DBConfiguration,
-            TopQueries,
-            QueryStoreForcedPlans,
-            InstanceMetadata,
-            Alerts,
-            RunningJobs,
-            JobTimeline,
-            JobStats,
-            Configuration,
-            TraceFlags,
-            Hardware,
-            SQLPatching,
-            Drivers,
-            TempDB,
-            ResourceGovernor,
-            ServerServices,
-            AzureServiceObjectives,
-            AzureDBResourceGovernance,
-            Tags,
-            TableSize,
-            TuningRecommendations,
-            PoolsAndGroups,
-            DatabaseExtendedProperties,
-            AIAssistant,
-            ExtendedEvents,
-            AdhocTrace,
-            XETraceSessions,
-            MultiInstanceXE,
-            QueryStats,
-            Latches,
-            Spinlocks,
-            ServiceBroker,
-            CollectionHealth,
-            ElasticJobs,
-            ElasticJobTimeline,
-            ElasticJobStats,
-            Security,
-            FailoverCluster
-        }
-
-        private static readonly List<Main.Tabs> InstanceOnlyTabs = new() { Main.Tabs.PerformanceSummary, Tabs.Metrics, Tabs.Waits, Tabs.Memory, Tabs.RunningQueries };
+        private static readonly List<Tabs> InstanceOnlyTabs = new() { Tabs.PerformanceSummary, Tabs.Metrics, Tabs.Waits, Tabs.Memory, Tabs.RunningQueries };
 
         public static Main MainFormInstance { get; private set; }
 
@@ -1051,7 +982,7 @@ namespace DBADashGUI
         /// </summary>
         private void ReplaceCustomReportViewType(CustomReports.CustomReport report)
         {
-            var desiredType = report?.ViewType ?? typeof(CustomReports.CustomReportView);
+            var desiredType = report?.GetViewType() ?? typeof(CustomReports.CustomReportView);
             if (!typeof(CustomReports.CustomReportView).IsAssignableFrom(desiredType))
             {
                 desiredType = typeof(CustomReports.CustomReportView);
@@ -1935,7 +1866,7 @@ namespace DBADashGUI
                                     let UsedGB = TotalGB - FreeGB
                                     let PctUsed = 1 - PctFree
                                     let nameAndLetter = label + " (" + driveLetter + ")"
-                                    let color = DBADashStatus.GetStatusBackColor((DBADashStatus.DBADashStatusEnum)Convert.ToInt32(drive["Status"]))
+                                    let color = DBADashStatusColors.GetStatusBackColor((DBADashStatus.DBADashStatusEnum)Convert.ToInt32(drive["Status"]))
                                     let name = Common.AsciiProgressBar(PctUsed) + " " + nameAndLetter + "...." + UsedGB.Gigabytes().ToString("###,#.#") + "(" + PctUsed.ToString("P1") + ") Used of " + TotalGB.Gigabytes().Humanize("###,#.#")
                                     orderby driveLetter
                                     select new SQLTreeItem(name, SQLTreeItem.TreeType.Drive)
@@ -1955,7 +1886,7 @@ namespace DBADashGUI
                                     let UsedGB = TotalGB - FreeGB
                                     let PctUsed = 1 - PctFree
                                     let nameAndLetter = label + " (" + driveLetter + ")"
-                                    let color = DBADashStatus.GetStatusBackColor((DBADashStatus.DBADashStatusEnum)Convert.ToInt32(drive["Status"]))
+                                    let color = DBADashStatusColors.GetStatusBackColor((DBADashStatus.DBADashStatusEnum)Convert.ToInt32(drive["Status"]))
                                     let name = Common.AsciiProgressBar(PctUsed) + " " + nameAndLetter + "...." + UsedGB.Gigabytes().ToString("###,#.#") + "(" + PctUsed.ToString("P1") + ") Used of " + TotalGB.Gigabytes().Humanize("###,#.#")
                                     orderby driveLetter
                                     select new SQLTreeItem(name, SQLTreeItem.TreeType.Drive)

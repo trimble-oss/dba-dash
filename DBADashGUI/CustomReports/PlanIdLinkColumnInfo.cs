@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace DBADashGUI.CustomReports
 {
-    internal class PlanIdLinkColumnInfo : LinkColumnInfo
+    internal class PlanIdLinkColumnInfo : NavigableLinkColumnInfo
     {
         public string PlanIdColumn { get; set; }
         public string DatabaseNameColumn { get; set; }

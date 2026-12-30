@@ -29,7 +29,7 @@ namespace DBADashGUI.Changes
             customReportView1.Report = InstanceMetadataReport;
             customReportView1.PostGridRefresh += GridRefresh;
             elHost.Child = codeEditor1;
-            codeEditor1.Mode = CodeEditor.CodeEditorModes.Json;
+            codeEditor1.Mode = CodeEditorModes.Json;
             tabJson.Controls.Add(elHost);
             contextCopy.Click += Copy_Click;
         }
@@ -265,7 +265,7 @@ namespace DBADashGUI.Changes
                                 Link = new TextLinkColumnInfo
                                 {
                                     TargetColumn = "Metadata",
-                                    TextHandling = CodeEditor.CodeEditorModes.Json
+                                    TextHandling = CodeEditorModes.Json
                                 }
                             } },
                             { "Name", new ColumnMetadata { Alias = "Name" } },

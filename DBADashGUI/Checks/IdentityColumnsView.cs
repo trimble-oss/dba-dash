@@ -167,7 +167,7 @@ namespace DBADashGUI.Checks
 
         #region Custom links
 
-        private sealed class EditThresholdLink : LinkColumnInfo
+        private sealed class EditThresholdLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

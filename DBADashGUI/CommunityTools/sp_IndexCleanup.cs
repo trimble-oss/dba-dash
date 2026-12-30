@@ -57,7 +57,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "original_index_definition",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -68,7 +68,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "script",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },
@@ -92,7 +92,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "original_index_definition",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             }

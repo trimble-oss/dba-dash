@@ -43,7 +43,7 @@ namespace DBADashGUI.CommunityTools
                                     Link = new TextLinkColumnInfo
                                     {
                                         TargetColumn = "RPOWorstCaseMoreInfoQuery",
-                                        TextHandling = CodeEditor.CodeEditorModes.SQL
+                                        TextHandling = CodeEditorModes.SQL
                                     }
                                 }
                             },

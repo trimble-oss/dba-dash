@@ -29,7 +29,7 @@ namespace DBADashGUI.DBADashAlerts
             {
                 using var codeViewer = new CodeEditorForm();
                 codeViewer.Code = value?.ToString();
-                codeViewer.Syntax = CodeEditor.CodeEditorModes.Json;
+                codeViewer.Syntax = CodeEditorModes.Json;
                 editorService.ShowDialog(codeViewer);
 
                 try

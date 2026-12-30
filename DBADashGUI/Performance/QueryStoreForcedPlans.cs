@@ -61,7 +61,7 @@ namespace DBADashGUI.Performance
                 {
                     Alias = "Text",
                     Visible = true,
-                    Link = new TextLinkColumnInfo { TargetColumn = "query_sql_text", TextHandling = CodeEditor.CodeEditorModes.SQL }
+                    Link = new TextLinkColumnInfo { TargetColumn = "query_sql_text", TextHandling = CodeEditorModes.SQL }
                 },
                 ["query_hash"] = new ColumnMetadata
                 {
@@ -135,7 +135,7 @@ namespace DBADashGUI.Performance
                 {
                     Alias = "Text",
                     Visible = true,
-                    Link = new TextLinkColumnInfo { TargetColumn = "query_sql_text", TextHandling = CodeEditor.CodeEditorModes.SQL }
+                    Link = new TextLinkColumnInfo { TargetColumn = "query_sql_text", TextHandling = CodeEditorModes.SQL }
                 },
                 ["total_cpu_time_ms"] = new ColumnMetadata { Alias = "Total CPU (ms)" },
                 ["plan_forcing_type_desc"] = new ColumnMetadata { Alias = "Plan Forcing", Visible = true },

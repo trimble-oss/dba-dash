@@ -671,7 +671,7 @@ namespace DBADashGUI.Grids
                 if (isJson && (ModifierKeys & Keys.Control) == Keys.Control) OpenJsonAsGrid(e.RowIndex, e.ColumnIndex);
                 else if (isJson) ShowJson(text, column, e.RowIndex);
                 // The code editor indents XML itself.
-                else CommonShared.ShowCodeViewer(text, CellCaption(column, e.RowIndex), CodeEditor.CodeEditorModes.XML,
+                else CommonShared.ShowCodeViewer(text, CellCaption(column, e.RowIndex), CodeEditorModes.XML,
                     unformattedLabel: CellTextLabel);
             }
             catch (Exception ex)
@@ -735,7 +735,7 @@ namespace DBADashGUI.Grids
 
         /// <summary>A cell's JSON in the code viewer, formatted - a cell's is often all on one line.  Format puts it back.</summary>
         private static void ShowJson(string json, DataGridViewColumn column, int rowIndex) =>
-            CommonShared.ShowCodeViewer(json, CellCaption(column, rowIndex), CodeEditor.CodeEditorModes.Json, format: true,
+            CommonShared.ShowCodeViewer(json, CellCaption(column, rowIndex), CodeEditorModes.Json, format: true,
                 unformattedLabel: CellTextLabel);
 
         /// <summary>

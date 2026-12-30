@@ -294,7 +294,7 @@ namespace DBADashGUI.DBFiles
 
         #region Custom links
 
-        private sealed class FileConfigureLink : LinkColumnInfo
+        private sealed class FileConfigureLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -306,7 +306,7 @@ namespace DBADashGUI.DBFiles
             }
         }
 
-        private sealed class FileHistoryLink : LinkColumnInfo
+        private sealed class FileHistoryLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

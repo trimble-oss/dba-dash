@@ -3,6 +3,7 @@ using DBADash;
 using DBADash.InstanceMetadata;
 using DBADash.Messaging;
 using DBADashGUI;
+using DBADashGUI.SchemaCompare;
 using DBADashGUI.Theme;
 using Humanizer;
 using Microsoft.Data.SqlClient;
@@ -844,7 +845,7 @@ namespace DBADashServiceConfig
             });
 
             // A code editor rather than a text box: JSON highlighting, and Ctrl+F (or the right click menu) to find in a long config.
-            txtJson.Mode = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.Json;
+            txtJson.Mode = CodeEditorModes.Json;
             txtJson.ShowLineNumbers = true;
             txtJson.TextChanged += TxtJson_TextChanged;
 

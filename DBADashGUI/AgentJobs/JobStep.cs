@@ -1,4 +1,5 @@
-﻿using Microsoft.Data.SqlClient;
+﻿using DBADashGUI.SchemaCompare;
+using Microsoft.Data.SqlClient;
 using System;
 using System.Data;
 using System.Windows.Forms;
@@ -43,15 +44,15 @@ namespace DBADashGUI.AgentJobs
                 lblJobStep.Text = (string)r["name"] + " | " + r["step_name"];
                 if (subsystem == "TransactSql")
                 {
-                    txtJobStep.Mode = SchemaCompare.CodeEditor.CodeEditorModes.SQL;
+                    txtJobStep.Mode = CodeEditorModes.SQL;
                 }
                 else if (subsystem == "PowerShell")
                 {
-                    txtJobStep.Mode = SchemaCompare.CodeEditor.CodeEditorModes.PowerShell;
+                    txtJobStep.Mode = CodeEditorModes.PowerShell;
                 }
                 else
                 {
-                    txtJobStep.Mode = SchemaCompare.CodeEditor.CodeEditorModes.None;
+                    txtJobStep.Mode = CodeEditorModes.None;
                 }
             }
         }

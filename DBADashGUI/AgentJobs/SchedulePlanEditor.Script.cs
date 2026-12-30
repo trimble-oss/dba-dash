@@ -34,7 +34,7 @@ namespace DBADashGUI.AgentJobs
                 return;
             }
             // A window of its own for each plan scripted, so an earlier script (and its rollback) isn't replaced
-            var viewer = new CodeViewer { Language = CodeEditor.CodeEditorModes.SQL, Code = script.Script, Text = $"Schedule Moves - {InstanceName}" };
+            var viewer = new CodeViewer { Language = CodeEditorModes.SQL, Code = script.Script, Text = $"Schedule Moves - {InstanceName}" };
             viewer.ShowSingleInstance(forceNewInstance: true);
         }
     }

@@ -156,7 +156,7 @@ namespace DBADashGUI.Backups
         /// <summary>
         /// Drill down from the instance summary to a single instance, narrowing both result sets in place.
         /// </summary>
-        private sealed class BackupInstanceDrillDownLink : LinkColumnInfo
+        private sealed class BackupInstanceDrillDownLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -182,7 +182,7 @@ namespace DBADashGUI.Backups
         /// Opens the threshold configuration dialog for the clicked row.  When <see cref="DatabaseLevel"/> is set
         /// the database threshold is configured, otherwise the instance-level threshold.
         /// </summary>
-        private sealed class BackupConfigureThresholdLink : LinkColumnInfo
+        private sealed class BackupConfigureThresholdLink : NavigableLinkColumnInfo
         {
             public bool DatabaseLevel { get; init; }
 
@@ -223,7 +223,7 @@ namespace DBADashGUI.Backups
             {
                 Rules = new List<CellHighlightingRule>
                 {
-                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = valueWhenConfigured, RelativeFontStyle = FontStyle.Bold },
+                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = valueWhenConfigured, RelativeFontStyle = ReportFontStyle.Bold },
                 }
             };
 

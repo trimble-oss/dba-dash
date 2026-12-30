@@ -18,7 +18,7 @@ namespace DBADash.PerformanceInsights
     {
         /// <summary>The link's key - the card's text has it as [text](action:key)</summary>
         public string Key { get; init; }
-        /// <summary>Main.Tabs name of the tab to open, or null</summary>
+        /// <summary>Tabs name of the tab to open, or null</summary>
         public string Tab { get; init; }
         public DateTime? ZoomFromUtc { get; init; }
         public DateTime? ZoomToUtc { get; init; }

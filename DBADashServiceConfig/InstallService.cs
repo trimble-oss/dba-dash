@@ -216,7 +216,7 @@ namespace DBADashServiceConfig
         private void CreateServiceAccountScript_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
             var script = ReadResourceString("CreateMSA.ps1");
-            var frm = new CodeViewer() { Language = CodeEditor.CodeEditorModes.PowerShell, Code = script };
+            var frm = new CodeViewer() { Language = CodeEditorModes.PowerShell, Code = script };
             frm.ShowSingleInstance();
         }
 

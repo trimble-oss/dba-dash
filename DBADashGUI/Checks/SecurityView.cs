@@ -279,7 +279,7 @@ namespace DBADashGUI.Checks
             ReportFactory = () => FindingsReport,
             DrillDownMode = DrillDownMode.ExistingWindow,
             ColumnToParameterMap = forRowInstance ? new Dictionary<string, string> { ["@InstanceIDs"] = "InstanceID" } : new Dictionary<string, string>(),
-            GridFilterFactory = row => new Dictionary<int, string> { [FindingsTableIndex] = $"CheckID = {(int)row.Cells["CheckID"].Value}" }
+            GridFilterFactory = row => row.TryGetValue("CheckID", out var checkID, out _) ? new Dictionary<int, string> { [FindingsTableIndex] = $"CheckID = {(int)checkID}" } : null
         };
 
         #endregion Findings drill-down
@@ -287,7 +287,7 @@ namespace DBADashGUI.Checks
         #region Custom links
 
         /// <summary>Configure the check - for the instance from the results grid, or at root level from the checks grid.</summary>
-        private sealed class ConfigureLink : LinkColumnInfo
+        private sealed class ConfigureLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -299,7 +299,7 @@ namespace DBADashGUI.Checks
         }
 
         /// <summary>Exclude the finding - an exclusion for the item, for this instance or all instances.</summary>
-        private sealed class ExcludeLink : LinkColumnInfo
+        private sealed class ExcludeLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

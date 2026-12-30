@@ -20,7 +20,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "tempdb_info",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -31,7 +31,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "low_memory",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -42,7 +42,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "cache_memory",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -53,7 +53,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "max_memory_grant_cap",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -64,7 +64,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "cpu_details_output",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -75,7 +75,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "cpu_utilization_over_threshold",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -86,7 +86,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "query_text",
-                            TextHandling = CodeEditor.CodeEditorModes.SQL
+                            TextHandling = CodeEditorModes.SQL
                         }
                     }
                 },

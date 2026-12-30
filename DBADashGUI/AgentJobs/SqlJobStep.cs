@@ -22,11 +22,11 @@ namespace DBADashGUI.AgentJobs
         public int RetryAttempts { get; set; }
         public int RetryInterval { get; set; }
 
-        public CodeEditor.CodeEditorModes CodeEditorMode => Subsystem switch
+        public CodeEditorModes CodeEditorMode => Subsystem switch
         {
-            "TSQL" => CodeEditor.CodeEditorModes.SQL,
-            "PowerShell" => CodeEditor.CodeEditorModes.PowerShell,
-            _ => CodeEditor.CodeEditorModes.None
+            "TSQL" => CodeEditorModes.SQL,
+            "PowerShell" => CodeEditorModes.PowerShell,
+            _ => CodeEditorModes.None
         };
 
         public string OnSuccessActionDescription => OnSuccessAction switch

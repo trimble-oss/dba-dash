@@ -238,7 +238,7 @@ namespace DBADashGUI.DBFiles
         /// Custom drill-down link that reads level context directly from the owning
         /// SpaceTrackingReport rather than from hidden grid columns.
         /// </summary>
-        private sealed class SpaceTrackingDrillDownLink : LinkColumnInfo
+        private sealed class SpaceTrackingDrillDownLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

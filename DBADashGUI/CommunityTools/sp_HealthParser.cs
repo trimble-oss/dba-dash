@@ -20,7 +20,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "query_text",
-                            TextHandling = CodeEditor.CodeEditorModes.SQL
+                            TextHandling = CodeEditorModes.SQL
                         }
                     }
                 },
@@ -41,7 +41,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "blocked_process_report",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },
@@ -52,7 +52,7 @@ namespace DBADashGUI.CommunityTools
                         Link = new TextLinkColumnInfo
                         {
                             TargetColumn = "deadlock_resources",
-                            TextHandling = CodeEditor.CodeEditorModes.XML
+                            TextHandling = CodeEditorModes.XML
                         }
                     }
                 },

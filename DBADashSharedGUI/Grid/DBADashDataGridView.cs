@@ -2145,7 +2145,7 @@ namespace DBADashGUI.CustomReports
             try
             {
                 var insertScript = ScriptTable(fromGrid, true, "#DBADashGrid");
-                var frm = new CodeViewer() { Code = insertScript, Language = CodeEditor.CodeEditorModes.SQL };
+                var frm = new CodeViewer() { Code = insertScript, Language = CodeEditorModes.SQL };
                 frm.ShowDialog();
             }
             catch (Exception ex)

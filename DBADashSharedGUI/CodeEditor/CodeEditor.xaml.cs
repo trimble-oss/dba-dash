@@ -333,16 +333,6 @@ namespace DBADashGUI.SchemaCompare
             }
         }
 
-        public enum CodeEditorModes
-        {
-            SQL,
-            PowerShell,
-            None,
-            XML,
-            Json,
-            Markdown
-        }
-
         private string _text;
 
         /// <summary>What the editor holds now, edits included - Text only returns what was last set.</summary>

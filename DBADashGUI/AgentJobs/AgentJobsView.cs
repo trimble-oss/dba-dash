@@ -377,7 +377,7 @@ namespace DBADashGUI.AgentJobs
 
         #region Custom links
 
-        private sealed class JobConfigureLink : LinkColumnInfo
+        private sealed class JobConfigureLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -388,7 +388,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class JobNameLink : LinkColumnInfo
+        private sealed class JobNameLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -399,7 +399,7 @@ namespace DBADashGUI.AgentJobs
             }
         }
 
-        private sealed class AcknowledgeLink : LinkColumnInfo
+        private sealed class AcknowledgeLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {
@@ -494,7 +494,7 @@ namespace DBADashGUI.AgentJobs
                             {
                                 Rules = new List<CellHighlightingRule>
                                 {
-                                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "Job", Font = new Font("Segoe UI", 9F, FontStyle.Bold) },
+                                    new() { ConditionType = CellHighlightingRule.ConditionTypes.Equals, Value1 = "Job", Font = "Segoe UI, 9pt, style=Bold" },
                                 }
                             }
                         },

@@ -8,7 +8,7 @@ namespace DBADashGUI.XETrace
     /// Base for the Trace History report's link columns: resolves the row's trace session id and provides the shared
     /// "captured data was deleted" guard (deleted rows are only visible via the admin "Show deleted" toggle).
     /// </summary>
-    internal abstract class XETraceSessionLinkColumnInfo : LinkColumnInfo
+    internal abstract class XETraceSessionLinkColumnInfo : NavigableLinkColumnInfo
     {
         public string SessionIdColumn { get; set; } = "XETraceSessionID";
         public string DeletedDateColumn { get; set; } = "DeletedDate";

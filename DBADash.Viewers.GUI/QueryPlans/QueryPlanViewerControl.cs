@@ -233,7 +233,7 @@ namespace DBADashGUI.QueryPlans
 
             _queryText = new CodeEditor
             {
-                Mode = CodeEditor.CodeEditorModes.SQL,
+                Mode = CodeEditorModes.SQL,
                 IsReadOnly = true,
                 WordWrap = false
             };
@@ -241,7 +241,7 @@ namespace DBADashGUI.QueryPlans
 
             _xmlText = new CodeEditor
             {
-                Mode = CodeEditor.CodeEditorModes.XML,
+                Mode = CodeEditorModes.XML,
                 IsReadOnly = true,
                 WordWrap = false
             };
@@ -588,7 +588,7 @@ namespace DBADashGUI.QueryPlans
 
         private static CodeEditor NewScriptEditor() => new()
         {
-            Mode = CodeEditor.CodeEditorModes.SQL,
+            Mode = CodeEditorModes.SQL,
             IsReadOnly = true,
             WordWrap = false
         };
@@ -1867,7 +1867,7 @@ namespace DBADashGUI.QueryPlans
             }
 
             // Modeless, so it can sit beside the plan while the node's properties are compared with it.
-            var frm = new CodeEditorForm { EditEnabled = false, Syntax = CodeEditor.CodeEditorModes.XML, Code = xml };
+            var frm = new CodeEditorForm { EditEnabled = false, Syntax = CodeEditorModes.XML, Code = xml };
             frm.Text = op.DisplayName + " (node " + op.NodeId.ToString(CultureInfo.CurrentCulture) + ") XML";
             frm.Show(this);
         }
@@ -2316,7 +2316,7 @@ namespace DBADashGUI.QueryPlans
             CommonShared.ShowCodeViewer(
                 PlanScripts.Expression(expression),
                 "Expression " + expression.DisplayName,
-                CodeEditor.CodeEditorModes.SQL);
+                CodeEditorModes.SQL);
         }
 
         /// <summary>

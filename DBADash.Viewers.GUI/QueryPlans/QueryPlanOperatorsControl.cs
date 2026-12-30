@@ -709,7 +709,7 @@ namespace DBADashGUI.QueryPlans
             var script = PlanScripts.Predicate(_statement, predicate(op));
             if (script.Length == 0) return;
 
-            CommonShared.ShowCodeViewer(script, title + " - " + op, CodeEditor.CodeEditorModes.SQL);
+            CommonShared.ShowCodeViewer(script, title + " - " + op, CodeEditorModes.SQL);
         }
 
         /// <summary>A column of text that opens in full when clicked, sorted as text.</summary>

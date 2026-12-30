@@ -11,7 +11,7 @@ namespace DBADashGUI.ElasticJobs
     /// </summary>
     internal static class ElasticJobStepsReport
     {
-        private sealed class CommandLink : LinkColumnInfo
+        private sealed class CommandLink : NavigableLinkColumnInfo
         {
             public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
             {

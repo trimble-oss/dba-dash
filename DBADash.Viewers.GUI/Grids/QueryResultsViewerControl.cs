@@ -1,3 +1,4 @@
+using DBADashGUI.SchemaCompare;
 using DBADashGUI.Theme;
 using System;
 using System.Collections.Generic;
@@ -115,7 +116,7 @@ namespace DBADashGUI.Grids
             // highlighting, as the messages are text, not SQL.
             _messagesEditor = new DBADashGUI.SchemaCompare.CodeEditor
             {
-                Mode = DBADashGUI.SchemaCompare.CodeEditor.CodeEditorModes.None,
+                Mode = CodeEditorModes.None,
                 IsReadOnly = true,
                 WordWrap = false,
                 ShowLineNumbers = false,

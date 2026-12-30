@@ -113,22 +113,22 @@ namespace DBADashGUI.SchemaCompare
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public CodeEditor.CodeEditorModes Syntax
+        public CodeEditorModes Syntax
         {
             get => codeEditor1.Mode;
             set
             {
                 codeEditor1.Mode = value;
                 UpdateFormatButton();
-                splitContainer1.Panel2Collapsed = value != CodeEditor.CodeEditorModes.Markdown;
-                tsMarkdownView.Visible = value == CodeEditor.CodeEditorModes.Markdown;
+                splitContainer1.Panel2Collapsed = value != CodeEditorModes.Markdown;
+                tsMarkdownView.Visible = value == CodeEditorModes.Markdown;
                 _ = ShowMarkdownPreview();
             }
         }
 
         private async Task ShowMarkdownPreview()
         {
-            if (codeEditor1.Mode != CodeEditor.CodeEditorModes.Markdown) return;
+            if (codeEditor1.Mode != CodeEditorModes.Markdown) return;
             if (!isWebViewInit) return;
             lblError.Visible = false;
             try
@@ -173,8 +173,8 @@ namespace DBADashGUI.SchemaCompare
             tsFormat.Click += TsFormat_Click;
             toolStrip1.Items.Insert(toolStrip1.Items.IndexOf(tsWrapText) + 1, tsFormat);
             InitializeAsync();
-            splitContainer1.Panel2Collapsed = codeEditor1.Mode != CodeEditor.CodeEditorModes.Markdown;
-            tsMarkdownView.Visible = codeEditor1.Mode == CodeEditor.CodeEditorModes.Markdown;
+            splitContainer1.Panel2Collapsed = codeEditor1.Mode != CodeEditorModes.Markdown;
+            tsMarkdownView.Visible = codeEditor1.Mode == CodeEditorModes.Markdown;
             elHost.Dock = DockStyle.Fill;
             splitContainer1.Panel1.Controls.Add(elHost);
             elHost.Child = codeEditor1;
@@ -209,9 +209,9 @@ namespace DBADashGUI.SchemaCompare
         {
             var filter = Syntax switch
             {
-                CodeEditor.CodeEditorModes.SQL => "SQL Scripts|*.sql|Text Files|*.txt",
-                CodeEditor.CodeEditorModes.PowerShell => "PowerShell Scripts|*.ps1|Text Files|*.txt",
-                CodeEditor.CodeEditorModes.XML => "XML Files|*.xml|Text Files|*.txt",
+                CodeEditorModes.SQL => "SQL Scripts|*.sql|Text Files|*.txt",
+                CodeEditorModes.PowerShell => "PowerShell Scripts|*.ps1|Text Files|*.txt",
+                CodeEditorModes.XML => "XML Files|*.xml|Text Files|*.txt",
                 _ => "Text Files|*.txt"
             };
             var sfd = new SaveFileDialog() { Filter = filter, Title = "Save" };

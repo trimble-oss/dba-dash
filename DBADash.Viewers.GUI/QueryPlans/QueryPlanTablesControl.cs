@@ -45,7 +45,7 @@ namespace DBADashGUI.QueryPlans
 
         private readonly CodeEditor _script = new()
         {
-            Mode = CodeEditor.CodeEditorModes.SQL,
+            Mode = CodeEditorModes.SQL,
             IsReadOnly = true,
             WordWrap = false
         };

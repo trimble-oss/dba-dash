@@ -12,7 +12,7 @@ using Microsoft.Data.SqlClient;
 
 namespace DBADashGUI.DBADashAlerts
 {
-    internal class EditNotesLinkColumnInfo:LinkColumnInfo
+    internal class EditNotesLinkColumnInfo:NavigableLinkColumnInfo
     {
         public override void Navigate(DBADashContext context, DataGridViewRow row, int selectedTableIndex, ContainerControl sender)
         {
@@ -20,7 +20,7 @@ namespace DBADashGUI.DBADashAlerts
             var notes = (string)row.Cells["Notes"].Value.DBNullToNull();
             using var frm = new CodeEditorForm();
             frm.Code = notes;
-            frm.Syntax = CodeEditor.CodeEditorModes.Markdown;
+            frm.Syntax = CodeEditorModes.Markdown;
             if (frm.ShowDialog() != DialogResult.OK) return;
             notes = frm.Code;
             UpdateNotes(alertID, notes);

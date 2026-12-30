@@ -728,11 +728,11 @@ namespace DBADashGUI.QueryPlans
             CommonShared.ShowCodeViewer(
                 info.NotesIncluded ? info.FullText : info.FullText + PlanScripts.ExpressionsUsedIn(_statement, info.FullText),
                 info.Title,
-                CodeEditor.CodeEditorModes.SQL);
+                CodeEditorModes.SQL);
         }
 
         private static CodeViewer ShowScript(string script) =>
-            CommonShared.ShowCodeViewer(script, "Missing Index", CodeEditor.CodeEditorModes.SQL);
+            CommonShared.ShowCodeViewer(script, "Missing Index", CodeEditorModes.SQL);
 
         /// <summary>True while a suggestion's T-SQL waits for its table's definition: a second click is the first one repeated.</summary>
         private bool _scriptPending;
@@ -1229,7 +1229,7 @@ namespace DBADashGUI.QueryPlans
                 if (insight.IsCombinedWarning)
                 {
                     var full = insight.FullText!;
-                    actions["all"] = () => CommonShared.ShowCodeViewer(full, insight.Text.Split('\n')[0], CodeEditor.CodeEditorModes.None);
+                    actions["all"] = () => CommonShared.ShowCodeViewer(full, insight.Text.Split('\n')[0], CodeEditorModes.None);
                     links.Add("[Show all " + insight.WarningCount.ToString(CultureInfo.InvariantCulture) + "](" +
                               InsightCard.ActionScheme + "all)");
                 }
@@ -1317,7 +1317,7 @@ namespace DBADashGUI.QueryPlans
             CommonShared.ShowCodeViewer(
                 PlanScripts.Expression(expression),
                 "Expression " + expression.DisplayName,
-                CodeEditor.CodeEditorModes.SQL);
+                CodeEditorModes.SQL);
 
         private static InsightCard.CardIcon IconFor(PlanWarningSeverity severity) => severity switch
         {
