@@ -10,7 +10,7 @@ namespace DBADashWeb.Viewers;
 /// more detail as it is zoomed.  Across instances, an instance's jobs are loaded when it is expanded.
 /// </summary>
 /// <param name="describe">What to say about something that failed, or null if there is nobody to tell</param>
-public sealed class JobTimelineSource(TimelineQueries queries, Func<Exception, string?> describe) : IAsyncDisposable
+public sealed class JobTimelineSource(TimelineQueries queries, DrawingQueue queue, Func<Exception, string?> describe) : IAsyncDisposable
 {
     /// <summary>The most instances to load the jobs of at once</summary>
     private const int MaxLoads = 4;
@@ -61,7 +61,7 @@ public sealed class JobTimelineSource(TimelineQueries queries, Func<Exception, s
 
     private TimelineDrawing Open()
     {
-        var opened = new TimelineDrawing(() => Local(DateTime.UtcNow));
+        var opened = new TimelineDrawing(() => Local(DateTime.UtcNow), queue);
         opened.View.ShowConcurrency = true;
         opened.View.ChildrenRequested += (_, row) => _ = LoadChildrenAsync(row);
         return opened;

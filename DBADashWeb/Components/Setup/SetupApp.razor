@@ -1,0 +1,23 @@
+@* Setup's own page.  Every address shows it, as setup has no others. *@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DBA Dash Web setup</title>
+    <base href="/" />
+    <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+    <SetupPage @rendermode="mode" />
+    <dialog id="components-reconnect-modal">
+        <p class="reconnecting">Connecting to setup again…</p>
+        <p class="reconnect-failed">Setup has closed.</p>
+    </dialog>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
+
+@code {
+    private static readonly InteractiveServerRenderMode mode = new(prerender: false);
+}

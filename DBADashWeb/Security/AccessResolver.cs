@@ -1,8 +1,9 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
+using System.ComponentModel;
 using System.Globalization;
 using System.Security.Claims;
-using System.Security.Principal;
+using System.Text.Json;
 
 namespace DBADashWeb.Security;
 
@@ -12,96 +13,133 @@ namespace DBADashWeb.Security;
 /// <param name="DatabaseUser">The database user their queries run as</param>
 /// <param name="Profiles">The profiles that give them their instances</param>
 /// <param name="ExpiresUtc">When they have to sign in again</param>
-public sealed record UserAccess(string UserName, string RepositoryUserName, string DatabaseUser, IReadOnlyList<AccessProfile> Profiles, DateTimeOffset ExpiresUtc)
+/// <param name="IsAdministrator">Whether they look after access</param>
+public sealed record UserAccess(string UserName, string RepositoryUserName, string DatabaseUser, IReadOnlyList<AccessProfile> Profiles, DateTimeOffset ExpiresUtc, bool IsAdministrator = false)
 {
     public bool AllInstances => Profiles.Any(p => p.AllInstances);
 
     /// <summary>The same for people with the same access, so what they can see is only looked up once</summary>
-    public string ScopeKey => DatabaseUser + "\n" + string.Join("\n", Profiles.Select(p => p.Name));
+    public string ScopeKey => DatabaseUser + "\n" + JsonSerializer.Serialize(Profiles.Select(p => new { p.Instances, p.TagScopes }));
 }
 
 /// <summary>
 /// An identity this app has checked against its access profiles.  A type of its own rather than a claim, because claims come from the identity
 /// provider and one could be given the same name.
 /// </summary>
-public sealed class AccessIdentity : ClaimsIdentity
+/// <param name="access">Null for someone who signed in but has no access</param>
+/// <param name="person">Null for a sign-in without a name</param>
+/// <param name="isUnknown">The access profiles couldn't be read</param>
+/// <param name="isNotKerberos">They signed in with NTLM, which isn't accepted.  Nothing is known about their access.</param>
+public sealed class AccessIdentity(string name, UserAccess? access, Person? person, bool isUnknown = false, bool isNotKerberos = false) : ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "DBADashWeb", ClaimTypes.Name, ClaimTypes.Role)
 {
-    public AccessIdentity(string name, UserAccess? access) : base([new Claim(ClaimTypes.Name, name)], "DBADashWeb", ClaimTypes.Name, ClaimTypes.Role) => Access = access;
+    /// <summary>When they signed in.  <see cref="AccessResolver.ResolveAsync"/> has what it is now.</summary>
+    public UserAccess? Access => access;
 
-    /// <summary>Null for someone who signed in but matches no profile</summary>
-    public UserAccess? Access { get; }
+    public Person? Person => person;
+
+    public bool IsUnknown => isUnknown;
+
+    public bool IsNotKerberos => isNotKerberos;
 
     public override ClaimsIdentity Clone() => this;
 }
 
 /// <summary>
-/// Matches a sign-in to the access profiles.
+/// Matches people to the access profiles.
 ///
-/// <para>The first profile that matches says which database user is used.  Other matching profiles with the same database user add their
-/// instances to it.  One with a different database user doesn't: its instances would be opened up to permissions that weren't given for them.</para>
+/// <para>Administrators come first, whatever the profiles say.  For anyone else, the first profile that matches says which database user is
+/// used.  Other matching profiles with the same database user add their instances to it.  One with a different database user doesn't: its
+/// instances would be opened up to permissions that weren't given for them.</para>
 /// </summary>
-public sealed class AccessResolver(IOptions<AccessOptions> access, IOptions<SignInOptions> signIn, TimeProvider time) : IClaimsTransformation
+public sealed class AccessResolver(AccessList list, IOptions<AccessOptions> options, IOptions<SignInOptions> signIn, TimeProvider time, ILogger<AccessResolver> logger) : IClaimsTransformation
 {
     /// <summary>Added when an OpenID Connect sign-in completes, to time the session from.  Any the provider sent is removed.</summary>
     public const string SignedInClaim = "dbadash:signed_in";
 
-    public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+    private static readonly TimeSpan LookUpAgainAfter = TimeSpan.FromMinutes(1);
+    private (List<AccessMember> Members, DateTimeOffset LookUpAgain)? administrators;
+
+    public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
-        if (principal.Identity is AccessIdentity || principal.Identity?.IsAuthenticated != true) return Task.FromResult(principal);
-        return Task.FromResult(new ClaimsPrincipal(new AccessIdentity(UserName(principal) ?? "(no name)", Resolve(principal))));
+        if (principal.Identity is AccessIdentity || principal.Identity?.IsAuthenticated != true) return principal;
+        var person = Person.From(principal, signIn.Value, time);
+        if (person == null) return new ClaimsPrincipal(new AccessIdentity("(no name)", null, null));
+        // Anything but Kerberos, rather than NTLM, so that a name that isn't expected doesn't let it through
+        if (signIn.Value is { IsWindows: true, KerberosOnly: true } && !string.Equals(principal.Identity.AuthenticationType, "Kerberos", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ClaimsPrincipal(new AccessIdentity(person.Name, null, null, isNotKerberos: true));
+        }
+        try
+        {
+            return new ClaimsPrincipal(new AccessIdentity(person.Name, await ResolveAsync(person), person));
+        }
+        catch (AccessUnavailableException)
+        {
+            return new ClaimsPrincipal(new AccessIdentity(person.Name, null, person, isUnknown: true));
+        }
     }
 
     public static UserAccess? AccessOf(ClaimsPrincipal? principal) => (principal?.Identity as AccessIdentity)?.Access;
 
-    public UserAccess? Resolve(ClaimsPrincipal principal)
+    /// <summary>The access someone has now, or null for none</summary>
+    /// <exception cref="AccessUnavailableException">The access profiles couldn't be read</exception>
+    public async Task<UserAccess?> ResolveAsync(Person person)
     {
-        var name = UserName(principal);
         // DBADash.Users.UserName is this long: a longer name would be cut short, and could then be someone else's
-        if (name == null || name.Length > 128) return null;
-
-        var matches = access.Value.Profiles.Where(p => Matches(p, principal, name)).ToList();
-        if (matches.Count == 0) return null;
-
-        var databaseUser = matches[0].DatabaseUser;
-        return new UserAccess(name,
-            signIn.Value.IsWindows ? ShortName(name) : name,
-            databaseUser,
-            matches.Where(p => string.Equals(p.DatabaseUser, databaseUser, StringComparison.Ordinal)).ToList(),
-            SignedIn(principal).AddHours(signIn.Value.SessionHours));
-    }
-
-    private bool Matches(AccessProfile profile, ClaimsPrincipal principal, string name) =>
-        profile.Users.Contains(name, StringComparer.OrdinalIgnoreCase) || profile.Groups.Any(g => IsInGroup(principal, g));
-
-    /// <summary>Is the person in this group, by the kind of sign-in in use?</summary>
-    public bool IsInGroup(ClaimsPrincipal principal, string group)
-    {
-        if (!signIn.Value.IsWindows)
+        if (person.Name.Length > 128) return null;
+        if (Administrators().Any(person.Is))
         {
-            return principal.Claims.Any(c => signIn.Value.OpenIdConnect.GroupClaimsOrDefault.Contains(c.Type, StringComparer.Ordinal)
-                                             && string.Equals(c.Value, group, StringComparison.OrdinalIgnoreCase));
+            return Access(person, options.Value.Administrators.DatabaseUser, [new AccessProfile { Name = "Administrators", DatabaseUser = options.Value.Administrators.DatabaseUser, AllInstances = true }], true);
         }
-        if (OperatingSystem.IsWindows() && principal is WindowsPrincipal windows && group.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase))
+        return Match(person, (await list.GetAsync()).Profiles);
+    }
+
+    /// <summary>The access that some profiles give someone who isn't an administrator</summary>
+    public UserAccess? Match(Person person, IReadOnlyList<AccessProfile> profiles)
+    {
+        var matches = profiles.Where(p => p.Members.Any(person.Is)).ToList();
+        return matches.Count == 0 ? null : Access(person, matches[0].DatabaseUser, matches.Where(p => string.Equals(p.DatabaseUser, matches[0].DatabaseUser, StringComparison.Ordinal)).ToList(), false);
+    }
+
+    private UserAccess Access(Person person, string databaseUser, IReadOnlyList<AccessProfile> profiles, bool isAdministrator) =>
+        new(person.Name, signIn.Value.IsWindows ? ShortName(person.Name) : person.Name, databaseUser, profiles, person.SignedInUtc.AddHours(signIn.Value.SessionHours), isAdministrator);
+
+    /// <summary>The administrators, by what sign-ins are matched on</summary>
+    public IReadOnlyList<AccessMember> Administrators()
+    {
+        if (administrators is { } known && (known.LookUpAgain > time.GetUtcNow())) return known.Members;
+        var settings = options.Value.Administrators;
+        var members = settings.Users.Select(u => new AccessMember(u.Trim(), u.Trim(), false)).ToList();
+        var allFound = true;
+        foreach (var name in settings.Groups.Select(g => g.Trim()))
         {
-            return windows.IsInRole(new SecurityIdentifier(group));
+            var member = signIn.Value.IsWindows && OperatingSystem.IsWindows() && !name.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) ? Find(name) : new AccessMember(name, name, true);
+            if (member != null) members.Add(member);
+            else allFound = false;
         }
-        return principal.IsInRole(group);
+        // One that isn't found could be because no domain controller can be reached for now
+        administrators = (members, allFound ? DateTimeOffset.MaxValue : time.GetUtcNow() + LookUpAgainAfter);
+        return members;
     }
 
-    private string? UserName(ClaimsPrincipal principal)
+    private AccessMember? Find(string group)
     {
-        var name = signIn.Value.IsWindows ? principal.Identity?.Name : principal.FindFirst(signIn.Value.OpenIdConnect.UserNameClaim)?.Value;
-        return string.IsNullOrWhiteSpace(name) ? null : name;
+        try
+        {
+            if (WindowsAccounts.Find(group) is { IsGroup: true } found) return found;
+            logger.LogError("There is no Windows group called {Group}, which is in Access:Administrators:Groups", group);
+        }
+        catch (Win32Exception ex)
+        {
+            logger.LogError(ex, "The Windows group {Group}, in Access:Administrators:Groups, can't be looked up", group);
+        }
+        return null;
     }
 
-    private DateTimeOffset SignedIn(ClaimsPrincipal principal)
-    {
-        // Windows sign-ins are checked with every new connection, so the session starts now
-        if (signIn.Value.IsWindows) return time.GetUtcNow();
-        return long.TryParse(principal.FindFirst(SignedInClaim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+    internal static DateTimeOffset SignedIn(ClaimsPrincipal principal) =>
+        long.TryParse(principal.FindFirst(SignedInClaim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
             ? DateTimeOffset.FromUnixTimeSeconds(seconds)
             : DateTimeOffset.MinValue.AddYears(1); // Not one of our sign-ins: already over
-    }
 
     /// <summary>The Windows app keeps settings by user name without the domain, so the same settings are found here</summary>
     private static string ShortName(string name) => name[(name.LastIndexOf('\\') + 1)..];

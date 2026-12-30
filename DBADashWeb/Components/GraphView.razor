@@ -2,6 +2,7 @@
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject PageScript Script
+@inject DrawingQueue Queue
 @* A drawing that can be zoomed, moved and clicked, with tooltips.  What is where comes from the graph, on the server: the browser has only a picture. *@
 
 <div class="graph-view" @ref="element">
@@ -95,7 +96,7 @@
                 var graph = Graph;
                 var place = change?.Invoke();
                 var dark = Dark;
-                var image = await DrawingQueue.RunAsync(() => graph.Draw(dark), closed.Token);
+                var image = await Queue.RunAsync(() => graph.Draw(dark), closed.Token);
                 if (!ReferenceEquals(graph, Graph)) return; // The other one is waiting to be drawn
                 await script.InvokeVoidAsync("show", closed.Token, image.Svg, image.Width, image.Height, isNew ? new { fitAll = FitAll, centreY = image.CentreY } : null, place);
             }

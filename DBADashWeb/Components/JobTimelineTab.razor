@@ -7,6 +7,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @inject NavigationManager Navigation
 @* When SQL Server Agent jobs ran: those of an instance, or a row for each instance that expands to its jobs. *@
 
@@ -122,7 +123,7 @@
 
     protected override void OnInitialized()
     {
-        source = new JobTimelineSource(new TimelineQueries(Repository), Errors.Describe);
+        source = new JobTimelineSource(new TimelineQueries(Repository), Queue, Errors.Describe);
         source.Drawing.View.ShowBusyPeriods = showBusyHours;
         source.Drawing.View.BarActivated += (_, bar) =>
         {

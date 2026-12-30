@@ -13,7 +13,7 @@ public partial class RepositorySqlTests
 {
     private const string FailingJob = "22222222-2222-2222-2222-222222222222";
 
-    private static JobTimelineSource Open(Repository repository, List<string>? errors = null) => new(new TimelineQueries(repository), ex =>
+    private static JobTimelineSource Open(Repository repository, List<string>? errors = null) => new(new TimelineQueries(repository), TestAccess.Queue(), ex =>
     {
         errors?.Add(ex.Message);
         return ex.Message;

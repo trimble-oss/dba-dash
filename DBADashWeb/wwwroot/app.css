@@ -45,6 +45,7 @@ header > button:hover:enabled, header > select:hover, header .menu > summary:hov
 
 .message { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--info-back); }
 .message.error { color: var(--error-fore); background: var(--error-back); }
+.message.warning { border-left: 4px solid #fbad26; } .message code { display: block; margin-top: 4px; user-select: all; overflow-wrap: anywhere; }
 .message span { flex: 1; }
 p.error { margin: 0; padding: 4px 8px; color: var(--error-fore); background: var(--error-back); }
 
@@ -160,6 +161,24 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .report-list p { margin: 0 0 6px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
 dt { font-weight: 600; } dd { margin: 0; }
+
+.bar-link { color: var(--bar-fore); padding: 4px 8px; }
+.settings-page { overflow: auto; padding: 0 16px 24px; line-height: 1.45; } .settings-page > * { flex: none; width: 100%; max-width: 1100px; }
+.settings-page h1 { padding: 12px 0 4px; font-size: 18px; } .settings-page h2 { margin: 0 0 8px; font-size: 15px; } .settings-page h3 { margin: 18px 0 6px; font-size: 13px; } .settings-page h4 { margin: 10px 0 4px; font-size: 13px; }
+.settings-page p { margin: 0 0 10px; max-width: 85ch; } .settings-page .table { max-height: none; margin-bottom: 8px; } .settings-page th { padding: 5px 8px; color: var(--tab-fore); }
+.settings-page td:last-child { white-space: nowrap; }
+.card { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--line); background: var(--grid-back); } .card > summary { cursor: pointer; font-weight: 600; } .card[open] > summary { margin-bottom: 8px; }
+.hint, .settings-page small { font-size: 12px; opacity: .85; } .choice small { display: block; }
+.field, .line label { display: flex; flex-direction: column; gap: 3px; } .field { margin-bottom: 10px; max-width: 460px; } .line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-bottom: 8px; } .line input { width: 280px; }
+.choice { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; } .choice input { margin: 3px 0 0; } .indent { padding: 2px 0 0 22px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; } .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 2px 2px 8px; border: 1px solid var(--line); background: var(--info-back); overflow-wrap: anywhere; }
+.chip button { padding: 0 6px; border: 0; color: inherit; background: none; } .actions { display: flex; gap: 8px; margin-top: 18px; }
+
+.setup-card fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.setup-pages { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 14px 0 0; padding: 0 0 0 18px; } .setup-pages .current { font-weight: 700; }
+.setup-card .field input { width: 100%; } .setup-card ul { margin: 0 0 10px; padding-left: 20px; } .setup-card code { overflow-wrap: anywhere; }
+.setup-sql { margin: 6px 0; padding: 8px; overflow: auto; border: 1px solid var(--line); background: var(--back); font: 12px Consolas, monospace; }
+.setup-card .setup-steps { padding: 0; list-style: none; } .setup-steps li { padding: 5px 0; } .setup-steps .failed strong { color: var(--critical); } .setup-steps .warning strong { color: var(--warning); }
 
 .plain { color: var(--fore); background: var(--back); }
 .plain main, main.plain { display: block; max-width: 520px; margin: 15vh auto; padding: 0 16px; background: none; }

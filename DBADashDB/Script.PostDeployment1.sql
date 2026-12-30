@@ -170,6 +170,32 @@ GRANT EXEC ON DBADash.User_Upd TO AppReadOnly
 
 EXEC sp_executesql @GrantAppReadOnlySQL
 
+/*	The web app.  Each permission level that can be given to people is a user that holds the roles for it, and that nobody can connect as.  The web
+	app runs a person's queries as the user for their level, so the roles are applied by SQL Server.  Create others to have more levels: a user
+	without a login, with IMPERSONATE granted on it to WebApp.  A user that is there already is left as it is, in case its roles were changed. */
+GRANT EXECUTE ON SCHEMA::Web TO WebApp;
+IF USER_ID('WebReadOnly') IS NULL
+BEGIN
+	CREATE USER WebReadOnly WITHOUT LOGIN;
+	ALTER ROLE AppReadOnly ADD MEMBER WebReadOnly;
+END
+IF USER_ID('WebCustomReports') IS NULL
+BEGIN
+	CREATE USER WebCustomReports WITHOUT LOGIN;
+	ALTER ROLE AppReadOnly ADD MEMBER WebCustomReports;
+	ALTER ROLE RunUserReports ADD MEMBER WebCustomReports;
+END
+IF USER_ID('WebSecurityReports') IS NULL
+BEGIN
+	CREATE USER WebSecurityReports WITHOUT LOGIN;
+	ALTER ROLE AppReadOnly ADD MEMBER WebSecurityReports;
+	ALTER ROLE RunUserReports ADD MEMBER WebSecurityReports;
+	ALTER ROLE SecurityReports ADD MEMBER WebSecurityReports;
+END
+GRANT IMPERSONATE ON USER::WebReadOnly TO WebApp;
+GRANT IMPERSONATE ON USER::WebCustomReports TO WebApp;
+GRANT IMPERSONATE ON USER::WebSecurityReports TO WebApp;
+
 /************/
 MERGE INTO [dbo].[SysConfigOptions] AS [Target]
 USING (VALUES

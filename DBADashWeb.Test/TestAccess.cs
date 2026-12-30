@@ -1,0 +1,48 @@
+using DBADashWeb.Data;
+using DBADashWeb.Security;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using System.Security.Claims;
+
+namespace DBADashWeb.Test;
+
+/// <summary>Access profiles that aren't in a repository</summary>
+internal sealed class TestAccess(params AccessProfile[] profiles) : IAccessStore
+{
+    public AccessVersion Version { get; set; } = new(1, profiles);
+    public Exception? Error { get; set; }
+    public int Reads { get; private set; }
+
+    public Task<AccessVersion> GetAsync(CancellationToken token)
+    {
+        Reads++;
+        return Error == null ? Task.FromResult(Version) : Task.FromException<AccessVersion>(Error);
+    }
+
+    public Task<IReadOnlyList<AccessChange>> GetHistoryAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<AccessChange>>([]);
+
+    public Task<IReadOnlyList<string>> GetLevelsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<string>>(["web_read", "web_app"]);
+
+    public Task<AccessVersion> SaveAsync(IReadOnlyList<AccessProfile> profiles, string change, string changedBy, int basedOnVersionID, CancellationToken token) =>
+        Task.FromResult(Version = new AccessVersion(basedOnVersionID + 1, profiles));
+
+    /// <summary>For what is drawn without a page</summary>
+    public static DrawingQueue Queue() => new(new WorkLimits(), new Nobody());
+
+    private sealed class Nobody : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(new ClaimsPrincipal()));
+    }
+
+    public static AccessMember Group(string id) => new(id, id, true);
+
+    public static AccessMember User(string id) => new(id, id, false);
+
+    /// <summary>With an administrators group called admins</summary>
+    public static AccessResolver Resolver(IAccessStore store, TimeProvider? time = null, SignInOptions? signIn = null) => Resolver(new AccessList(store, time ?? TimeProvider.System, NullLogger<AccessList>.Instance), time, signIn);
+
+    public static AccessResolver Resolver(AccessList list, TimeProvider? time = null, SignInOptions? signIn = null) =>
+        new(list, Options.Create(new AccessOptions { Administrators = { Groups = ["admins"], DatabaseUser = "web_app" } }),
+            Options.Create(signIn ?? new SignInOptions { Mode = "OpenIdConnect", OpenIdConnect = { UserNameClaim = "preferred_username" } }), time ?? TimeProvider.System, NullLogger<AccessResolver>.Instance);
+}

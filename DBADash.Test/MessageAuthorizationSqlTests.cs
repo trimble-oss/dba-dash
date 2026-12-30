@@ -323,14 +323,16 @@ EXEC Messaging.SendReplyFromServiceToGUI @RecvReqDlgHandle = @Handle, @Payload =
         {
             var unexpected = Query(@"
 SELECT CONCAT(pr.name,N': ',p.permission_name COLLATE DATABASE_DEFAULT,N' on ',p.class_desc COLLATE DATABASE_DEFAULT,N' ',
-		CASE p.class WHEN 1 THEN OBJECT_SCHEMA_NAME(p.major_id) + N'.' + OBJECT_NAME(p.major_id) WHEN 3 THEN SCHEMA_NAME(p.major_id) WHEN 6 THEN TYPE_NAME(p.major_id) ELSE CAST(p.major_id AS NVARCHAR(20)) END)
+		CASE p.class WHEN 1 THEN OBJECT_SCHEMA_NAME(p.major_id) + N'.' + OBJECT_NAME(p.major_id) WHEN 3 THEN SCHEMA_NAME(p.major_id) WHEN 4 THEN USER_NAME(p.major_id) WHEN 6 THEN TYPE_NAME(p.major_id) ELSE CAST(p.major_id AS NVARCHAR(20)) END)
 FROM sys.database_permissions p
 JOIN sys.database_principals pr ON pr.principal_id = p.grantee_principal_id
 WHERE p.state IN('G','W')
 AND pr.name <> N'dbo'
 AND NOT (p.class = 1 AND OBJECT_SCHEMA_NAME(p.major_id) = N'sys') /* System views granted to public by SQL Server */
 AND NOT (p.class = 0 AND p.permission_name IN(N'CONNECT',N'UNMASK',N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION',N'VIEW ANY COLUMN MASTER KEY DEFINITION'))
-AND NOT (p.class IN(1,3,6) AND p.permission_name IN(N'SELECT',N'EXECUTE',N'UNMASK'))");
+AND NOT (p.class IN(1,3,6) AND p.permission_name IN(N'SELECT',N'EXECUTE',N'UNMASK'))
+/* The web app's permission levels, which can't send messages. */
+AND NOT (p.class = 4 AND p.permission_name = N'IMPERSONATE' AND pr.name = N'WebApp' AND USER_NAME(p.major_id) IN(N'WebReadOnly',N'WebCustomReports',N'WebSecurityReports'))");
 
             Assert.AreEqual(0, unexpected.Count, "Review these grants for a way round the messaging checks: " + string.Join(", ", unexpected));
         }

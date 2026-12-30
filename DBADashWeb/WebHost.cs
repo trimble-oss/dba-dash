@@ -3,11 +3,13 @@ using DBADashWeb.Components;
 using DBADashWeb.Data;
 using DBADashWeb.Reports;
 using DBADashWeb.Security;
+using DBADashWeb.Setup;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Serilog;
 using System.Net;
@@ -49,35 +51,55 @@ public static class WebHost
             ApplicationName = typeof(WebHost).Assembly.GetName().Name,
             ContentRootPath = AppContext.BaseDirectory
         });
-        builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.local.json"), optional: true, reloadOnChange: false);
-        builder.Configuration.AddEnvironmentVariables("DBADASHWEB_");
-        builder.Configuration.AddDpApiSecrets();
+        AddSettings(builder.Configuration, AppContext.BaseDirectory);
+        if (!builder.Environment.IsDevelopment()) builder.WebHost.UseStaticWebAssets(); // Development has them already
         builder.Host.UseWindowsService();
         configure?.Invoke(builder); // First, so that settings it adds are used below
         WebParts.Register();
+        Hosting.Configure(builder);
         AddServices(builder);
 
         var app = builder.Build();
+        Hosting.LogUse(app);
         UsePipeline(app);
         return app;
+    }
+
+    /// <summary>
+    /// If the app is in the folder it was built to, rather than published.  The style sheet and scripts are then still in the source and the
+    /// package cache of whoever built it, which UseStaticWebAssets finds.  It does nothing in a published app.
+    /// </summary>
+    internal static bool IsBuild(string folder) => File.Exists(Path.Combine(folder, "DBADashWeb.staticwebassets.runtime.json"));
+
+    /// <summary>This server's own settings, over the ones in appsettings.json</summary>
+    internal static void AddSettings(IConfigurationBuilder configuration, string folder)
+    {
+        configuration.AddJsonFile(Path.Combine(folder, SettingsFile.Name), optional: true, reloadOnChange: false);
+        configuration.AddEnvironmentVariables("DBADASHWEB_");
+        configuration.AddDpApiSecrets();
     }
 
     private static void AddServices(WebApplicationBuilder builder)
     {
         var services = builder.Services;
-        // Read once.  Changes to who has access take effect with a restart, which also ends open pages.
         services.AddOptions<AccessOptions>().BindConfiguration(AccessOptions.Section).ValidateOnStart();
         services.AddOptions<SignInOptions>().BindConfiguration(SignInOptions.Section).ValidateOnStart();
         services.AddSingleton<IValidateOptions<AccessOptions>, AccessOptionsValidator>();
         services.AddSingleton<IValidateOptions<SignInOptions>, SignInOptionsValidator>();
 
         services.AddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IAccessStore, AccessStore>();
+        services.AddSingleton<AccessList>();
         services.AddSingleton<AccessResolver>();
         services.AddSingleton<IClaimsTransformation>(p => p.GetRequiredService<AccessResolver>());
         services.AddSingleton<RepositoryConnections>();
         services.AddSingleton<InstanceScopes>();
+        services.AddSingleton<VersionCheck>();
+        services.AddSingleton<WorkLimits>();
+        services.AddScoped<DrawingQueue>();
         services.AddScoped<UserSession>();
         services.AddScoped<Repository>();
+        services.AddScoped<AccessAdmin>();
         services.AddScoped<PageScript>();
         services.AddScoped<PageErrors>();
         services.AddScoped<ReportCatalogue>();
@@ -97,9 +119,8 @@ public static class WebHost
         services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
         services.AddAntiforgery(options =>
         {
-            // Windows sign-in can be used without HTTPS on the server itself, where a cookie that needs HTTPS would fail
-            options.Cookie.Name = signIn.IsWindows ? "DBADashWeb-Antiforgery" : "__Host-DBADashWeb-Antiforgery";
-            options.Cookie.SecurePolicy = signIn.IsWindows ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+            options.Cookie.Name = "__Host-DBADashWeb-Antiforgery";
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.SameSite = SameSiteMode.Strict;
         });
         services.AddCascadingAuthenticationState();
@@ -141,27 +162,25 @@ public static class WebHost
                 options.UsePkce = true;
                 options.SaveTokens = false;
                 options.MapInboundClaims = false;
-                options.Events.OnTokenValidated = context =>
-                {
-                    KeepNeededClaims(context, signIn);
-                    return Task.CompletedTask;
-                };
+                foreach (var scope in signIn.OpenIdConnect.ExtraScopeList.Except(options.Scope).ToList()) options.Scope.Add(scope);
+                options.Events.OnTokenValidated = context => KeepNeededClaims(context, signIn);
             });
+        builder.Services.AddSingleton<SignInSessions>();
+        builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme).Configure<SignInSessions>((options, sessions) => options.SessionStore = sessions);
     }
 
     /// <summary>
-    /// Keeps the user name and the groups that give access.  The rest would only make the cookie larger - someone can be in hundreds of groups.
+    /// Keeps the user name and all of their groups, so that a profile that is added or changed later applies to them without signing in again.
     /// </summary>
-    private static void KeepNeededClaims(Microsoft.AspNetCore.Authentication.OpenIdConnect.TokenValidatedContext context, SignInOptions signIn)
+    private static Task KeepNeededClaims(Microsoft.AspNetCore.Authentication.OpenIdConnect.TokenValidatedContext context, SignInOptions signIn)
     {
-        var services = context.HttpContext.RequestServices;
-        var groups = services.GetRequiredService<IOptions<AccessOptions>>().Value.Profiles.SelectMany(p => p.Groups).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var kept = context.Principal!.Claims
-            .Where(c => c.Type == signIn.OpenIdConnect.UserNameClaim || (signIn.OpenIdConnect.GroupClaimsOrDefault.Contains(c.Type) && groups.Contains(c.Value)))
+            .Where(c => c.Type == signIn.OpenIdConnect.UserNameClaim || signIn.OpenIdConnect.GroupClaimsOrDefault.Contains(c.Type))
             .Where(c => c.Type != AccessResolver.SignedInClaim)
             .Select(c => new System.Security.Claims.Claim(c.Type, c.Value))
-            .Append(new System.Security.Claims.Claim(AccessResolver.SignedInClaim, services.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            .Append(new System.Security.Claims.Claim(AccessResolver.SignedInClaim, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
         context.Principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(kept, SignInOptions.Oidc, signIn.OpenIdConnect.UserNameClaim, null));
+        return Task.CompletedTask;
     }
 
     private static void AddReverseProxy(WebApplicationBuilder builder, SignInOptions signIn)
@@ -184,9 +203,10 @@ public static class WebHost
 
     private static void UsePipeline(WebApplication app)
     {
-        if (app.Configuration.GetSection("ReverseProxy:KnownProxies").GetChildren().Any()) app.UseForwardedHeaders();
+        if (Hosting.HasProxy(app.Configuration)) app.UseForwardedHeaders();
         app.UseMiddleware<RequestProtection>();
-        app.UseHsts();
+        // Not unless it is asked for: it applies to every site with this host name, whatever the port, so others on the server that use HTTP would stop working
+        if (app.Configuration.GetValue<bool>("Hsts")) app.UseHsts();
         app.UseExceptionHandler(error => error.Run(async context =>
         {
             context.Response.ContentType = "text/plain; charset=utf-8";
@@ -194,6 +214,15 @@ public static class WebHost
         }));
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use((context, next) =>
+        {
+            // When a page is opened or reloaded, after it was decided that they can
+            if (context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Components.Endpoints.ComponentTypeMetadata>() != null && AccessResolver.AccessOf(context.User) is { } access)
+            {
+                app.Logger.LogInformation("{UserName} opened DBA Dash from {Address}, with the access profiles {Profiles} as {DatabaseUser}", access.UserName, context.Connection.RemoteIpAddress, access.Profiles.Select(p => p.Name), access.DatabaseUser);
+            }
+            return next(context);
+        });
         app.UseAntiforgery();
 
         app.MapStaticAssets().AllowAnonymous(); // The style sheet, script and icon.  Nothing from the repository.

@@ -8,6 +8,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @* One execution of a job: when its steps ran, how they went, and what they said. *@
 
 <div class="viewer graph-viewer" role="dialog" aria-label="@($"Job execution: {Execution.JobName}")">
@@ -70,7 +71,7 @@
     {
         shown = Execution;
         wantedStep = Execution.HistoryID; // A step's bar can be opened as well as the job's
-        drawing = new TimelineDrawing(() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone));
+        drawing = new TimelineDrawing(() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone), Queue);
         var view = drawing.View;
         (view.Title, view.EmptyText, view.ActivateHint) = ("Steps", "No history found for this execution", false);
         view.SelectedBarChanged += (_, bar) =>

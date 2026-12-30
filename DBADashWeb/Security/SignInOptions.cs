@@ -14,6 +14,12 @@ public sealed class SignInOptions
     /// <summary>How long before access is checked again, however long a page has been open</summary>
     public double SessionHours { get; set; } = 8;
 
+    /// <summary>
+    /// With Windows, refuses NTLM.  Someone on the network can pass on an NTLM sign-in to another server as theirs, and nothing ties one to
+    /// the HTTPS connection it is sent over here.
+    /// </summary>
+    public bool KerberosOnly { get; set; }
+
     public OidcOptions OpenIdConnect { get; set; } = new();
 
     public bool IsWindows => string.Equals(Mode, Windows, StringComparison.OrdinalIgnoreCase);
@@ -29,6 +35,11 @@ public sealed class OidcOptions
 
     /// <summary>The claims with the groups someone is in.  groups and roles if none are set.</summary>
     public List<string> GroupClaims { get; set; } = [];
+
+    /// <summary>Scopes to ask for as well as openid and profile, separated by spaces.  Okta needs groups to send the groups someone is in.  Others can refuse a scope they don't know.</summary>
+    public string ExtraScopes { get; set; } = string.Empty;
+
+    public IReadOnlyList<string> ExtraScopeList => ExtraScopes.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     public IReadOnlyList<string> GroupClaimsOrDefault => GroupClaims.Count > 0 ? GroupClaims : ["groups", "roles"];
 }
@@ -56,6 +67,8 @@ public sealed class SignInOptionsValidator : IValidateOptions<SignInOptions>
             }
             if (string.IsNullOrWhiteSpace(oidc.ClientId)) errors.Add("Authentication:OpenIdConnect:ClientId is needed.");
             if (string.IsNullOrWhiteSpace(oidc.UserNameClaim)) errors.Add("Authentication:OpenIdConnect:UserNameClaim is needed.");
+            // What the OAuth standard allows in a scope
+            if (oidc.ExtraScopeList.Any(s => s.Any(c => c is <= ' ' or > '~' or '"' or '\\'))) errors.Add("Authentication:OpenIdConnect:ExtraScopes must be scope names, separated by spaces.");
         }
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }

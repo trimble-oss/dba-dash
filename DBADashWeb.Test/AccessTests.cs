@@ -12,31 +12,32 @@ namespace DBADashWeb.Test;
 [TestClass]
 public class AccessTests
 {
-    private static readonly AccessProfile Dbas = new() { Name = "DBAs", Groups = ["dba"], DatabaseUser = "web_app", AllInstances = true };
-    private static readonly AccessProfile Payments = new() { Name = "Payments", Groups = ["payments"], DatabaseUser = "web_read", Instances = ["SQL1"] };
-    private static readonly AccessProfile Web = new() { Name = "Web", Groups = ["web"], DatabaseUser = "web_read", TagScopes = [["Team:Web"]] };
+    private static readonly AccessProfile Dbas = new() { Name = "DBAs", Members = [TestAccess.Group("dba")], DatabaseUser = "web_app", AllInstances = true };
+    private static readonly AccessProfile Payments = new() { Name = "Payments", Members = [TestAccess.Group("payments")], DatabaseUser = "web_read", Instances = ["SQL1"] };
+    private static readonly AccessProfile Web = new() { Name = "Web", Members = [TestAccess.Group("web")], DatabaseUser = "web_read", TagScopes = [["Team:Web"]] };
 
-    private static AccessResolver Resolver(params AccessProfile[] profiles) => new(Options.Create(new AccessOptions { Profiles = [.. profiles] }),
-        Options.Create(new SignInOptions { Mode = "OpenIdConnect", OpenIdConnect = { UserNameClaim = "preferred_username" } }), TimeProvider.System);
+    private static AccessResolver Resolver(params AccessProfile[] profiles) => TestAccess.Resolver(new TestAccess(profiles));
+
+    private static async Task<UserAccess?> ResolveAsync(AccessResolver resolver, ClaimsPrincipal principal) => AccessResolver.AccessOf(await resolver.TransformAsync(principal));
 
     private static ClaimsPrincipal Person(string name, params (string Type, string Value)[] claims) =>
         new(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)).Append(new Claim("preferred_username", name)), "OpenIdConnect"));
 
     [TestMethod]
-    public void NoMatchingProfile_HasNoAccess()
+    public async Task NoMatchingProfile_HasNoAccess()
     {
         var resolver = Resolver(Dbas, Payments);
 
-        Assert.IsNull(resolver.Resolve(Person("a@example.com")));
-        Assert.IsNull(resolver.Resolve(Person("a@example.com", ("groups", "dba-team"))), "Part of a group's name isn't the group");
-        Assert.IsNull(resolver.Resolve(Person("a@example.com", ("department", "dba"))), "Only the group claims have groups");
-        Assert.IsNull(resolver.Resolve(Person(new string('a', 129), ("groups", "dba"))), "Would be cut short in DBADash.Users");
+        Assert.IsNull(await ResolveAsync(resolver, Person("a@example.com")));
+        Assert.IsNull(await ResolveAsync(resolver, Person("a@example.com", ("groups", "dba-team"))), "Part of a group's name isn't the group");
+        Assert.IsNull(await ResolveAsync(resolver, Person("a@example.com", ("department", "dba"))), "Only the group claims have groups");
+        Assert.IsNull(await ResolveAsync(resolver, Person(new string('a', 129), ("groups", "dba"))), "Would be cut short in DBADash.Users");
     }
 
     [TestMethod]
-    public void ProfilesWithTheSameDatabaseUser_AddUp()
+    public async Task ProfilesWithTheSameDatabaseUser_AddUp()
     {
-        var access = Resolver(Dbas, Payments, Web).Resolve(Person("a@example.com", ("groups", "web"), ("groups", "payments")))!;
+        var access = (await ResolveAsync(Resolver(Dbas, Payments, Web), Person("a@example.com", ("groups", "web"), ("groups", "payments"))))!;
 
         Assert.AreEqual("web_read", access.DatabaseUser);
         CollectionAssert.AreEqual(new[] { "Payments", "Web" }, access.Profiles.Select(p => p.Name).ToList());
@@ -44,12 +45,12 @@ public class AccessTests
     }
 
     [TestMethod]
-    public void ProfileWithAnotherDatabaseUser_DoesNotLendItsInstances()
+    public async Task ProfileWithAnotherDatabaseUser_DoesNotLendItsInstances()
     {
-        var limitedApp = new AccessProfile { Name = "Limited", Groups = ["web"], DatabaseUser = "web_app", Instances = ["SQL1"] };
-        var allRead = new AccessProfile { Name = "Read", Groups = ["everyone"], DatabaseUser = "web_read", AllInstances = true };
+        var limitedApp = new AccessProfile { Name = "Limited", Members = [TestAccess.Group("web")], DatabaseUser = "web_app", Instances = ["SQL1"] };
+        var allRead = new AccessProfile { Name = "Read", Members = [TestAccess.Group("everyone")], DatabaseUser = "web_read", AllInstances = true };
 
-        var access = Resolver(limitedApp, allRead).Resolve(Person("a@example.com", ("groups", "web"), ("groups", "everyone")))!;
+        var access = (await ResolveAsync(Resolver(limitedApp, allRead), Person("a@example.com", ("groups", "web"), ("groups", "everyone"))))!;
 
         Assert.AreEqual("web_app", access.DatabaseUser);
         Assert.IsFalse(access.AllInstances);
@@ -67,29 +68,41 @@ public class AccessTests
     }
 
     [TestMethod]
-    public void SignInWithoutOurTime_IsAlreadyOver()
+    public async Task SignInWithoutOurTime_IsAlreadyOver()
     {
-        var access = Resolver(Dbas).Resolve(Person("a@example.com", ("groups", "dba")))!;
+        var access = (await ResolveAsync(Resolver(Dbas), Person("a@example.com", ("groups", "dba"))))!;
 
         Assert.IsTrue(access.ExpiresUtc < DateTimeOffset.UtcNow);
     }
 
     [TestMethod]
-    public void IncompleteAccessSettings_StopTheAppStarting()
+    public void IncompleteProfiles_AreNotAccepted()
     {
-        static bool Valid(params AccessProfile[] profiles) => new AccessOptionsValidator().Validate(null, new AccessOptions { Profiles = [.. profiles] }).Succeeded;
+        static bool Valid(params AccessProfile[] profiles) => AccessRules.Problems(profiles).Count == 0;
 
         Assert.IsTrue(Valid(Dbas, Payments, Web));
-        Assert.IsFalse(Valid(), "Nobody could sign in");
+        Assert.IsTrue(Valid(), "Only administrators have access");
         Assert.IsFalse(Valid(Dbas, Dbas), "Same name");
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], DatabaseUser = "u" }), "No instances has to be a mistake, not every instance");
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], DatabaseUser = "u", AllInstances = true, Instances = ["SQL1"] }), "Could mean either");
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u" }), "No instances has to be a mistake, not every instance");
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", AllInstances = true, Instances = ["SQL1"] }), "Could mean either");
         Assert.IsFalse(Valid(new AccessProfile { Name = "A", DatabaseUser = "u", AllInstances = true }), "Nobody it is for");
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = [""], DatabaseUser = "u", AllInstances = true }));
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], AllInstances = true }), "No database user");
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], DatabaseUser = "DBO", AllInstances = true }));
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], DatabaseUser = "u", TagScopes = [[]] }));
-        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Groups = ["a"], DatabaseUser = "u", TagScopes = [["Team"]] }));
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("")], DatabaseUser = "u", AllInstances = true }));
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], AllInstances = true }), "No database user");
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "DBO", AllInstances = true }));
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", TagScopes = [[]] }));
+        Assert.IsFalse(Valid(new AccessProfile { Name = "A", Members = [TestAccess.Group("a")], DatabaseUser = "u", TagScopes = [["Team"]] }));
+    }
+
+    [TestMethod]
+    public void Settings_NeedAnAdministrator()
+    {
+        static bool Valid(AccessAdministrators administrators) => new AccessOptionsValidator().Validate(null, new AccessOptions { Administrators = administrators }).Succeeded;
+
+        Assert.IsTrue(Valid(new AccessAdministrators { Groups = ["a"] }));
+        Assert.IsTrue(Valid(new AccessAdministrators { Users = ["a"] }));
+        Assert.IsFalse(Valid(new AccessAdministrators()), "Nobody could give anyone access");
+        Assert.IsFalse(Valid(new AccessAdministrators { Groups = [" "] }));
+        Assert.IsFalse(Valid(new AccessAdministrators { Groups = ["a"], DatabaseUser = "dbo" }));
     }
 
     [TestMethod]
@@ -99,6 +112,31 @@ public class AccessTests
     [DataRow("https://login.microsoftonline.com/7b1c4f7e-0000-0000-0000-000000000000/v2.0", true)]
     public void Authority_IsYourOwn(string authority, bool valid) =>
         Assert.AreEqual(valid, new SignInOptionsValidator().Validate(null, new SignInOptions { Mode = "OpenIdConnect", OpenIdConnect = { Authority = authority, ClientId = "id", UserNameClaim = "name" } }).Succeeded);
+
+    [TestMethod]
+    [DataRow("", true)]
+    [DataRow("groups", true)]
+    [DataRow(" groups,  api://dbadash/read ", true)]
+    [DataRow("gro\"ups", false)]
+    [DataRow("groups\nother", false)]
+    public void ExtraScopes_AreScopeNames(string scopes, bool valid) =>
+        Assert.AreEqual(valid, new SignInOptionsValidator().Validate(null, new SignInOptions { Mode = "OpenIdConnect", OpenIdConnect = { Authority = "https://login.example.com", ClientId = "id", UserNameClaim = "name", ExtraScopes = scopes } }).Succeeded);
+
+    [TestMethod]
+    [DataRow("Kerberos", true, true)]
+    [DataRow("NTLM", true, false)]
+    [DataRow("Negotiate", true, false)]
+    [DataRow("NTLM", false, true)]
+    public async Task KerberosOnly_RefusesAnythingElse(string type, bool kerberosOnly, bool accepted)
+    {
+        var store = new TestAccess(new AccessProfile { Name = "Test", Members = [TestAccess.User(@"DOMAIN\someone")], DatabaseUser = "web", AllInstances = true });
+        var resolver = TestAccess.Resolver(store, signIn: new SignInOptions { Mode = "Windows", KerberosOnly = kerberosOnly });
+
+        var identity = (AccessIdentity)(await resolver.TransformAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"DOMAIN\someone")], type)))).Identity!;
+
+        Assert.AreEqual(accepted, identity.Access != null);
+        Assert.AreEqual(!accepted, identity.IsNotKerberos);
+    }
 
     [TestMethod]
     public void SignInMode_HasToBeChosen() => Assert.IsFalse(new SignInOptionsValidator().Validate(null, new SignInOptions()).Succeeded);

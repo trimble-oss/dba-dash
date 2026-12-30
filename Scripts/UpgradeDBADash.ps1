@@ -3,8 +3,8 @@
     Upgrade to the latest version of DBA Dash
 .DESCRIPTION
     Check the current version against the latest release in github.
-    Download the new version if available.  (Detecting if GUI only or full package is required)
-    Stop the service & GUI app if runing.
+    Download the new version if available.  (Detecting if the GUI only, web app or full package is required)
+    Stop the service & GUI app if runing.  In the folder of the web app, stop its service.
     Remove the existing installation files (with Clean parameter).
     Extract the new files.
     Start the service.
@@ -24,6 +24,10 @@
     Run without any interactive prompts. Errors (e.g. failed .NET version check) will throw immediately
     rather than asking the user whether to proceed. Intended for use when the script is invoked
     from the DBA Dash service for automated/scheduled upgrades.
+.PARAMETER HandedOver
+    For the script's own use.  Set when an installed web app's copy of this script has handed over to the one in the new version's zip.
+    Installed copies that can't be changed any more pass Tag, Repo, Clean, ForceUpgrade, NonInteractive and HandedOver, so all of these
+    have to be kept, and any new parameter has to be optional.
 .EXAMPLE
     ./UpgradeDBADash -Clean
 .EXAMPLE
@@ -43,14 +47,18 @@ Param(
     [Parameter(Mandatory=$false)]
     [string]$Repo="trimble-oss/dba-dash",
     [Parameter(Mandatory=$false)]
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [Parameter(Mandatory=$false)]
+    [switch]$HandedOver
 )
 ####################
 # Check .NET Version
 # https://github.com/trimble-oss/dba-dash/issues/42
 ####################
 
-function CheckDotNetVersion([System.Version]$AppVersion){
+# The web app doesn't use the desktop runtime, but does need the ASP.NET Core one
+function CheckDotNetVersion([System.Version]$AppVersion,[string]$Runtime="Microsoft.WindowsDesktop.App"){
+    $RuntimeName = if($Runtime -eq "Microsoft.AspNetCore.App") { "ASP.NET Core" } else { "Desktop" }
 
     $DotNet8AppVersion = [System.Version]::Parse("3.0.0")
     $DotNet10AppVersion = [System.Version]::Parse("4.0.0")
@@ -65,13 +73,13 @@ function CheckDotNetVersion([System.Version]$AppVersion){
         $MinVersion = [System.Version]::Parse("6.0.2")
     }
 
-    $RuntimeVersions = dotnet --list-runtimes  | Where-Object { $_ -like "Microsoft.WindowsDesktop.App*" }
+    $RuntimeVersions = dotnet --list-runtimes  | Where-Object { $_ -like "$Runtime *" }
 
     $VersionCheck = @($RuntimeVersions | Where-Object { $_.Split(" ")[1] -as [System.Version] -ge $MinVersion }).Count -ge 1
 
     if (!$VersionCheck){
         if($MinVersion.Major -eq 10){
-            Write-Warning ("The version of the .NET runtime appears to be out of date (Min Version: $MinVersion).`nDBA Dash $DotNet10AppVersion and later require the .NET 10 runtime. Please download the latest .NET 10 Desktop runtime.`n`nhttps://dotnet.microsoft.com/en-us/download/dotnet/10.0`n`nVersions detected:`n" + $RuntimeVersions)
+            Write-Warning ("The version of the .NET runtime appears to be out of date (Min Version: $MinVersion).`nDBA Dash $DotNet10AppVersion and later require the .NET 10 runtime. Please download the latest .NET 10 $RuntimeName runtime.`n`nhttps://dotnet.microsoft.com/en-us/download/dotnet/10.0`n`nVersions detected:`n" + $RuntimeVersions)
         }
         elseif($MinVersion.Major -eq 8){
             Write-Warning ("The version of the .NET runtime appears to be out of date (Min Version: $MinVersion).`nDBA Dash $DotNet8AppVersion and later require the .NET 8 runtime. Please download the latest .NET 8 Desktop runtime.`n`nhttps://dotnet.microsoft.com/en-us/download/dotnet/8.0`n`nVersions detected:`n" + $RuntimeVersions)
@@ -109,6 +117,48 @@ function ExpandWithRetry([string]$ZipFile,[int]$RetryCount,[int]$WaitBetweenRetr
     }
 }
 
+<#
+    Download the zip for the new version, unless it has been already
+#>
+function DownloadRelease{
+    $download = "https://github.com/$Repo/releases/download/$Tag/$zip"
+    if(!(Test-Path -Path $zip)){
+        Write-Host "Download latest release:$download"
+        Invoke-WebRequest $download -OutFile $zip
+    }
+    else{
+        Write-Host "Latest version already downloaded: $zip"
+    }
+    if(!(Test-Path -Path $zip)){
+        throw "File not downloaded: $zip"
+    }
+}
+
+<#
+    Get this script as it is in the new version's zip.  Returns nothing if the zip doesn't have it.
+    It is put in the installation folder, next to the zip, as only administrators should be able to change either.
+#>
+function GetNewScript{
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zipPath = [System.IO.Path]::Combine($installDir, $zip)
+    try{
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    }
+    catch{
+        throw "$zipPath can't be opened.  The download might not have finished.  Delete it and try again.  $_"
+    }
+    try{
+        $entry = $archive.GetEntry("UpgradeDBADash.ps1")
+        if($null -eq $entry){ return }
+        $newScript = [System.IO.Path]::Combine($installDir, "UpgradeDBADash-$Tag.ps1")
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $newScript, $true)
+        return $newScript
+    }
+    finally{
+        $archive.Dispose()
+    }
+}
+
 $ErrorActionPreference = "Stop"
 $ProgressPreference = 'SilentlyContinue' # Improves performance of Invoke-WebRequest. #1233
 $upgradeFile = "DBADash.Upgrade"
@@ -117,7 +167,9 @@ $upgradeFile = "DBADash.Upgrade"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # Check if current folder looks like the DBA Dash installation directoy.
-if (!(Test-Path -Path "DBADash.dll")){
+# The web app has a folder of its own, without the GUI.
+$isWeb = !(Test-Path -Path "DBADash.dll") -and (Test-Path -Path "DBADashWeb.dll")
+if (!$isWeb -and !(Test-Path -Path "DBADash.dll")){
     throw "Invalid Folder"
     return
  }
@@ -138,14 +190,16 @@ else{
 $newVersion = [System.Version]::Parse($Tag + ".0" * (4-($Tag.Split(".")).Count))
 
 # Get existing version
-$path = [System.IO.Path]::Combine((Get-Location),"DBADash.dll")
+$path = [System.IO.Path]::Combine((Get-Location),$(if($isWeb) { "DBADashWeb.dll" } else { "DBADash.dll" }))
 $existingVersion=[System.Version](Get-Item $path).VersionInfo.ProductVersion
 
 $servicePath = [System.IO.Path]::Combine((Get-Location),"DBADashService.exe")
 $aiServicePath = [System.IO.Path]::Combine((Get-Location),"DBADashAI.dll")
+$webServicePath = [System.IO.Path]::Combine((Get-Location),"DBADashWeb.exe")
 
 $serviceName = (Get-CimInstance -ClassName Win32_Service | Where-Object { $_.PathName -ilike "*$servicePath*" } | Select-Object -First 1 -ExpandProperty Name)
 $aiServiceName = (Get-CimInstance -ClassName Win32_Service | Where-Object { $_.PathName -ilike "*$aiServicePath*" } | Select-Object -First 1 -ExpandProperty Name)
+$webServiceName = (Get-CimInstance -ClassName Win32_Service | Where-Object { $_.PathName -ilike "*$webServicePath*" } | Select-Object -First 1 -ExpandProperty Name)
 
 $versionCompare = $existingVersion.CompareTo($newVersion)
 
@@ -168,7 +222,12 @@ if(Test-Path $upgradeFile){
 }
 
 # Check to see if this is a deployment of GUI only to see which binary we need
-if (Test-Path $servicePath){
+if ($isWeb){
+    Write-Host "Installation Type: Web"
+    Write-Host "ServiceName: $webServiceName"
+    $zip = "DBADash_Web_$Tag.zip"
+}
+elseif (Test-Path $servicePath){
     Write-Host "Installation Type: Agent"
     Write-Host "ServiceName: $serviceName"
     if($Tag -eq "2.11"){
@@ -190,9 +249,27 @@ else{
 
 # Check if we need to upgrade
 if ($versionCompare -eq -1 -or $ForceUpgrade){
+    # The new version knows best what it needs, such as a later .NET, so the web app is upgraded by the script that comes with it.  This is
+    # done before anything is checked or changed, and is all that the installed copy of the script can be relied on to do.
+    # The GUI and service get the current script from GitHub each time instead.
+    if($isWeb -and !$HandedOver){
+        DownloadRelease
+        $newScript = GetNewScript
+        if($newScript){
+            Write-Host "Continue with the upgrade script of version $Tag"
+            try{
+                & $newScript -Tag $Tag -Repo $Repo -Clean:$Clean -ForceUpgrade:$ForceUpgrade -NonInteractive:$NonInteractive -HandedOver
+            }
+            finally{
+                Remove-Item $newScript -ErrorAction Ignore
+            }
+            return
+        }
+    }
+
     ## Check .NET version
     try {
-        if (!(CheckDotNetVersion -AppVersion $newVersion)){
+        if (!(CheckDotNetVersion -AppVersion $newVersion -Runtime $(if($isWeb) { "Microsoft.AspNetCore.App" } else { "Microsoft.WindowsDesktop.App" }))){
             if($NonInteractive){
                 throw ".NET version check failed. Required .NET version is not installed. Aborting non-interactive upgrade."
             }
@@ -211,21 +288,7 @@ if ($versionCompare -eq -1 -or $ForceUpgrade){
 
     }
 
-    $download = "https://github.com/$Repo/releases/download/$tag/$zip"
-
-    # Check if we already have the zip downloaded
-    if(!(Test-Path -Path $zip)){
-        Write-Host "Download latest release:$download"
-        Invoke-WebRequest $download -OutFile $zip
-    }
-    else{
-        "Latest version already downloaded: $zip"
-    }
-    # Ensure we have the zip file
-    if(!(Test-Path -Path $zip)){
-        throw "File not downloaded: $zip"
-        return
-    }
+    DownloadRelease
 
     # Take service offline for install if it exists
     if($serviceName -ne $null){
@@ -242,6 +305,15 @@ if ($versionCompare -eq -1 -or $ForceUpgrade){
             Stop-Service -Name $aiServiceName -ErrorAction Stop
         }
     }
+    # Stop the web app's service if running
+    $webServiceWasRunning = $false
+    if($webServiceName -ne $null){
+        if((Get-Service -Name $webServiceName -ErrorAction Ignore).Status -eq 'Running'){
+            $webServiceWasRunning = $true
+            Write-Host "Stopping DBADashWeb Service: $webServiceName"
+            Stop-Service -Name $webServiceName -ErrorAction Stop
+        }
+    }
     # Stop the GUI if running - we don't want locks on any files
     # Append a separator before the wildcard so paths like C:\DBA\ don't match C:\DBA2\...
     Write-Host "Stop processes"
@@ -254,13 +326,16 @@ if ($versionCompare -eq -1 -or $ForceUpgrade){
     # Service should already be stopped but this will ensure the process isn't running.
     Get-Process -Name DBADashService -ErrorAction Ignore | Where-Object { $_.Path -like $installDirPrefix } | Stop-Process -Force
 
+    # The web app when it isn't run by its service, and its setup
+    Get-Process -Name DBADashWeb -ErrorAction Ignore | Where-Object { $_.Path -like $installDirPrefix } | Stop-Process -Force
+
     # Wait for file locks to be released
     Start-Sleep -Seconds 2
 
     # If clean option is used, remove existing files from the installation folder.
     if($Clean){
         Write-Host "Clean folder"
-        Get-ChildItem (Get-Location) -Recurse -Exclude "ServiceConfig.json","Log","*.ps1","*.json","*.xml",".json.*","WeakPasswords.txt",$zip | Remove-Item -Recurse
+        Get-ChildItem (Get-Location) -Recurse -Exclude "ServiceConfig.json","Log","Logs","*.ps1","*.json","*.xml",".json.*","WeakPasswords.txt",$zip | Remove-Item -Recurse
     }
     Write-Host "Extract Files from: $zip"
     "Upgrade Started " + (Get-Date).ToString() | Out-File $upgradeFile
@@ -276,6 +351,14 @@ if ($versionCompare -eq -1 -or $ForceUpgrade){
     if($aiServiceWasRunning){
         Write-Host "Starting DBADashAI Service: $aiServiceName"
         Start-Service $aiServiceName
+    }
+    # Start the web app's service if it was running before upgrade
+    if($webServiceWasRunning){
+        Write-Host "Starting DBADashWeb Service: $webServiceName"
+        Start-Service $webServiceName
+    }
+    if($isWeb){
+        Write-Host "The web app needs a repository that is the same version or later.  Upgrade the DBA Dash service first if you haven't."
     }
     # Option to start GUI after upgrade
     if($StartGUI){

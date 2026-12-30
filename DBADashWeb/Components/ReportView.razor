@@ -15,6 +15,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @inject NavigationManager Navigation
 @* A report: its charts and results, what can be chosen for it, and the reports its links lead to. *@
 
@@ -444,7 +445,7 @@
         var (columns, firstSpan) = ChartLayoutOf(loaded);
         System.Drawing.Color? fore = Dark ? System.Drawing.Color.White : null;
         System.Drawing.Color? back = Dark ? System.Drawing.ColorTranslator.FromHtml("#252a2e") : null;
-        return await DrawingQueue.RunAsync(() => (drawing.Baseline?.AddBaseline?.Invoke(loaded.Charts) ?? loaded.Charts).Select((chart, index) =>
+        return await Queue.RunAsync(() => (drawing.Baseline?.AddBaseline?.Invoke(loaded.Charts) ?? loaded.Charts).Select((chart, index) =>
         {
             token.ThrowIfCancellationRequested();
             var title = chart.Title ?? chart.Config.ChartTitle;

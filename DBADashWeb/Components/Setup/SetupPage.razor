@@ -1,0 +1,402 @@
+@using DBADashWeb.Security
+@using DBADashWeb.Setup
+@using Microsoft.Data.SqlClient
+@inject SetupState State
+@inject SetupRun Run
+@inject ISetupServer Server
+@inject PageErrors Errors
+@inject IHostApplicationLifetime Lifetime
+@implements IDisposable
+
+<div class="app">
+    <header><span class="brand">DBA Dash Web setup</span></header>
+    @if (message != null)
+    {
+        <div class="message error" role="alert"><span>@message</span></div>
+    }
+    <main class="settings-page" aria-busy="@(busy ? "true" : "false")">
+        @if (closed)
+        {
+            <h1>Setup has closed</h1>
+            <p>You can close this page.</p>
+        }
+        else
+        {
+            <ol class="setup-pages">
+                @for (var i = 0; i < Pages.Length; i++)
+                {
+                    <li class="@(i == State.Page ? "current" : null)" aria-current="@(i == State.Page ? "step" : null)">@Pages[i]</li>
+                }
+            </ol>
+            @if (State.IsBuild)
+            {
+                <div class="card insight warning" role="note">
+                    <strong>This is a build of the web app, not a release.</strong> You can look around setup, but it can't set up the service from here: some of the files are
+                    in the package cache of whoever built it, which the service can't read. Publish the web app with Scripts\Publish-Web.ps1, and run setup in that folder.
+                </div>
+            }
+            <section class="card setup-card">
+                <h2>@Pages[State.Page]</h2>
+                <form id="setup" @onsubmit="NextAsync">
+                <fieldset disabled="@busy">
+                @switch (State.Page)
+                {
+                    case 0:
+                        <p>The database that DBA Dash keeps its data in. It has to be from this version of DBA Dash or later.</p>
+                        <label class="field">SQL Server <input maxlength="256" placeholder="SERVER1 or SERVER1\INSTANCE" @bind="Answers.Server" /></label>
+                        <label class="field">Database <input maxlength="128" @bind="Answers.Database" /></label>
+                        <h3>How the web app signs in to it</h3>
+                        <label class="choice"><input type="radio" name="auth" checked="@(!Answers.IsSqlLogin)" @onchange="() => Answers.IsSqlLogin = false" /> <span>With Windows <small>As the account its service runs as. There is no password to look after. Setup itself connects as you.</small></span></label>
+                        <label class="choice"><input type="radio" name="auth" checked="@Answers.IsSqlLogin" @onchange="() => Answers.IsSqlLogin = true" /> <span>With a SQL login</span></label>
+                        @if (Answers.IsSqlLogin)
+                        {
+                            <div class="indent">
+                                <label class="field">Login <input maxlength="128" autocomplete="off" @bind="Answers.SqlUser" /></label>
+                                <label class="field">Password <input type="password" autocomplete="off" placeholder="@(Answers.HasPassword ? "Leave blank to keep the one there is" : null)" @bind="Answers.SqlPassword" /></label>
+                            </div>
+                        }
+                        <label class="choice"><input type="checkbox" @bind="Answers.TrustServerCertificate" /> <span>Trust SQL Server's certificate without checking it <small>The connection is still encrypted, but the web app can't tell whether it is to the right server. Only for a server without a certificate from an authority you trust.</small></span></label>
+                        break;
+                    case 1:
+                        <label class="field">What people open in their browser <input maxlength="300" placeholder="https://dbadash.example.com" @bind="Answers.Address" @bind:after="SuggestCertificate" /></label>
+                        <p class="hint">Use a name that people's computers can find. Add a port, as in https://server1:5443, if this server has other sites on 443. With https://localhost, only this computer can connect.</p>
+                        @if (Answers.HasEndpoints)
+                        {
+                            <p class="note">The settings file has Kestrel endpoints, which are used instead of the port here.</p>
+                        }
+                        <h3>Certificate</h3>
+                        @foreach (var choice in certificates)
+                        {
+                            <label class="choice"><input type="radio" name="certificate" checked="@(IsChosen(choice))" @onchange="() => Choose(choice.Thumbprint)" /> <span>@choice.Names <small>Expires @choice.Expires.ToString("yyyy-MM-dd"). @(DBADash.HttpsCertificate.HostMatches(choice.Certificate, Host) ? "A renewed one is used without a change here." : $"It isn't for {Host}, so browsers will warn about it.")</small></span></label>
+                        }
+                        <label class="choice"><input type="radio" name="certificate" checked="@(chosen.Length == 0)" @onchange="() => Choose(string.Empty)" /> <span>Make a self-signed certificate <small>Browsers warn about it until people's computers have been set to trust it. That is fine to try the web app out.</small></span></label>
+                        @if (certificates.Count == 0)
+                        {
+                            <p class="hint">To use one from your organization's certificate authority, add it to the computer's Personal certificate store with its private key, then run setup again.</p>
+                        }
+                        break;
+                    case 2:
+                        <label class="choice"><input type="radio" name="mode" checked="@Answers.IsWindows" @onchange="() => State.SetMode(true)" /> <span>Windows <small>People on your domain sign in with the account they are using, usually without being asked.</small></span></label>
+                        <label class="choice"><input type="radio" name="mode" checked="@(!Answers.IsWindows)" @onchange="() => State.SetMode(false)" /> <span>OpenID Connect <small>Microsoft Entra ID, Okta, Keycloak and others, with whatever they need to sign in, such as multi-factor authentication.</small></span></label>
+                        @if (Answers.IsWindows)
+                        {
+                            <label class="choice"><input type="checkbox" disabled="@(!isInDomain && !Answers.KerberosOnly)" @bind="Answers.KerberosOnly" /> <span>Only accept Kerberos <small>@(isInDomain
+                                ? "Safer, as someone on your network can pass on an older NTLM sign-in as if it was theirs. People have to use the server's own name, or one that is set up for Kerberos. Try it from another computer: Windows uses NTLM on this one."
+                                : "This computer isn't in a domain, so it can't be used here.")</small></span></label>
+                        }
+                        @if (!Answers.IsWindows)
+                        {
+                            <div class="indent">
+                                <p>Register the web app with your provider, with this redirect address: <code>@Answers.Address.TrimEnd('/')/signin-oidc</code></p>
+                                <label class="field">Authority <input maxlength="500" placeholder="https://login.microsoftonline.com/<tenant ID>/v2.0" @bind="Answers.Authority" /></label>
+                                <label class="field">Client ID <input maxlength="200" @bind="Answers.ClientId" /></label>
+                                <label class="field">Client secret <input type="password" autocomplete="off" placeholder="@(Answers.HasClientSecret ? "Leave blank to keep the one there is" : null)" @bind="Answers.ClientSecret" /></label>
+                                <label class="field">Extra scopes (optional) <input maxlength="200" @bind="Answers.ExtraScopes" /></label>
+                                <p class="hint">For Okta, enter <code>groups</code> so that it sends the groups people are in. Leave it blank for Entra ID.</p>
+                            </div>
+                        }
+                        break;
+                    case 4:
+                        <h3>Service account</h3>
+                        <label class="choice"><input type="radio" name="account" checked="@IsOwnAccount" @onchange="() => Answers.ServiceAccount = SetupAnswers.OwnAccount" /> <span>Its own account (recommended) <small>@SetupAnswers.OwnAccount, which Windows makes for it. It has no password, and very few rights.</small></span></label>
+                        <label class="choice"><input type="radio" name="account" checked="@(!IsOwnAccount)" @onchange='() => Answers.ServiceAccount = "DOMAIN\\Name$"' /> <span>A group managed service account <small>If you use several web servers, say. Install it on this computer first.</small></span></label>
+                        @if (!IsOwnAccount)
+                        {
+                            <div class="indent"><label class="field">Account <input maxlength="256" @bind="Answers.ServiceAccount" /></label></div>
+                        }
+                        @if (!IsLocal)
+                        {
+                            <h3>Windows Firewall</h3>
+                            <label class="choice"><input type="checkbox" @bind="Answers.OpenFirewall" /> <span>Let other computers on domain and private networks connect to the web app</span></label>
+                        }
+                        @if (State.Repository?.VersionProblem is { } different)
+                        {
+                            <h3>Different versions</h3>
+                            <p>@different.Text</p>
+                            @if (different.Command != null)
+                            {
+                                <pre class="setup-sql">@different.Command</pre>
+                            }
+                        }
+                        <h3>What setup will do</h3>
+                        <ul>
+                            @if (Server.CanChangeFolder() is { Count: > 0 } others)
+                            {
+                                <li>Stop @string.Join(" and ", others) from changing anything in @Server.Folder, where the web app is. Only administrators will be able to.</li>
+                            }
+                            <li>@(State.IsInstalled ? "Change" : "Install") the Windows service @SetupAnswers.ServiceName, which starts with the computer</li>
+                            <li>Save the settings in @Path.Combine(Server.Folder, SettingsFile.Name)</li>
+                            <li>Let the service read its folder, and write to its Logs folder and @Answers.CertificateFolder</li>
+                            @if (Answers.Certificate.Length > 0)
+                            {
+                                <li>Let the service use the certificate's private key</li>
+                            }
+                            @if (!Answers.IsSqlLogin)
+                            {
+                                <li>@(State.Repository == null ? "Give you the SQL that lets" : "Let") the service use the repository, @Answers.Database on @Answers.Server, with a login that is only in the WebApp role</li>
+                            }
+                            @if (Answers.FirstAccess.Count > 0)
+                            {
+                                <li>Give @string.Join(", ", Answers.FirstAccess.Select(m => m.Name)) access to see all instances</li>
+                            }
+                            <li>@(State.IsInstalled ? "Restart" : "Start") the service</li>
+                        </ul>
+                        @if (loginSql != null)
+                        {
+                            <details><summary>The SQL that it runs on @Answers.Server</summary><pre class="setup-sql">@loginSql</pre></details>
+                        }
+                        break;
+                    case 5:
+                        <ul class="setup-steps" role="status">
+                            @foreach (var step in State.Steps)
+                            {
+                                <li class="@step.Result.ToString().ToLowerInvariant()">
+                                    <strong>@Symbol(step.Result) @step.Name</strong> <span class="unseen">@step.Result</span> @step.Detail
+                                    @if (step.Sql != null)
+                                    {
+                                        <pre class="setup-sql">@step.Sql</pre>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                        @if (!State.IsRunning && State.IsFinished)
+                        {
+                            @if (State.Steps.Any(s => s.Sql != null))
+                            {
+                                <p>People can use it once the SQL above has been run. It doesn't need to be restarted.</p>
+                            }
+                            <p>Open <a href="@Answers.Address" target="_blank" rel="noopener">@Answers.Address</a> as one of the administrators, and choose Access in the menu under your name to give other people access.</p>
+                            @if (Answers.Certificate.Length == 0)
+                            {
+                                <p>Browsers will warn about the certificate, as it is self-signed. Docs/Web.md says how to have computers trust it.</p>
+                            }
+                            @if (State.ServicePrincipalNames(Server.ComputerAccount()) is { } names)
+                            {
+                                <p>For people to sign in with Kerberos, have a domain administrator run: <code>@names</code></p>
+                            }
+                        }
+                        else if (!State.IsRunning)
+                        {
+                            <p>The web app isn't running yet. Go back to correct what is wrong, and set it up again: nothing needs to be undone first.</p>
+                        }
+                        break;
+                }
+                </fieldset>
+                </form>
+                @if (State.Page == 3)
+                {
+                    <h3>Administrators</h3>
+                    <p>They see everything, and give everyone else access on the web app's Access page. A group is best, so that who is in it can change without running setup.</p>
+                    @if (Answers.IsWindows && Answers.Administrators.Any(m => string.Equals(m.Name, Server.UserName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        <p class="hint">@Server.UserName is you. Remove yourself if someone else will look after the web app.</p>
+                    }
+                    <Members Values="Answers.Administrators" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
+                    <h3>Other people (optional)</h3>
+                    <p>To start with, these can see all instances, but not the custom or security reports. Change that, or add others, on the Access page.</p>
+                    <Members Values="Answers.FirstAccess" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
+                }
+                <div class="actions">
+                    @if (State.Page < 5)
+                    {
+                        <button type="submit" form="setup" class="primary" disabled="@busy">@(busy ? "Checking…" : State.Page == 4 ? "Set up" : "Next")</button>
+                        if (canSkipTest)
+                        {
+                            <button type="button" @onclick="SkipTest">Carry on: someone else looks after the repository</button>
+                        }
+                    }
+                    else if (!State.IsRunning)
+                    {
+                        <button type="button" class="primary" @onclick="Close">Close setup</button>
+                    }
+                    @if (State.Page > 0 && !State.IsRunning)
+                    {
+                        <button type="button" disabled="@busy" @onclick="Back">Back</button>
+                    }
+                </div>
+            </section>
+        }
+    </main>
+</div>
+
+@code {
+    private static readonly string[] Pages = ["Repository", "Address", "Sign-in", "Administrators", "Review", "Set up"];
+
+    private IReadOnlyList<CertificateChoice> certificates = [];
+    private bool isInDomain;
+    /// <summary>The thumbprint of the certificate, or blank for a self-signed one</summary>
+    private string chosen = string.Empty;
+    private bool isCertificateChosen;
+    private string? loginSql;
+    private string? message;
+    private bool canSkipTest;
+    private bool busy;
+    private bool closed;
+
+    private SetupAnswers Answers => State.Answers;
+    private string Host => Answers.AddressProblem() == null ? Hosting.ReadAddress(Answers.Address).IdnHost : "that address";
+    private bool IsLocal => Answers.AddressProblem() == null && Hosting.ReadAddress(Answers.Address).IsLoopback;
+    private bool IsOwnAccount => string.Equals(Answers.ServiceAccount, SetupAnswers.OwnAccount, StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        State.Changed += Refresh;
+        certificates = Server.Certificates();
+        isInDomain = Server.ComputerAccount() != null;
+        chosen = certificates.FirstOrDefault(c => c.Setting(Host) == Answers.Certificate || c.Thumbprint == Answers.Certificate)?.Thumbprint ?? string.Empty;
+        isCertificateChosen = Answers.Server.Length > 0;
+        SuggestCertificate();
+        if (State.Page == 4) FindSql();
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => State.Changed -= Refresh;
+
+    private void Choose(string thumbprint)
+    {
+        chosen = thumbprint;
+        isCertificateChosen = true;
+    }
+
+    /// <summary>The certificate that is for the address, unless one was chosen</summary>
+    private void SuggestCertificate()
+    {
+        if (!isCertificateChosen) chosen = certificates.FirstOrDefault(c => DBADash.HttpsCertificate.HostMatches(c.Certificate, Host))?.Thumbprint ?? string.Empty;
+    }
+
+    private bool IsChosen(CertificateChoice choice) => chosen == choice.Thumbprint;
+
+    private Task<AccessMember> FindAsync(string name, bool isGroup, string? label) => AccessAdmin.FindEnteredAsync(Answers.IsWindows, name, isGroup, label);
+
+    private void Back()
+    {
+        message = null;
+        canSkipTest = false;
+        State.Page--;
+    }
+
+    private async Task NextAsync()
+    {
+        if (busy || State.Page > 4) return;
+        message = null;
+        canSkipTest = false;
+        busy = true;
+        try
+        {
+            message = State.Page switch
+            {
+                0 => await CheckRepositoryAsync(),
+                1 => CheckAddress(),
+                2 => await CheckSignInAsync(),
+                3 => await CheckAdministratorsAsync(),
+                _ => State.SetUpProblem()
+            };
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+        if (message != null) return;
+        State.Page++;
+        if (State.Page == 3) State.SuggestAdministrator();
+        if (State.Page == 4) FindSql();
+        if (State.Page == 5) await SetUpAsync();
+    }
+
+    private async Task<string?> CheckRepositoryAsync()
+    {
+        if (Answers.RepositoryProblem() is { } problem) return problem;
+        State.Repository = null;
+        try
+        {
+            var found = await SetupRepository.TestAsync(Answers.ConnectionString());
+            if (!found.IsReady) return RepositoryInfo.NotReady;
+            State.Repository = found;
+            return null;
+        }
+        catch (SqlException ex)
+        {
+            // Whoever looks after the web server might have no access to SQL Server.  The service still can.
+            canSkipTest = !Answers.IsSqlLogin;
+            return SetupRepository.Explain(ex);
+        }
+    }
+
+    private void SkipTest()
+    {
+        message = null;
+        canSkipTest = false;
+        State.Page++;
+    }
+
+    private string? CheckAddress()
+    {
+        if (Answers.AddressProblem() is { } problem) return problem;
+        var address = Hosting.ReadAddress(Answers.Address);
+        Answers.Address = address.GetLeftPart(UriPartial.Authority);
+        Answers.Certificate = certificates.FirstOrDefault(IsChosen)?.Setting(address.IdnHost) ?? string.Empty;
+        // The port is the web app's own where it is running already
+        return Server.Service() is not { IsRunning: true } && Server.IsPortInUse(address.Port)
+            ? $"Something else on this computer uses port {address.Port}.  Choose another, such as https://{address.Host}:{(address.Port == 5443 ? 5444 : 5443)}" : null;
+    }
+
+    private async Task<string?> CheckSignInAsync()
+    {
+        if (Answers.SignInProblem() is { } problem) return problem;
+        if (Answers.IsWindows) return null;
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var response = await client.GetAsync(Answers.Authority.Trim().TrimEnd('/') + "/.well-known/openid-configuration");
+            return response.IsSuccessStatusCode ? null : $"There is no sign-in service at this authority: it answered {(int)response.StatusCode}.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return "The authority didn't answer.  The web app needs to connect to it from this computer.  " + ex.Message;
+        }
+    }
+
+    private async Task<string?> CheckAdministratorsAsync()
+    {
+        if (Answers.AdministratorsProblem() is { } problem) return problem;
+        if (!Answers.IsWindows) return null;
+        // Ones from the settings haven't been looked up yet
+        for (var i = 0; i < Answers.Administrators.Count; i++) Answers.Administrators[i] = await WindowsAccounts.FindEnteredAsync(Answers.Administrators[i].Name);
+        return null;
+    }
+
+    private void FindSql() =>
+        loginSql = !Answers.IsSqlLogin && SetupRepository.LoginFor(Answers.ServiceAccount, SetupRepository.IsThisComputer(Answers.Server, State.Repository?.MachineName), Server.ComputerAccount()) is { } login
+            ? SetupRepository.GrantToWindowsLogin(Answers.Database.Trim(), login) : null;
+
+    private async Task SetUpAsync()
+    {
+        State.Start();
+        try
+        {
+            State.Finish(await Run.RunAsync(Answers, State.Repository, State.Report));
+        }
+        catch (Exception ex)
+        {
+            State.Finish(false);
+            ShowError(ex);
+        }
+    }
+
+    private async Task Close()
+    {
+        closed = true;
+        StateHasChanged();
+        await Task.Delay(300); // So that the page hears of it
+        Lifetime.StopApplication();
+    }
+
+    private void ShowError(Exception ex) => message = Errors.Describe(ex);
+
+    private static string Symbol(StepResult result) => result switch { StepResult.Done => "✓", StepResult.Warning => "!", StepResult.Failed => "✕", _ => "…" };
+}

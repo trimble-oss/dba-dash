@@ -226,6 +226,35 @@ public class ViewerTests
         Assert.AreEqual("Resource", view.Properties()[0].Name);
     }
 
+    /// <summary>The most operators inside one another that the parser accepts can be laid out and drawn.  Running out of stack would end the web app.</summary>
+    [TestMethod]
+    public void DeepestPlan_CanBeShown()
+    {
+        var operators = string.Concat(Enumerable.Range(0, PlanParser.MaxDepth).Select(i => $"<RelOp NodeId=\"{i}\" PhysicalOp=\"Top\" LogicalOp=\"Top\" EstimateRows=\"1\"><OutputList/><Top>"))
+            + string.Concat(Enumerable.Repeat("</Top></RelOp>", PlanParser.MaxDepth));
+        var xml = $"<ShowPlanXML><Statements><StmtSimple StatementText=\"SELECT 1\"><QueryPlan>{operators}</QueryPlan></StmtSimple></Statements></ShowPlanXML>";
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var view = new PlanView(PlanParser.Parse(xml).PrimaryStatement!);
+                view.Arrange(PlanNodeWidth.Normal, PlanColumnSpacing.Widest);
+                view.Draw(false);
+                var at = view.Select(PlanParser.MaxDepth / 2)!;
+                view.Tip(at[0], at[1]);
+                view.Properties();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }, 768 * 1024); // Half of what the app's threads have
+        thread.Start();
+        thread.Join();
+        Assert.IsNull(error, error?.ToString());
+    }
+
     [TestMethod]
     public void WaitHelp_IsOnlyForNames()
     {

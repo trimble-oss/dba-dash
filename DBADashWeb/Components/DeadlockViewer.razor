@@ -10,6 +10,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @* A deadlock graph, laid out as the Windows app's viewer is. *@
 
 <div class="viewer graph-viewer" role="dialog" aria-label="@Target.Title">
@@ -147,7 +148,7 @@
                 message = "This is too large to show here.  Download it to open in SSMS or the Windows app.";
                 return;
             }
-            graphs = await DrawingQueue.RunAsync(() => DeadlockParser.Parse(xml).ToList(), closed.Token);
+            graphs = await Queue.RunAsync(() => DeadlockParser.Parse(xml).ToList(), closed.Token);
             if (graphs.Count == 0) message = "There are no deadlocks in this.";
             else await ShowAsync(graphs[0], DeadlockLayoutStyle.Ring);
         }
@@ -171,7 +172,7 @@
     {
         try
         {
-            var next = await DrawingQueue.RunAsync(() => new DeadlockView(shown, style), closed.Token);
+            var next = await Queue.RunAsync(() => new DeadlockView(shown, style), closed.Token);
             await Script.AddColorsAsync(CellColors.In([next.Findings, next.Processes, next.Resources]));
             // The one before isn't disposed until it can't be being drawn
             if (view != null) replaced.Add(view);
