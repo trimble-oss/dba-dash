@@ -335,7 +335,7 @@ namespace DBADash.QueryPlan.Model
                 {
                     if (ancestor.Kind != PlanOperatorKind.NestedLoops || ancestor.Children.Count < 2 || ReferenceEquals(ancestor.Children[0], child)) continue;
 
-                    var outer = Subtree(ancestor.Children[0]).Where(op => parent.ContainsKey(op) && PlanTableInstance.Of(op) == instance).ToList();
+                    var outer = ancestor.Children[0].DescendantsAndSelf().Where(op => parent.ContainsKey(op) && PlanTableInstance.Of(op) == instance).ToList();
                     if (outer.Count == 0) continue;
 
                     foreach (var other in outer) Union(read, other);
@@ -350,7 +350,7 @@ namespace DBADash.QueryPlan.Model
                 if (IntersectedInstance(join) is not { } instance) continue;
 
                 var sides = join.Children.Take(2)
-                    .Select(side => Subtree(side).Where(op => parent.ContainsKey(op) && PlanTableInstance.Of(op) == instance).ToList())
+                    .Select(side => side.DescendantsAndSelf().Where(op => parent.ContainsKey(op) && PlanTableInstance.Of(op) == instance).ToList())
                     .ToList();
                 if (sides.Any(side => side.Count == 0)) continue;
 
@@ -439,7 +439,7 @@ namespace DBADash.QueryPlan.Model
             var columns = join.ColumnUses.Where(u => u.Role == PlanColumnRole.Join).Select(u => u.Column).ToList();
             if (columns.Count < 2) return null;
 
-            var instances = join.Children.Take(2).SelectMany(Subtree).Select(PlanTableInstance.Of).OfType<PlanTableInstance>().Distinct().ToList();
+            var instances = join.Children.Take(2).SelectMany(o => o.DescendantsAndSelf()).Select(PlanTableInstance.Of).OfType<PlanTableInstance>().Distinct().ToList();
             foreach (var instance in instances)
             {
                 // Every join column is the instance's - or a bookmark - and each one is matched with itself.
@@ -461,15 +461,6 @@ namespace DBADash.QueryPlan.Model
         private static bool IsBookmark(PlanColumnReference column) =>
             column.Table is null && column.Column is { } name &&
             (name.StartsWith("Bmk", StringComparison.Ordinal) || name.StartsWith("Uniq", StringComparison.Ordinal));
-
-        private static IEnumerable<PlanOperator> Subtree(PlanOperator op)
-        {
-            yield return op;
-            foreach (var child in op.Children)
-            {
-                foreach (var descendant in Subtree(child)) yield return descendant;
-            }
-        }
 
         /// <summary>
         /// The access path <paramref name="index"/> is for: the path on its table whose columns hold every column it

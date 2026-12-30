@@ -24,8 +24,9 @@ namespace DBADash.Deadlock.Analysis
         ///
         /// Every owner of every contended resource is searched rather than the first: a resource can
         /// have several owners - two sessions holding S while a third asks for X is an everyday
-        /// deadlock - and only one of them may be on the cycle.  Deadlock graphs are tiny, so the
-        /// exhaustive search costs nothing.
+        /// deadlock - and only one of them may be on the cycle.  Each process is only searched once
+        /// from a starting point: if it led back to the start any other way than through what is
+        /// already on the path, that would have been found the first time.
         /// </summary>
         public static IReadOnlyList<DeadlockCycleStep> Find(DeadlockGraph graph)
         {
@@ -37,31 +38,33 @@ namespace DBADash.Deadlock.Analysis
 
             foreach (var start in StartCandidates(graph, waitsOn))
             {
+                // The step taken from each process on the path, and what is left to try from it.  Kept here
+                // rather than by calling itself, which could run out of stack if a great many processes were waiting.
                 var path = new List<DeadlockCycleStep>();
-                var onPath = new HashSet<DeadlockProcess>();
-
-                if (Search(start)) return path;
-
-                bool Search(DeadlockProcess process)
+                var searched = new HashSet<DeadlockProcess> { start };
+                var trying = new Stack<IEnumerator<DeadlockCycleStep>>();
+                trying.Push(StepsFrom(start).GetEnumerator());
+                while (trying.TryPeek(out var steps))
                 {
-                    if (!onPath.Add(process)) return false;
-
-                    foreach (var resource in waitsOn[process])
+                    if (!steps.MoveNext())
                     {
-                        foreach (var owner in OwnersOtherThan(resource, process))
-                        {
-                            path.Add(new DeadlockCycleStep(process, resource, owner));
-                            if (ReferenceEquals(owner, start) || Search(owner)) return true;
-                            path.RemoveAt(path.Count - 1);
-                        }
+                        trying.Pop();
+                        if (path.Count > 0) path.RemoveAt(path.Count - 1);
+                        continue;
                     }
 
-                    onPath.Remove(process);
-                    return false;
+                    var step = steps.Current;
+                    if (!ReferenceEquals(step.Owner, start) && !searched.Add(step.Owner)) continue;
+                    path.Add(step);
+                    if (ReferenceEquals(step.Owner, start)) return path;
+                    trying.Push(StepsFrom(step.Owner).GetEnumerator());
                 }
             }
 
             return Array.Empty<DeadlockCycleStep>();
+
+            IEnumerable<DeadlockCycleStep> StepsFrom(DeadlockProcess process) =>
+                waitsOn[process].SelectMany(resource => OwnersOtherThan(resource, process).Select(owner => new DeadlockCycleStep(process, resource, owner)));
         }
 
         /// <summary>

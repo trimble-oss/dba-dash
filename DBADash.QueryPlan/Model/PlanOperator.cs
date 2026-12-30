@@ -395,11 +395,12 @@ namespace DBADash.QueryPlan.Model
         /// <summary>Depth-first walk of this operator and everything under it, parents first.</summary>
         public IEnumerable<PlanOperator> DescendantsAndSelf()
         {
-            yield return this;
-
-            foreach (var child in Children)
+            var waiting = new Stack<PlanOperator>();
+            waiting.Push(this);
+            while (waiting.TryPop(out var next))
             {
-                foreach (var descendant in child.DescendantsAndSelf()) yield return descendant;
+                yield return next;
+                for (var i = next.Children.Count - 1; i >= 0; i--) waiting.Push(next.Children[i]);
             }
         }
 
