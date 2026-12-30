@@ -68,6 +68,11 @@ JOIN dbo.Counters C ON C.object_name = Calc.ObjectName
 					AND C.counter_name = Calc.CounterName 
 					AND (C.instance_name = Calc.InstanceName OR Calc.ApplyToAllInstances=CAST(1 AS BIT))
 CROSS APPLY Alert.ApplicableInstances_Get(R.RuleID,R.ApplyToTagID,R.ApplyToInstanceID,R.AlertKey,R.ApplyToHidden) I
+/*
+	Only counters the instance has.  An elastic pool counter, for example, usually belongs to one instance (instance_name is the pool),
+	so without this a rule for all of them is evaluated for every counter x every instance.
+*/
+JOIN dbo.InstanceCounters IC ON IC.InstanceID = I.InstanceID AND IC.CounterID = C.CounterID
 WHERE R.Type = @Type
 AND R.IsActive=1
 AND Calc.Aggregation IN('MAX','AVG','SUM','MIN')
