@@ -42,14 +42,14 @@ namespace DBADash.Test
                 using var first = AiHttpsCertificate.LoadForService(null, "https://alpha.example:5055", directory);
                 using var second = AiHttpsCertificate.LoadForService(null, "https://alpha.example:5055", directory);
                 Assert.AreEqual(first.Thumbprint, second.Thumbprint);
-                Assert.IsTrue(AiHttpsCertificate.HostMatches(first, "alpha.example"));
-                Assert.IsFalse(AiHttpsCertificate.ShouldRenew(first, "https://alpha.example", DateTimeOffset.UtcNow, AiHttpsCertificate.RenewWithin));
-                Assert.IsTrue(AiHttpsCertificate.ShouldRenew(first, "https://beta.example", DateTimeOffset.UtcNow, AiHttpsCertificate.RenewWithin));
-                Assert.IsTrue(AiHttpsCertificate.ShouldRenew(first, "https://alpha.example", DateTimeOffset.UtcNow.Add(AiHttpsCertificate.Lifetime), AiHttpsCertificate.RenewWithin));
+                Assert.IsTrue(HttpsCertificate.HostMatches(first, "alpha.example"));
+                Assert.IsFalse(HttpsCertificate.ShouldRenew(first, "https://alpha.example", DateTimeOffset.UtcNow, HttpsCertificate.RenewWithin));
+                Assert.IsTrue(HttpsCertificate.ShouldRenew(first, "https://beta.example", DateTimeOffset.UtcNow, HttpsCertificate.RenewWithin));
+                Assert.IsTrue(HttpsCertificate.ShouldRenew(first, "https://alpha.example", DateTimeOffset.UtcNow.Add(HttpsCertificate.Lifetime), HttpsCertificate.RenewWithin));
 
                 using var renewed = AiHttpsCertificate.LoadForService(null, "https://beta.example:5055", directory);
                 Assert.AreNotEqual(first.Thumbprint, renewed.Thumbprint);
-                Assert.IsTrue(AiHttpsCertificate.HostMatches(renewed, "beta.example"));
+                Assert.IsTrue(HttpsCertificate.HostMatches(renewed, "beta.example"));
 
                 var password = File.ReadAllText(Path.Combine(directory, AiHttpsCertificate.PasswordFileName));
                 if (OperatingSystem.IsWindows())
@@ -149,7 +149,7 @@ namespace DBADash.Test
                 Assert.Inconclusive("The Local Computer store is only read on Windows.");
 
             var ex = Assert.ThrowsExactly<InvalidOperationException>(
-                () => AiHttpsCertificate.LoadFromLocalMachineStore("00 00 00 00"));
+                () => HttpsCertificate.LoadFromLocalMachineStore("00 00 00 00"));
             StringAssert.Contains(ex.Message, "was not found");
         }
     }
