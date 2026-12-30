@@ -16,7 +16,7 @@ public sealed class PageErrors(ILogger<PageErrors> logger)
         {
             case SessionEndedException:
                 return exception.Message + "  Continue to sign in again.";
-            case InstanceAccessException or ReportException or AccessChangeException or AccessUnavailableException:
+            case InstanceAccessException or ReportException or AccessChangeException or MessageException or AccessUnavailableException:
                 return exception.Message;
             case SqlException { Number: 229 or 230 }:
                 logger.LogWarning(exception, "Permission denied in the repository");

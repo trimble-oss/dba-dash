@@ -41,10 +41,11 @@ public partial class RepositorySqlTests
     {
         WebParts.Register();
         var repository = RepositoryFor(profile);
+        var messenger = MessengerFor(true, null, profile).Messenger;
         var catalogue = new ReportCatalogue(repository, NullLogger<ReportCatalogue>.Instance);
         await catalogue.LoadAsync(await repository.GetUserAsync());
         // With every tab, whatever has been collected
-        var rows = (await repository.GetInstancesAsync(null, null, [])).Rows.Cast<DataRow>().Select(InstanceRow.From)
+        var rows = (await messenger.WithActionsAsync((await repository.GetInstancesAsync(null, null, [])).Rows.Cast<DataRow>().Select(InstanceRow.From)))
             .Select(r => r with { HasMetadata = true, HasResourceGovernor = true, HasLatchStats = true, HasSpinlockStats = true, HasServiceBroker = true, HasFailoverCluster = true, HasElasticJobs = r.IsAzure, ElasticPool = r.IsAzure ? "Pool" : null }).ToList();
         var root = TreeBuilder.Build("Test", rows, [], catalogue.AddTo);
         foreach (var folder in All(root).Where(n => n.Kind == NodeKind.DatabasesFolder).ToList())
@@ -53,7 +54,7 @@ public partial class RepositorySqlTests
             TreeBuilder.AddDatabases(folder, databases.Rows.Cast<DataRow>().Select(r => ((int)r["DatabaseID"], (string)r["name"], (string)r["Status"])), true);
             foreach (var database in folder.Children.Where(c => c.Kind == NodeKind.Database)) catalogue.AddTo(database);
         }
-        return new ReportPage(repository, catalogue, new ReportRunner(repository, catalogue, NullLogger<ReportRunner>.Instance), root);
+        return new ReportPage(repository, catalogue, new ReportRunner(repository, catalogue, messenger, NullLogger<ReportRunner>.Instance), root);
     }
 
     /// <summary>Runs all of the tabs of all of the nodes, and what the first row of each links to</summary>
@@ -144,7 +145,7 @@ public partial class RepositorySqlTests
         Assert.AreEqual("SQL1", string.Join(",", (await some.RunAsync(new ReportRequest(byInstance), some.Root)).Results[0].Rows.Select(r => r["ConnectionID"])));
         await Assert.ThrowsAsync<InstanceAccessException>(() => some.RunAsync(new ReportRequest(byInstance).With("@InstanceIDs", ids["SQL2"]), some.Root));
         await Assert.ThrowsAsync<InstanceAccessException>(() => some.RunAsync(new ReportRequest(some.Catalogue.FindReport("Everyone")!), some.Root));
-        Assert.AreEqual(5, (await all.RunAsync(new ReportRequest(all.Node("Everyone").Reports[0]), all.Root)).Results[0].Rows.Count);
+        Assert.AreEqual(6, (await all.RunAsync(new ReportRequest(all.Node("Everyone").Reports[0]), all.Root)).Results[0].Rows.Count);
         // The role isn't one the procedure knows about, so it is for the app to check
         Assert.IsFalse(All(all.Root).Any(n => n.Text is "For DBAs" or "Broken"));
         var secret = all.Catalogue.FindReport("Secret")!;
@@ -185,9 +186,9 @@ public partial class RepositorySqlTests
         var links = await LinksAsync(everyone, TabReports.RunningQueries(ids["SQL1"], snapshot, null), instance, "Plan");
 
         var plan = (LinkTarget.Plan)links.Single();
-        StringAssert.Contains(await plan.Load(everyone.Repository, default), "ShowPlanXML");
-        StringAssert.Contains(await plan.Load(RepositoryFor(ByInstance("SQL1")), default), "ShowPlanXML");
-        await Assert.ThrowsAsync<InstanceAccessException>(() => plan.Load(RepositoryFor(ByInstance("SQL2")), default));
+        StringAssert.Contains(await plan.Load(new PlanSource(everyone.Repository, Reader()), default), "ShowPlanXML");
+        StringAssert.Contains(await plan.Load(new PlanSource(RepositoryFor(ByInstance("SQL1")), Reader()), default), "ShowPlanXML");
+        await Assert.ThrowsAsync<InstanceAccessException>(() => plan.Load(new PlanSource(RepositoryFor(ByInstance("SQL2")), Reader()), default));
 
         // The plan of another instance can't be had by saying that it is of one they can see
         static byte[] Key(int id, int extra, int length) => [.. new byte[length - 4], .. BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(id * (length == 8 ? 10 : 1) + extra))];
@@ -367,9 +368,9 @@ public partial class RepositorySqlTests
         var checks = TabReports.For("Custom", page.Node("Checks"), page.Catalogue)[0];
         async Task<int> Count(ReportRequest request) => (await page.RunAsync(request, page.Root)).Results[0].Rows.Count;
 
-        Assert.AreEqual(5, await Count(checks), "Critical and warning for several instances");
-        Assert.AreEqual(10, await Count(checks.With("@IncludeOK", true)));
-        Assert.AreEqual(5, await Count(checks.With("@IncludeOK", true).With("@Context", "Orders")));
+        Assert.AreEqual(6, await Count(checks), "Critical and warning for several instances");
+        Assert.AreEqual(12, await Count(checks.With("@IncludeOK", true)));
+        Assert.AreEqual(6, await Count(checks.With("@IncludeOK", true).With("@Context", "Orders")));
         Assert.AreEqual(1, await Count(checks with { Filters = new Dictionary<int, string> { [0] = "InstanceDisplayName = 'SQL3'" } }));
         Assert.AreEqual(4, ReportParameters.Parse(new Param { ParamName = "@N", ParamType = "INT" }, " 4 "));
         Assert.Throws<ReportException>(() => ReportParameters.Parse(new Param { ParamName = "@N", ParamType = "INT" }, "four"));

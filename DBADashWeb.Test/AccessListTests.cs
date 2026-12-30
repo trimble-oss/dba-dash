@@ -124,6 +124,18 @@ public class AccessListTests
     }
 
     [TestMethod]
+    public async Task UsersForMessages_AreNotLevels()
+    {
+        var data = await Admin(InGroups("admins")).LoadAsync();
+        Assert.IsFalse(data.Levels.Any(l => InstanceAction.IsActionUser(l.DatabaseUser)));
+        CollectionAssert.AreEquivalent(new[] { InstanceAction.MessagingUser, "WebJobs", "WebKillSession", "WebPlanForcing" }, data.ActionUsers.ToList());
+
+        var profile = Profile("Mine", "web");
+        profile.DatabaseUser = InstanceAction.MessagingUser;
+        await Assert.ThrowsAsync<AccessChangeException>(() => Admin(InGroups("admins")).SaveAsync([profile], "Added", 1));
+    }
+
+    [TestMethod]
     public async Task CheckingAPerson_SaysWhy()
     {
         var other = Profile("App", "dba");

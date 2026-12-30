@@ -34,7 +34,8 @@ public sealed class PlanView : IGraph, IDisposable
     private readonly PlanViewController controller;
     private readonly PlanIndexAdvice advice;
 
-    public PlanView(PlanStatement statement, PlanNodeWidth width = PlanNodeWidth.Normal, PlanColumnSpacing spacing = PlanColumnSpacing.Normal)
+    /// <param name="withDefinitions">Whether the definitions of its tables can be opened</param>
+    public PlanView(PlanStatement statement, PlanNodeWidth width = PlanNodeWidth.Normal, PlanColumnSpacing spacing = PlanColumnSpacing.Normal, bool withDefinitions = false)
     {
         Statement = statement;
         options.SetNodeWidth(width);
@@ -43,7 +44,7 @@ public sealed class PlanView : IGraph, IDisposable
         advice = PlanIndexAdvice.For(statement, _ => null); // The tables' definitions would have to come from the instance
         Summary = PlanGrids.Summarise(statement, statement.Operators.Count());
         Metrics = Enum.GetValues<PlanHeatMetric>().Where(controller.Layout.Metrics.Supports).ToList();
-        Lists = [.. new[] { Operators(), Insights(), MissingIndexes(), Tables(), Expressions(), Parameters(), Waits() }.Where(l => l.Count > 0)];
+        Lists = [.. new[] { Operators(), Insights(), MissingIndexes(), Tables(withDefinitions), Expressions(), Parameters(), Waits() }.Where(l => l.Count > 0)];
         Place();
     }
 
@@ -229,6 +230,9 @@ public sealed class PlanView : IGraph, IDisposable
     /// <summary>In a list: the row's place in the plan's own list</summary>
     public const string IndexColumn = "RowIndex";
 
+    /// <summary>In the list of tables: opens the table's definition</summary>
+    public const string DefinitionColumn = "Definition";
+
     private static readonly PlanGridColumn Node = new(NodeColumn, "Node", typeof(int));
     private static readonly PlanGridColumn Index = new(IndexColumn, "Index", typeof(int));
 
@@ -299,28 +303,31 @@ public sealed class PlanView : IGraph, IDisposable
         return new PlanList(MissingIndexesTab, table.Rows.Count, ViewerGrid.Create(table, columns.Where(c => c != Index), ["Script"]), Script: PlanScripts.MissingIndexes(Statement, advice));
     }
 
-    private PlanList Tables()
+    private PlanList Tables(bool withDefinitions)
     {
         PlanGridColumn[] columns =
         [
-            new("Table", "Table", typeof(string)), new("Database", "Database", typeof(string)), new("Indexes", "Indexes Used", typeof(string)),
+            new("Table", "Table", typeof(string)), new(DefinitionColumn, "Definition", typeof(string)), new("Database", "Database", typeof(string)), new("Indexes", "Indexes Used", typeof(string)),
             new("EstimatedRows", "Est. Rows", typeof(double), "N0", "The rows the optimizer believed the table had when it compiled the plan - in an estimated plan too.  As at compile time, so it can be out of date."),
             new("Seeks", "Seeks", typeof(int), "N0", "Index seeks - lookups not included."), new("Scans", "Scans", typeof(int), "N0", "Scans of the table or one of its indexes."),
             new("Lookups", "Lookups", typeof(int), "N0", "Key and RID lookups - columns the index read didn't cover."), new("Writes", "Writes", typeof(int), "N0", "Operators that insert, update, delete or merge rows."),
             new("Cost", "Cost %", typeof(double), "0.0", "The table's share of the plan's estimated cost - its operators' own cost, not their subtrees."),
             new("Executions", "Executions", typeof(long), "N0", "How many times the table's operators ran, added up."), new("RowsRead", "Rows Read", typeof(long), "N0", "Rows its seeks, scans and lookups read, before a residual predicate threw any away."),
-            new("LogicalReads", "Logical Reads", typeof(long), "N0", "Pages read, as STATISTICS IO reports them."), new("MissingIndexes", "Missing Indexes", typeof(int), "N0", "Indexes the optimizer suggested for the table."), new("Operators", "Operators", typeof(int), "N0"), Node
+            new("LogicalReads", "Logical Reads", typeof(long), "N0", "Pages read, as STATISTICS IO reports them."), new("MissingIndexes", "Missing Indexes", typeof(int), "N0", "Indexes the optimizer suggested for the table."), new("Operators", "Operators", typeof(int), "N0"), Node, Index
         ];
         var table = ViewerGrid.Table(columns);
         var tables = PlanTables.In(Statement);
-        foreach (var t in tables)
+        foreach (var (index, t) in tables.Index())
         {
-            table.Rows.Add(t.SchemaQualifiedName, t.Database, string.Join(", ", t.Indexes), t.EstimatedRows, t.Seeks, t.Scans, t.Lookups, t.Writes, t.CostPercent * 100, t.Executions, t.RowsRead, t.LogicalReads,
-                t.MissingIndexes.Count == 0 ? null : t.MissingIndexes.Count, t.Operators.Count, t.Operators.Count == 0 ? null : t.Operators[0].NodeId);
+            table.Rows.Add(t.SchemaQualifiedName, HasDefinition(t) ? "View" : null, t.Database, string.Join(", ", t.Indexes), t.EstimatedRows, t.Seeks, t.Scans, t.Lookups, t.Writes, t.CostPercent * 100, t.Executions, t.RowsRead, t.LogicalReads,
+                t.MissingIndexes.Count == 0 ? null : t.MissingIndexes.Count, t.Operators.Count, t.Operators.Count == 0 ? null : t.Operators[0].NodeId, index);
         }
         var hasRuntime = tables.Any(t => t.HasRuntime);
-        var grid = ViewerGrid.Create(table, columns.Where(c => c != Node && (hasRuntime || c.Name is not ("Executions" or "RowsRead" or "LogicalReads"))), ["Table"], ["Cost", "LogicalReads"]);
-        return new PlanList(TablesTab, table.Rows.Count, grid, Note: "The Windows app can also show the definitions of the tables, which it gets from the instance.");
+        var grid = ViewerGrid.Create(table, columns.Where(c => c != Node && c != Index && (withDefinitions || c.Name != DefinitionColumn) && (hasRuntime || c.Name is not ("Executions" or "RowsRead" or "LogicalReads"))), ["Table", DefinitionColumn], ["Cost", "LogicalReads"]);
+        return new PlanList(TablesTab, table.Rows.Count, grid);
+
+        // Temporary tables and table variables are gone when the query is
+        static bool HasDefinition(PlanTable table) => table is { Database.Length: > 0, Schema.Length: > 0 } && table.Name is { Length: > 0 } name && name[0] is not ('#' or '@');
     }
 
     private PlanList Expressions()

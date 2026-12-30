@@ -10,14 +10,23 @@ namespace DBADashWeb.Reports;
 
 /// <param name="Links">The columns that can be followed, and where to</param>
 /// <param name="Actions">The columns that are only links, with nothing from the procedure in them</param>
-public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<DataRow> Rows, IReadOnlyDictionary<string, LinkColumnInfo> Links, IReadOnlyDictionary<string, string> Descriptions, IReadOnlySet<string> Actions);
+public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<DataRow> Rows, IReadOnlyDictionary<string, LinkColumnInfo> Links, IReadOnlyDictionary<string, string> Descriptions, IReadOnlySet<string> Actions)
+{
+    /// <summary>What a cell says</summary>
+    public string Text(ReportColumn column, DataRow row)
+    {
+        var name = column.Column.ColumnName;
+        if (!Actions.Contains(name)) return column.GetText(row);
+        return row[column.Column] is DBNull ? string.Empty : (Links.GetValueOrDefault(name) as InstanceActionLink)?.LinkText(row) ?? column.Header;
+    }
+}
 
 /// <param name="Note">Something about how it is shown: charts that aren't on the web, or that it isn't for the instances selected</param>
 public sealed record ReportRun(ReportRequest Request, ReportScope Scope, ReportLayout Layout, IReadOnlyList<RunResult> Results, IReadOnlyList<ReportChart> Charts,
     IReadOnlyList<string> Messages, IReadOnlyList<PerformanceInsightItem> Insights, string? Note);
 
 /// <summary>Runs reports as the person looking at them.</summary>
-public sealed class ReportRunner(Repository repository, ReportCatalogue catalogue, ILogger<ReportRunner> logger)
+public sealed class ReportRunner(Repository repository, ReportCatalogue catalogue, InstanceMessenger messenger, ILogger<ReportRunner> logger)
 {
     /// <summary>The most rows of each result to read.  More than anyone would look through, and few enough to hold for everyone using the app.</summary>
     public const int MaxRows = 10_000;
@@ -36,6 +45,13 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
         var layout = ReportLayouts.GetLayout(report);
 
         Task<DataTable> Run(string procedure, IReadOnlyList<SqlParameter> values) => repository.QueryAsync(procedure, values, token);
+        if (report is WebReport { Read: { } read })
+        {
+            if (request.IsWaiting) return new ReportRun(request, scope, layout, [], [], [], [], "This is read from the instance, which can take a while on a busy one.  Choose what you want to see, and then Run.");
+            if (scope.InstanceID == null) throw new ReportException("This is for one instance.");
+            var table = await read(messenger, request, scope, token);
+            return new ReportRun(request, scope, layout, [await Task.Run(() => Prepare(request, scope, layout, table, 0, null), token)], [], [], [], null);
+        }
         var behaviour = (report as WebReport)?.Behaviour;
         if (behaviour != null && shown?.Scope == scope && behaviour.HasSameRows(request, shown.Request))
         {
@@ -122,7 +138,9 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
         resultLayout.Columns ??= [];
         var links = (definition?.Columns ?? []).Where(c => c.Value.Link != null && (request.Report as WebReport)?.Behaviour?.HasLink(request, c.Key) != false && ReportLinks.CanOpen(c.Value.Link, table, catalogue)).ToDictionary(c => c.Key, c => c.Value.Link);
 
+        var actionLinks = links.Where(l => l.Value is InstanceActionLink).ToDictionary(l => l.Key, l => RowsFor((InstanceActionLink)l.Value, table, scope));
         ReportResult.ConvertDates(table, resultLayout, scope.Zone);
+        foreach (var (name, _) in actionLinks.Where(l => l.Value.Count == 0)) links.Remove(name);
         (request.Report as WebReport)?.Describe(table, resultLayout, links, scope);
 
         // Links that the procedure doesn't return a column for
@@ -136,6 +154,10 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
             }
             table.Columns.Add(new DataColumn(name, typeof(string)) { DefaultValue = name });
             actions.Add(name);
+            if (actionLinks.TryGetValue(name, out var rowsFor))
+            {
+                foreach (var row in table.Rows.Cast<DataRow>().Where(r => !rowsFor.Contains(r))) row[name] = DBNull.Value;
+            }
             if (definition.Columns[name].Link is not RunningQueryPlanLink) continue;
             foreach (DataRow row in table.Rows)
             {
@@ -151,6 +173,15 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
         IReadOnlyList<DataRow> rows = request.Filters?.GetValueOrDefault(index) is { Length: > 0 } filter ? table.Select(filter) : [.. table.Rows.Cast<DataRow>()];
         var descriptions = (definition?.Columns ?? []).Where(c => !string.IsNullOrEmpty(c.Value.Description)).ToDictionary(c => c.Key, c => c.Value.Description);
         return new RunResult(index, result, rows, links, descriptions, actions);
+    }
+
+    /// <summary>The rows that something can be done on the instance of</summary>
+    private static HashSet<DataRow> RowsFor(InstanceActionLink link, DataTable table, ReportScope scope)
+    {
+        var instances = scope.Node.Root.Instances.ToDictionary(i => i.InstanceID);
+        // What is read from an instance doesn't say which
+        var hasInstance = table.Columns.Contains("InstanceID");
+        return table.Rows.Cast<DataRow>().Where(r => (hasInstance ? r["InstanceID"] as int? : scope.InstanceID) is { } id && instances.TryGetValue(id, out var instance) && link.IsFor(r, instance)).ToHashSet();
     }
 
     private static bool IsInsights(DataTable table) => table.Columns.Count == 2 && table.Columns.Contains(InsightSeverity) && table.Columns.Contains(Insight);

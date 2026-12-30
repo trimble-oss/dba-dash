@@ -34,6 +34,8 @@ public static class TabReports
             "Waits" => [Waits, WaitsSummary],
             "Latches" => [LatchStatsReport.Instance],
             "Spinlocks" => [SpinlockStatsReport.Instance],
+            QueryStoreReports.TopQueriesTab => [QueryStoreReports.TopQueries],
+            QueryStoreReports.ForcedPlansTab => [QueryStoreReports.ForcedPlans],
             "Memory" => [MemoryClerks, MemoryUsage, MemoryConfiguration],
             "Resource Governor" => isConfiguration ? [ResourceGovernor] : [WorkloadGroups, ResourcePools],
             "Azure DB" => [AzureDatabase],
@@ -75,9 +77,9 @@ public static class TabReports
             "Drives" => [DrivesReport.Instance],
             "Table Size" => [TableSizeReport.Instance],
             "Drive Performance" => [DrivePerformance],
-            "Job Status" => [AgentJobsReport.Instance],
+            "Job Status" => [WithLink(AgentJobsReport.Instance, "Start", "History", new RunJobLink("name", start: true))],
             "Job Stats" => node.Kind == NodeKind.ElasticJobs ? [ElasticJobStats] : [JobStats],
-            "Running Jobs" => [RunningJobsReport.Instance],
+            "Running Jobs" => [WithLink(RunningJobsReport.Instance, "Stop", "job_name", new RunJobLink("job_name", start: false))],
             "Elastic Jobs" => [ElasticJobsReport.Instance],
             _ => []
         };
@@ -109,7 +111,7 @@ public static class TabReports
     private const string InstancesAndDates = InstancesCsv + ",@FromDate DATETIME2,@ToDate DATETIME2";
 
     /// <summary>The columns named come first, in the order given</summary>
-    private static Dictionary<int, CustomReportResult> Results(string name, params (string Column, ColumnMetadata Metadata)[] columns)
+    internal static Dictionary<int, CustomReportResult> Results(string name, params (string Column, ColumnMetadata Metadata)[] columns)
     {
         for (var i = 0; i < columns.Length; i++)
         {
@@ -118,7 +120,7 @@ public static class TabReports
         return new Dictionary<int, CustomReportResult> { [0] = new() { ResultName = name, Columns = columns.ToDictionary(c => c.Column, c => c.Metadata) } };
     }
 
-    private static Params Parameters(string list) => new()
+    internal static Params Parameters(string list) => new()
     {
         ParamList = list.Split(',').Select(p => p.Split(' ')).Select(p => new Param { ParamName = p[0], ParamType = p[1] }).ToList()
     };
@@ -128,15 +130,32 @@ public static class TabReports
         ReportName = name, SchemaName = "dbo", ProcedureName = procedure, QualifiedProcedureName = "dbo." + procedure, Params = Parameters(parameters), CustomReportResults = Results(name, columns)
     };
 
+    /// <summary>One of the Windows app's reports with a link that only the web app has</summary>
+    /// <param name="after">The column to have it after</param>
+    private static SystemReport WithLink(SystemReport report, string name, string after, LinkColumnInfo link)
+    {
+        var result = report.CustomReportResults[0];
+        result.Columns = result.Columns.SelectMany(c => c.Key == after ? new[] { c, new(name, new ColumnMetadata { Alias = name, Link = link }) } : [c]).ToDictionary(c => c.Key, c => c.Value);
+        result.SetDisplayIndexBasedOnColumnOrder();
+        return report;
+    }
+
+    /// <summary>With the collection that its data comes from, to be able to run it</summary>
+    private static WebReport Collecting(string collection, WebReport report)
+    {
+        report.TriggerCollectionTypes = [collection];
+        return report;
+    }
+
     private static WebReport With(ReportBehaviour behaviour, WebReport report)
     {
         report.Behaviour = behaviour;
         return report;
     }
 
-    private static (string, ColumnMetadata) Column(string name, string? alias = null, LinkColumnInfo? link = null, string? format = null) => (name, new ColumnMetadata { Alias = alias, Link = link, FormatString = format });
+    internal static (string, ColumnMetadata) Column(string name, string? alias = null, LinkColumnInfo? link = null, string? format = null) => (name, new ColumnMetadata { Alias = alias, Link = link, FormatString = format });
 
-    private static (string, ColumnMetadata) Hidden(string name) => (name, new ColumnMetadata { Visible = false });
+    internal static (string, ColumnMetadata) Hidden(string name) => (name, new ColumnMetadata { Visible = false });
 
     /// <summary>A column that opens another tab for the row's instance</summary>
     private static (string, ColumnMetadata) TabLink(string column, string alias, string tab) => Column(column, alias, new InstanceLink { Tab = tab });
@@ -217,19 +236,19 @@ public static class TabReports
 
     private static readonly WebReport RunningQueriesNow = Report("Running Queries", "RunningQueriesServerSummary_Get", InstancesCsv, [Column("InstanceDisplayName", "Instance", new InstanceLink()), Column("SnapshotDateUTC", "Snapshot Date", SnapshotLink), .. RunningQueryCounts.Select(Copy)]);
 
-    private static readonly WebReport RunningQueriesHistory = WithPointLink(SnapshotLink, WithCharts(Report("Running Queries", "RunningQueriesSummary_Get", InstanceAndDates,
+    private static readonly WebReport RunningQueriesHistory = Collecting("RunningQueries", WithPointLink(SnapshotLink, WithCharts(Report("Running Queries", "RunningQueriesSummary_Get", InstanceAndDates,
         [Column("SnapshotDateUTC", "Snapshot Date", SnapshotLink), .. RunningQueryCounts.Select(Copy), Hidden("InstanceDisplayName")]), null,
-        Chart("Running queries", "SnapshotDateUTC", ["RunningQueries", "BlockedQueries"])));
+        Chart("Running queries", "SnapshotDateUTC", ["RunningQueries", "BlockedQueries"]))));
 
-    private static readonly WebReport RunningQueriesSnapshot = With(new RunningQueriesBehaviour(), Report("Running Queries Snapshot", "RunningQueries_Get", "@InstanceID INT,@SnapshotDate DATETIME2,@SnapshotDateFrom DATETIME2,@SnapshotDateTo DATETIME2,@SessionID INT",
-        Column("session_id", "Session ID", new RunningQueriesSessionDetailLinkColumnInfo { SnapshotDateColumn = "SnapshotDateUTC" }, "0"), Column("Duration"), Column("status"), Column("text", "Text", Text("text")), Column("batch_text", "Batch Text", Text("batch_text")), Column("Plan", link: new RunningQueryPlanLink()), Column("object_name", "Object"), Column("command"), Column("wait_type"), Column("wait_time", "Wait Time (ms)"), Column("wait_resource"),
+    private static readonly WebReport RunningQueriesSnapshot = Collecting("RunningQueries", With(new RunningQueriesBehaviour(), Report("Running Queries Snapshot", "RunningQueries_Get", "@InstanceID INT,@SnapshotDate DATETIME2,@SnapshotDateFrom DATETIME2,@SnapshotDateTo DATETIME2,@SessionID INT",
+        Column("session_id", "Session ID", new RunningQueriesSessionDetailLinkColumnInfo { SnapshotDateColumn = "SnapshotDateUTC" }, "0"), Column("Duration"), Column("status"), Column("text", "Text", Text("text")), Column("batch_text", "Batch Text", Text("batch_text")), Column("Plan", link: new RunningQueryPlanLink()), Column("Live Plan", link: new LivePlanLink()), Column("Kill", link: new KillSessionLink()), Column("object_name", "Object"), Column("command"), Column("wait_type"), Column("wait_time", "Wait Time (ms)"), Column("wait_resource"),
         Column("blocking_session_id", "Blocking Session ID", format: "0"), Column("BlockingHierarchy"), Column("BlockCountRecursive", "Blocked Sessions"), Column("BlockWaitTimeRecursive", "Blocked Wait Time"), Column("IsRootBlocker"), Column("cpu_time", "CPU Time (ms)"), Column("logical_reads"), Column("reads"), Column("writes"),
         Column("granted_query_memory_kb", "Memory Grant (KB)"), Column("percent_complete", "% Complete"), Column("open_transaction_count", "Open Transactions"), Column("transaction_duration"), Column("transaction_isolation_level", "Isolation Level"), Column("tempdb_current_mb", "TempDB (MB)"), Column("dop", "DOP"),
         Column("login_name", "Login"), Column("host_name", "Host"), Column("database_name", "Database"), Column("program_name", "Program"), Column("job_name", "Job"), Column("start_time_utc", "Started"), Column("last_request_start_time_utc", "Last Request Started"), Column("sleeping_session_idle_time", "Idle Time"),
         Column("workload_group"), Column("resource_pool"), Column("query_hash"), Column("query_plan_hash"), Column("SnapshotDateUTC", "Snapshot Date"),
         Hidden("SchemaName"), Hidden("ObjectName"), Hidden("BlockWaitTimeRecursiveMs"), Hidden("BlockCount"), Hidden("BlockWaitTimeMs"), Hidden("BlockWaitTime"), Hidden("database_names"), Hidden("client_interface_name"), Hidden("last_request_end_time_utc"), Hidden("last_request_duration"),
         Hidden("sleeping_session_idle_time_sec"), Hidden("sql_handle"), Hidden("plan_handle"), Hidden("Duration (ms)"), Hidden("wait_resource_type"), Hidden("wait_hobt"), Hidden("wait_hash"), Hidden("wait_slot"), Hidden("wait_is_compile"), Hidden("page_type"), Hidden("wait_db"), Hidden("wait_object"), Hidden("wait_file"),
-        Hidden("login_time_utc"), Hidden("has_plan"), Hidden("has_live_profile"), Hidden("statement_start_offset"), Hidden("statement_end_offset"), Hidden("transaction_duration_ms"), Hidden("is_implicit_transaction"), Hidden("is_query_store_on"), Hidden("tempdb_allocations_mb"), Hidden("total_elapsed_time"), Hidden("TaskWaits"), Hidden("cursor_text"), Hidden("TopSessionWaits")));
+        Hidden("login_time_utc"), Hidden("has_plan"), Hidden("has_live_profile"), Hidden("statement_start_offset"), Hidden("statement_end_offset"), Hidden("transaction_duration_ms"), Hidden("is_implicit_transaction"), Hidden("is_query_store_on"), Hidden("tempdb_allocations_mb"), Hidden("total_elapsed_time"), Hidden("TaskWaits"), Hidden("cursor_text"), Hidden("TopSessionWaits"))));
 
     private static readonly WebReport Waits = WithCharts(Report("Waits", "Waits_Get", InstanceAndDates), DateGrouping, StackedChart("Waits (ms/sec)", "Time", "WaitTimeMsPerSec", "WaitType", "ms/sec"));
 
@@ -315,10 +334,10 @@ public static class TabReports
     private static readonly WebReport Drivers = Report("Drivers", "Drivers_Get", InstancesCsv + ",@DriverSearch NVARCHAR,@Provider NVARCHAR", Column("InstanceDisplayName", "Instance"), Column("DeviceName", "Device"), Column("DriverProviderName", "Provider"), Column("DriverVersion", "Version"));
     private static readonly WebReport Tags = Report("Tags", "TagReport_Get", "@InstanceIDs IDS,@ShowHidden BIT");
 
-    private static readonly WebReport CollectionDates = WithStatusFilter(Report("Collection Dates", "CollectionDates_Get", InstancesCsv + StatusFilter, Column("InstanceDisplayName", "Instance"), Column("Reference", "Collection"), Column("Status"), Column("HumanSnapshotAge", "Snapshot Age"), Column("SnapshotDate"),
+    private static readonly WebReport CollectionDates = WithStatusFilter(Report("Collection Dates", "CollectionDates_Get", InstancesCsv + StatusFilter, Column("InstanceDisplayName", "Instance"), Column("Reference", "Collection"), Column("Status"), Column("Collect", link: new CollectLink()), Column("HumanSnapshotAge", "Snapshot Age"), Column("SnapshotDate"),
         Column("WarningThreshold", "Warning (mins)"), Column("CriticalThreshold", "Critical (mins)"), Column("ConfiguredLevel"), Column("Schedule"), Hidden("SnapshotAge"), Hidden("HeartbeatAge"), Hidden("MessagingEnabled"), Hidden("ScheduleChangesEnabled"), Hidden("IsScheduleThreshold")));
 
-    private static readonly WebReport CustomChecks = WithStatusFilter(Report("Custom Checks", "CustomCheck_Get", InstancesCsv + StatusFilter + ",@Context NVARCHAR,@Test NVARCHAR", Column("InstanceDisplayName", "Instance"), Column("Test"), Column("Context"), Column("Status"), Column("Info")));
+    private static readonly WebReport CustomChecks = Collecting("CustomChecks", WithStatusFilter(Report("Custom Checks", "CustomCheck_Get", InstancesCsv + StatusFilter + ",@Context NVARCHAR,@Test NVARCHAR", Column("InstanceDisplayName", "Instance"), Column("Test"), Column("Context"), Column("Status"), Column("Info"))));
 
     private static readonly WebReport Mirroring = Report("Mirroring", "DatabaseMirroring_Get", InstancesCsv, Column("Instance"), Column("DB", "Database"), Hidden("mirroring_state"), Hidden("partner_mirroring_state"), Hidden("mirroring_witness_state"), Hidden("SnapshotAge"));
     private static readonly WebReport MirroringSummary = Report("Mirroring", "DatabaseMirroringSummary_Get", InstancesCsv, Column("Instance"), Column("MirroringStatus", "Status"), Hidden("SnapshotAge"));

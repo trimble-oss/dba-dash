@@ -5,16 +5,16 @@ A web version of DBA Dash with the same tree, tabs and date range as the Windows
 The tabs show the same data as the Windows app, with its status colors, links and drill-down. The Reports folders have the system reports and your custom reports, with their parameters and Excel export. These still need the Windows app:
 
 - On the job Timeline: plan mode, for trying out schedules, and setting the busy hours.
-- In query plans and deadlock graphs: AI analysis, live plans, comparing plans, and the definitions of a plan's tables.
+- In query plans and deadlock graphs: AI analysis and comparing plans.
 - On Object Execution: Query Store, and a baseline from another server or for dates that you choose.
 - On Performance: a baseline from another server or for dates that you choose, and the charts' other measures.
-- Anything that makes a change or contacts an instance: acknowledging, thresholds, notes, triggering collections.
+- Changes, such as acknowledging, thresholds and notes. Starting and stopping jobs, killing sessions and forcing plans can be [turned on](#make-changes-on-instances).
 
-Query plans and deadlock graphs open from Running Queries, Query Stats, the Deadlocks reports and custom reports. They are drawn as in the Windows app. A plan has to have been collected: the web app can't fetch one from the instance, as the Windows app can.
+Query plans and deadlock graphs open from Running Queries, Query Stats, the Deadlocks reports and custom reports. They are drawn as in the Windows app. A plan has to have been collected, unless you let people [read from the instances](#read-from-instances-and-collect-now).
 
 The Timeline tab shows when SQL Server Agent jobs or elastic jobs ran, as in the Windows app. Drag to move through time, and hold Ctrl and turn the mouse wheel to zoom. Double-click a run for its steps and messages. On a slow connection to the web app, dragging can lag: the timeline is drawn on the server.
 
-Insights are shown above the charts on Performance, and above the queries in a Running Queries snapshot, as in the Windows app. Their links open the tab, session or time they are about, or filter the snapshot. Click a Session ID in a snapshot for insights on that session. Click the Insights heading to hide them: your browser remembers that for each report.
+Insights are shown above the charts on Performance, and above the queries in a Running Queries snapshot, as in the Windows app. Their links open the tab, session or time they are about, or filter the snapshot. Click a Session ID in a snapshot for insights on that session. **Previous**, **Next** and **Get latest** move between snapshots. **Collect now** takes a new one and shows it. Click the Insights heading to hide them: your browser remembers that for each report.
 
 The dashed lines on the CPU, Waits, IO and Blocking charts of Performance are the baseline: the median of the same hours in the previous 4 weeks. They need at least 2 weeks of data, and aren't there for a range of more than a week. Clear Baseline to hide them. The line on IO is MB/sec for the instance, so a database doesn't have it.
 
@@ -28,7 +28,54 @@ The browser's back button, or the one on the mouse, goes back over what you open
 
 A report shows at most 10,000 rows of each result, and says so when there are more.
 
-It only reads the repository. It never connects to the monitored instances, and can't send them messages.
+## Read from instances and collect now
+
+The web app reads the repository, and never connects to the monitored instances. If you allow it, it can also ask the DBA Dash service to do these, for the people you choose:
+
+- **Collect now** runs a collection without waiting for its schedule: from the button on a report, or for any collection on Collection Dates. If the collection is turned off for the instance, it asks before it runs it. A panel in the corner of the page shows how it is going and when it is done, and the report is loaded again.
+- **Read from the instances** adds live query plans to Running Queries, the Top Queries and Forced Plans tabs for Query Store, and the current definitions of the tables in a query plan. Without it, the definitions are from the schema snapshots, if you collect them.
+
+Nothing here changes an instance, but it is work for it. Each person can have three requests waiting at a time, and most collections can't be run on an instance again within 30 seconds. Top Queries waits for you to choose Run.
+
+These need:
+
+1. Messaging enabled in the service, as for the Windows app.
+2. Permission for the web app to send the messages, from someone who looks after the repository. Until then, nobody is offered them:
+
+    ```sql
+    GRANT IMPERSONATE ON USER::WebMessaging TO WebApp;
+    ```
+
+    `WebMessaging` is a user without a login that can only send these messages. To turn them all off again, use `REVOKE` instead, with `FROM`. It applies within a minute.
+3. The action chosen in someone's access profile. It is for that profile's instances only. Administrators have them all.
+
+The web app's log has who asked for what, on which instance.
+
+## Make changes on instances
+
+These are separate from the ones above, and each is chosen on its own in an access profile:
+
+- **Start and stop jobs** adds Start to Job Status, with a choice of the step to start from, and Stop to Running Jobs. They are for SQL Server Agent jobs, not elastic jobs. The web app says that a job was started, not how it went: use Collect now on Running Jobs or Job Status for that.
+- **Kill sessions** adds Kill to a Running Queries snapshot that is less than 5 minutes old. The DBA Dash service checks that the session is still running the same request before it kills it, as for the Windows app.
+- **Force query plans** adds Force and Unforce to the Query Store tabs: on Top Queries grouped by plan, and on Forced Plans. It needs **Read from the instances** too, to see them.
+
+Each one asks first, with the name of the instance and what will be changed. Their access is checked again when they confirm. The change is logged in the repository with their name before it is sent, and isn't made if it can't be logged. How it went is shown in the corner of the page, and added to the log. The Killed Sessions report has the sessions, and User Actions has the jobs. Forced plans are in the same log as the Windows app's.
+
+If the service doesn't reply, the web app says that the change might have been made, and logs it as unknown. Check before you try again.
+
+These need:
+
+1. The service to allow it, in the service configuration tool, as for the Windows app: the jobs that can be run, killing sessions and forcing plans.
+2. Permission for the web app, from someone who looks after the repository. Run only the ones you want:
+
+    ```sql
+    GRANT IMPERSONATE ON USER::WebJobs TO WebApp;
+    GRANT IMPERSONATE ON USER::WebKillSession TO WebApp;
+    GRANT IMPERSONATE ON USER::WebPlanForcing TO WebApp;
+    ```
+
+    To turn one off again, use `REVOKE` instead, with `FROM`. It applies within a minute.
+3. The action chosen in someone's access profile. It is for that profile's instances only. Administrators have them all, so a grant gives it to them straight away.
 
 ## How access works
 
@@ -39,6 +86,7 @@ Three things decide what someone can do:
 | Who they are | Windows, or your identity provider through OpenID Connect (Microsoft Entra ID, Okta, Keycloak...) | The web app never sees or stores a password |
 | What they can do | The permission level in their access profile, which is a database user in the repository | SQL Server applies it: each query runs as that user |
 | Which instances they see | The instances or tags in their access profile | The web app applies it, to every query |
+| What they can do on the instances | The actions in their access profiles, for the instances of each | The web app applies it, to every request |
 
 Someone who signs in but matches no access profile has no access.
 
@@ -58,7 +106,7 @@ Run setup again to change these. It starts from the settings there are, and does
 
 Setup is a program of its own that ends when you close it. Its pages are only available on the server, to the browser that opened the address it gives, which works once.
 
-If you build DBA Dash yourself, set up the service from the folder that `Scripts\Publish-Web.ps1` makes, not from `bin`. A build has only some of the files, and the service can't read the rest, so setup won't install it from there.
+If you build DBA Dash yourself, set up the service from the folder that `Scripts\Publish-Web.ps1` makes, not from `bin`. A build has only some of the files, and the service can't read the rest, so setup won't install it from there. Later, `.\Scripts\Publish-Web.ps1 -Install` builds it again and upgrades the service on your computer to it. Your settings are kept.
 
 ### Upgrade
 
@@ -170,9 +218,12 @@ On the Access page, add a profile and choose:
 
 - **Who it is for.** Windows groups and users are looked up as you add them, and still match if they are renamed. With OpenID Connect, enter a group as its value in the group claims.
 - **What they can do.** The levels are Read only, Read only with custom reports, and Read only with custom and security reports.
+- **What they can do on the instances.** Nothing, unless you choose something: see [Read from instances and collect now](#read-from-instances-and-collect-now).
 - **Which instances they see.** All instances includes ones added later. Otherwise choose tags, instances or both, and the page says which instances match. In a set of tags, tags with different names must all match and tags with the same name are alternatives, as for alert rules. An Azure SQL server's name covers all of its databases.
 
-If someone matches more than one profile, the first decides what they can do. Other matching profiles with the same level add their instances. Ones with another level are ignored, so put the profile with the most access first.
+If someone matches more than one profile, the first decides what they can do. Other matching profiles with the same level add their instances. Ones with another level don't, so put the profile with the most access first.
+
+What someone can do on instances comes from every profile that matches, whatever its level, for that profile's instances that they can see. So one profile can show someone every instance, and another let them collect from the test servers.
 
 **If you restrict by tag, anyone who can edit tags in the Windows app can change what those people see.** List the instances if that matters.
 

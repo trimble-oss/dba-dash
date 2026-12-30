@@ -16,10 +16,19 @@ namespace DBADashWeb.Security;
 /// <param name="IsAdministrator">Whether they look after access</param>
 public sealed record UserAccess(string UserName, string RepositoryUserName, string DatabaseUser, IReadOnlyList<AccessProfile> Profiles, DateTimeOffset ExpiresUtc, bool IsAdministrator = false)
 {
+    /// <summary>
+    /// The profiles that let them do something on their instances.  All of the ones they match, as one with another permission level can still
+    /// say what they do on its instances: <see cref="Profiles"/> only has to leave it out of what they see.
+    /// </summary>
+    public IReadOnlyList<AccessProfile> ActionProfiles { get; init; } = [];
+
+    /// <summary>Whether they can do it on any instance</summary>
+    public bool Has(InstanceAction action) => ActionProfiles.Any(p => p.Actions.Contains(action.Id));
+
     public bool AllInstances => Profiles.Any(p => p.AllInstances);
 
     /// <summary>The same for people with the same access, so what they can see is only looked up once</summary>
-    public string ScopeKey => DatabaseUser + "\n" + JsonSerializer.Serialize(Profiles.Select(p => new { p.Instances, p.TagScopes }));
+    public static string ScopeKey(string databaseUser, IEnumerable<AccessProfile> profiles) => databaseUser + "\n" + JsonSerializer.Serialize(profiles.Select(p => new { p.Instances, p.TagScopes }));
 }
 
 /// <summary>
@@ -49,7 +58,8 @@ public sealed class AccessIdentity(string name, UserAccess? access, Person? pers
 ///
 /// <para>Administrators come first, whatever the profiles say.  For anyone else, the first profile that matches says which database user is
 /// used.  Other matching profiles with the same database user add their instances to it.  One with a different database user doesn't: its
-/// instances would be opened up to permissions that weren't given for them.</para>
+/// instances would be opened up to permissions that weren't given for them.  What can be done on instances comes from every matching profile,
+/// for the instances of that profile that they see.</para>
 /// </summary>
 public sealed class AccessResolver(AccessList list, IOptions<AccessOptions> options, IOptions<SignInOptions> signIn, TimeProvider time, ILogger<AccessResolver> logger) : IClaimsTransformation
 {
@@ -89,7 +99,9 @@ public sealed class AccessResolver(AccessList list, IOptions<AccessOptions> opti
         if (person.Name.Length > 128) return null;
         if (Administrators().Any(person.Is))
         {
-            return Access(person, options.Value.Administrators.DatabaseUser, [new AccessProfile { Name = "Administrators", DatabaseUser = options.Value.Administrators.DatabaseUser, AllInstances = true }], true);
+            // They could give themselves any of the actions, so they have them
+            List<AccessProfile> all = [new() { Name = "Administrators", DatabaseUser = options.Value.Administrators.DatabaseUser, AllInstances = true, Actions = [.. InstanceAction.All.Select(a => a.Id)] }];
+            return Access(person, options.Value.Administrators.DatabaseUser, all, all, true);
         }
         return Match(person, (await list.GetAsync()).Profiles);
     }
@@ -98,11 +110,14 @@ public sealed class AccessResolver(AccessList list, IOptions<AccessOptions> opti
     public UserAccess? Match(Person person, IReadOnlyList<AccessProfile> profiles)
     {
         var matches = profiles.Where(p => p.Members.Any(person.Is)).ToList();
-        return matches.Count == 0 ? null : Access(person, matches[0].DatabaseUser, matches.Where(p => string.Equals(p.DatabaseUser, matches[0].DatabaseUser, StringComparison.Ordinal)).ToList(), false);
+        return matches.Count == 0 ? null : Access(person, matches[0].DatabaseUser, matches.Where(p => string.Equals(p.DatabaseUser, matches[0].DatabaseUser, StringComparison.Ordinal)).ToList(), matches, false);
     }
 
-    private UserAccess Access(Person person, string databaseUser, IReadOnlyList<AccessProfile> profiles, bool isAdministrator) =>
-        new(person.Name, signIn.Value.IsWindows ? ShortName(person.Name) : person.Name, databaseUser, profiles, person.SignedInUtc.AddHours(signIn.Value.SessionHours), isAdministrator);
+    private UserAccess Access(Person person, string databaseUser, IReadOnlyList<AccessProfile> profiles, IEnumerable<AccessProfile> matches, bool isAdministrator) =>
+        new(person.Name, signIn.Value.IsWindows ? ShortName(person.Name) : person.Name, databaseUser, profiles, person.SignedInUtc.AddHours(signIn.Value.SessionHours), isAdministrator)
+        {
+            ActionProfiles = matches.Where(p => p.Actions.Count > 0).ToList()
+        };
 
     /// <summary>The administrators, by what sign-ins are matched on</summary>
     public IReadOnlyList<AccessMember> Administrators()

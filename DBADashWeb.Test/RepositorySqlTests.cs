@@ -59,6 +59,7 @@ public partial class RepositorySqlTests
             INSERT INTO dbo.Databases(InstanceID,name,database_id,create_date,IsActive,compatibility_level,is_auto_close_on,is_master_key_encrypted_by_server,is_published,is_subscribed,is_merge_published,is_distributor,is_sync_with_backup,is_broker_enabled,is_date_correlation_on)
             SELECT InstanceID,CASE WHEN EngineEdition = 5 THEN RIGHT(ConnectionID,3) ELSE 'Sales' END,5,GETUTCDATE(),1,0,0,0,0,0,0,0,0,0,0 FROM dbo.Instances;
             """);
+        SetUpMessaging();
         // A procedure as someone might write for a custom report, that tries to get back to the app's own login
         Execute("CREATE PROC UserReport.GoBack(@InstanceID INT) AS REVERT; SELECT USER_NAME() AS UserName;");
         Execute("GRANT EXECUTE ON SCHEMA::UserReport TO web_read;");
@@ -72,7 +73,7 @@ public partial class RepositorySqlTests
         if (hasLogin)
         {
             var password = Guid.NewGuid() + "Aa1!";
-            Execute($"CREATE LOGIN [{Database}] WITH PASSWORD = '{password}'; CREATE USER web_service FOR LOGIN [{Database}]; ALTER ROLE WebApp ADD MEMBER web_service; GRANT IMPERSONATE ON USER::web_read TO web_service; GRANT IMPERSONATE ON USER::web_app TO web_service; GRANT IMPERSONATE ON USER::[web o'brien]] x] TO web_service;");
+            Execute($"CREATE LOGIN [{Database}] WITH PASSWORD = '{password}'; CREATE USER web_service FOR LOGIN [{Database}]; ALTER ROLE WebApp ADD MEMBER web_service; GRANT IMPERSONATE ON USER::web_read TO web_service; GRANT IMPERSONATE ON USER::web_app TO web_service; {string.Concat(InstanceAction.All.Select(a => a.DatabaseUser).Distinct().Select(u => $"GRANT IMPERSONATE ON USER::{u} TO web_service; "))} GRANT IMPERSONATE ON USER::[web o'brien]] x] TO web_service;");
             (app.IntegratedSecurity, app.UserID, app.Password) = (false, Database, password);
         }
         appConnectionString = app.ConnectionString;
@@ -150,7 +151,7 @@ public partial class RepositorySqlTests
     private static AccessProfile Profile(string databaseUser = "web_read") => new() { Name = "Test", DatabaseUser = databaseUser };
 
     private static async Task<string> VisibleAsync(AccessProfile profile) =>
-        string.Join(",", (await RepositoryFor(profile).GetInstancesAsync(null, null, [])).Rows.Cast<DataRow>().Select(r => (string)r["ConnectionID"]).Order());
+        string.Join(",", (await RepositoryFor(profile).GetInstancesAsync(null, null, [])).Rows.Cast<DataRow>().Select(r => (string)r["ConnectionID"]).Where(c => c != Monitored).Order());
 
     private static AccessProfile ByTags(params List<string>[] scopes)
     {

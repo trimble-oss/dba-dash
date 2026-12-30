@@ -1,0 +1,135 @@
+@implements IDisposable
+@inject CollectionRuns Runs
+@inject ChangeRuns Changes
+@inject TimeProvider Time
+@* How the collections and changes that were asked for are going.  Always in sight, whatever is open and however far down it is. *@
+
+<div class="collections" role="status">
+    @foreach (var run in Runs.All)
+    {
+        <div @key="run" class="collection @Class(run)">
+            @if (run.IsRunning)
+            {
+                <span class="spinner" aria-hidden="true"></span>
+            }
+            else
+            {
+                <span class="mark" aria-hidden="true">@(run.State == CollectionState.Done ? "✓" : "!")</span>
+            }
+            <div>
+                <strong>@Title(run)</strong>
+                @* The time isn't read out, as it is different every second *@
+                <span class="faint">
+                    @run.Instance
+                    @if (run.IsRunning || run.State == CollectionState.Done)
+                    {
+                        <span aria-hidden="true"> · @Elapsed(run)</span>
+                    }
+                </span>
+                @if (run.State == CollectionState.TurnedOff)
+                {
+                    <span>@string.Join(", ", run.Disabled) @(run.Disabled.Count == 1 ? "is" : "are") turned off for this instance.</span>
+                    <button type="button" @onclick="() => Runs.RunAnywayAsync(run)">Collect anyway</button>
+                }
+                else if (!string.IsNullOrWhiteSpace(run.Text))
+                {
+                    <span>@run.Text</span>
+                }
+            </div>
+            @if (!run.IsRunning)
+            {
+                <button type="button" class="close" aria-label="Close" @onclick="() => Runs.Close(run)">×</button>
+            }
+        </div>
+    }
+    @foreach (var run in Changes.Shown)
+    {
+        <div @key="run" class="collection @(run.State switch { ChangeState.Done => "done", ChangeState.Failed => "critical", _ => null })">
+            @if (run.IsRunning)
+            {
+                <span class="spinner" aria-hidden="true"></span>
+            }
+            else
+            {
+                <span class="mark" aria-hidden="true">@(run.State == ChangeState.Done ? "✓" : "!")</span>
+            }
+            <div>
+                <strong>@run.Change.Doing@(run.State switch { ChangeState.Done => ": done", ChangeState.Failed => ": failed", _ => null })</strong>
+                <span class="faint">@run.Change.Instance<span aria-hidden="true"> · @((int)run.Elapsed(Time.GetUtcNow()).TotalSeconds)s</span></span>
+                @if (!string.IsNullOrWhiteSpace(run.Text))
+                {
+                    <span>@run.Text</span>
+                }
+            </div>
+            @if (!run.IsRunning)
+            {
+                <button type="button" class="close" aria-label="Close" @onclick="() => Changes.Close(run)">×</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private readonly CancellationTokenSource closed = new();
+    private bool ticking;
+
+    protected override void OnInitialized()
+    {
+        Runs.Changed += Update;
+        Changes.Changed += Update;
+    }
+
+    public void Dispose()
+    {
+        Runs.Changed -= Update;
+        Changes.Changed -= Update;
+        closed.Cancel();
+    }
+
+    private void Update() => _ = InvokeAsync(async () =>
+    {
+        StateHasChanged();
+        if (ticking) return;
+        ticking = true;
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), Time);
+            while (Runs.CloseOld() | Changes.CloseOld())
+            {
+                await timer.WaitForNextTickAsync(closed.Token);
+                StateHasChanged();
+            }
+            StateHasChanged();
+        }
+        catch (OperationCanceledException)
+        {
+            // The page was closed
+        }
+        finally
+        {
+            ticking = false;
+        }
+    });
+
+    private static string Title(CollectionRun run) => run.State switch
+    {
+        CollectionState.Waiting => $"Waiting for the service to collect {run.Names}",
+        CollectionState.Collecting => $"Collecting {run.Names}",
+        CollectionState.Done => $"Collected {run.Names}",
+        _ => $"{run.Names} {(run.Collections.Count == 1 ? "wasn't" : "weren't")} collected"
+    };
+
+    private static string? Class(CollectionRun run) => run.State switch
+    {
+        CollectionState.Done => "done",
+        CollectionState.TurnedOff => "warning",
+        CollectionState.Failed => "critical",
+        _ => null
+    };
+
+    private string Elapsed(CollectionRun run)
+    {
+        var seconds = (int)Math.Max(0, run.Elapsed(Time.GetUtcNow()).TotalSeconds);
+        return seconds >= 60 ? $"{seconds / 60} min {seconds % 60} s" : seconds == 0 && !run.IsRunning ? "less than a second" : $"{seconds} s";
+    }
+}

@@ -1,6 +1,7 @@
 @page "/"
 @implements IDisposable
 @inject Repository Repository
+@inject InstanceMessenger Messenger
 @inject RepositoryConnections Connections
 @inject PageScript Script
 @inject NavigationManager Navigation
@@ -160,6 +161,7 @@
             }
         </main>
     </div>
+    <CollectionPanel />
 </div>
 
 @code {
@@ -215,7 +217,7 @@
         groupBy = groupBy.Where(name => tags.Any(t => t.Name == name)).ToList();
         var instances = await Repository.GetInstancesAsync(string.Join(",", checkedTags), search, groupBy);
         var open = root?.Shown().Where(n => n.IsExpanded).Select(n => n.Path).ToList() ?? [];
-        var rows = instances.Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From).ToList();
+        var rows = await Messenger.WithActionsAsync(instances.Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From));
         await Catalogue.LoadAsync(user!);
         root = TreeBuilder.Build(Connections.DatabaseName, rows, groupBy, Catalogue.AddTo);
         foreach (var path in open)

@@ -13,6 +13,9 @@ public sealed class AccessProfile
     /// <summary>The user in the repository database that queries run as.  Its database roles are what these people can do: see <see cref="PermissionLevel"/></summary>
     public string DatabaseUser { get; set; } = string.Empty;
 
+    /// <summary>What they can do on this profile's instances, besides seeing what has been collected: the IDs of <see cref="InstanceAction"/>s.  One that this version doesn't have does nothing</summary>
+    public List<string> Actions { get; set; } = [];
+
     /// <summary>Every instance, including ones added later.  Has to be asked for: a profile with no instances at all isn't valid.</summary>
     public bool AllInstances { get; set; }
 
@@ -67,6 +70,7 @@ public static class AccessRules
         string.IsNullOrWhiteSpace(name) ? "is needed."
         : name.Length > 128 || name.Any(char.IsControl) ? "isn't a valid name."
         : string.Equals(name.Trim(), "dbo", StringComparison.OrdinalIgnoreCase) ? "can't be dbo."
+        : InstanceAction.IsActionUser(name) ? "is only for sending messages."
         : null;
 }
 

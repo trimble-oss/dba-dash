@@ -68,6 +68,20 @@
                     <p class="note">The web app's account can't use any permission levels. It needs to be in the WebApp role in the repository.</p>
                 }
 
+                <h3>What they can do on the instances</h3>
+                <p class="hint">These send a message to the DBA Dash service, which does them on the instance. They are for this profile's instances only, and need messaging to be enabled in the service. Jobs, sessions and plans have to be allowed in the service's settings too.</p>
+                @foreach (var action in InstanceAction.All)
+                {
+                    <label class="choice">
+                        <input type="checkbox" checked="@draft.Actions.Contains(action.Id)" @onchange="e => SetAction(action, e.Value is true)" />
+                        <span>@action.Name <small>@action.Description</small></span>
+                    </label>
+                }
+                @foreach (var user in InstanceAction.All.Where(a => draft.Actions.Contains(a.Id)).Select(a => a.DatabaseUser).Distinct().Where(u => !data.ActionUsers.Contains(u)))
+                {
+                    <p class="note">The web app isn't allowed to send these messages yet, so they won't be offered. To allow it, for everyone it is chosen for, have someone who looks after the repository run this in it: <code>@InstanceAction.GrantFor(user)</code></p>
+                }
+
                 <h3>Which instances they see</h3>
                 <label class="choice"><input type="radio" name="instances" checked="@draft.AllInstances" @onchange="() => SetAll(true)" /> <span>All instances <small>Including ones added later</small></span></label>
                 <label class="choice"><input type="radio" name="instances" checked="@(!draft.AllInstances)" @onchange="() => SetAll(false)" /> <span>Only some <small>By tag, by name or both. An instance needs to match one of them.</small></span></label>
@@ -145,7 +159,7 @@
                                     <tr>
                                         <td class="bold">@profile.Name</td>
                                         <td>@string.Join(", ", profile.Members.Select(m => m.Name))</td>
-                                        <td>@PermissionLevel.For(profile.DatabaseUser).Name</td>
+                                        <td>@CanDo(profile)</td>
                                         <td>@Describe(profile)</td>
                                         <td>
                                             @if (deleting == index)
@@ -167,7 +181,7 @@
                             </tbody>
                         </table>
                     </div>
-                    <p class="hint">The first profile that matches someone decides what they can do. Others that match and let them do the same add their instances. The rest aren't used, so put the ones with the most access first.</p>
+                    <p class="hint">The first profile that matches someone decides what they can do. Others that match and let them do the same add their instances. The rest are only used for what they let people do on instances, so put the ones with the most access first.</p>
                 }
                 <button type="button" class="primary" @onclick="() => EditAsync(-1)">Add a profile</button>
             </section>
@@ -192,7 +206,7 @@
                             }
                             else if (check.Access.IsAdministrator)
                             {
-                                <strong>@check.Name is an administrator, so they see everything.</strong>
+                                <strong>@check.Name is an administrator, so they see and can do everything.</strong>
                             }
                             else
                             {
@@ -200,9 +214,13 @@
                                 <span> Instances: @string.Join("; ", check.Access.Profiles.Select(Describe)).</span>
                             }
                         </p>
+                        @if (check.Access is { IsAdministrator: false, ActionProfiles.Count: > 0 } access)
+                        {
+                            <p>On the instances they see, they can also do this: @string.Join("; ", access.ActionProfiles.Select(p => $"{ActionNames(p)} ({Describe(p)})")).</p>
+                        }
                         @foreach (var (profile, because, isUsed) in check.Matches)
                         {
-                            <p>@profile.Name matches, because of @because.@(isUsed ? null : check.Access?.IsAdministrator == true ? " It isn't needed." : " It isn't used, as a profile above it gives a different permission level.")</p>
+                            <p>@profile.Name matches, because of @because.@(isUsed ? null : check.Access?.IsAdministrator == true ? " It isn't needed." : profile.Actions.Count > 0 ? " Only what it lets them do on instances is used, as a profile above it gives a different permission level." : " It isn't used, as a profile above it gives a different permission level.")</p>
                         }
                         @if (check.Note != null)
                         {
@@ -285,6 +303,12 @@
         draftIndex = index;
         draft = index < 0 ? new AccessProfile { AllInstances = true, DatabaseUser = data!.Levels.FirstOrDefault()?.DatabaseUser ?? string.Empty } : data!.Version.Profiles[index].Copy();
         await PreviewAsync();
+    }
+
+    private void SetAction(InstanceAction action, bool allow)
+    {
+        draft!.Actions.Remove(action.Id);
+        if (allow) draft.Actions.Add(action.Id);
     }
 
     private void SetAll(bool all)
@@ -386,7 +410,11 @@
         check = await Admin.CheckPersonAsync(checkName, checkGroups.Split(',', StringSplitOptions.RemoveEmptyEntries));
     });
 
-    private string Summary(AccessProfile profile) => $"{string.Join(", ", profile.Members.Select(m => m.Name))}; {PermissionLevel.For(profile.DatabaseUser).Name}; {Describe(profile)}";
+    private string Summary(AccessProfile profile) => $"{string.Join(", ", profile.Members.Select(m => m.Name))}; {CanDo(profile)}; {Describe(profile)}";
+
+    private static string CanDo(AccessProfile profile) => PermissionLevel.For(profile.DatabaseUser).Name + (profile.Actions.Count == 0 ? null : ", and " + ActionNames(profile));
+
+    private static string ActionNames(AccessProfile profile) => string.Join(", ", profile.Actions.Select(a => InstanceAction.Find(a)?.Name ?? a));
 
     private string Describe(AccessProfile profile) => profile.AllInstances ? "all instances"
         : string.Join(", or ", profile.TagScopes.Select(s => string.Join(", ", s)).Concat(profile.Instances.Count == 0 ? [] : [string.Join(", ", profile.Instances)]));

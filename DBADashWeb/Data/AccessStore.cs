@@ -17,7 +17,7 @@ public sealed class AccessStore(RepositoryConnections connections) : IAccessStor
     public async Task<IReadOnlyList<AccessChange>> GetHistoryAsync(CancellationToken token) =>
         await ReadAsync("Web.AccessHistory_Get", [], r => new AccessChange(r.GetInt32(0), r.GetString(1), r.GetString(2), DateTime.SpecifyKind(r.GetDateTime(3), DateTimeKind.Utc)), token);
 
-    public async Task<IReadOnlyList<string>> GetLevelsAsync(CancellationToken token) => await ReadAsync("Web.PermissionLevels_Get", [], r => r.GetString(0), token);
+    public async Task<IReadOnlyList<string>> GetDatabaseUsersAsync(CancellationToken token) => await ReadAsync("Web.PermissionLevels_Get", [], r => r.GetString(0), token);
 
     public async Task<AccessVersion> SaveAsync(IReadOnlyList<AccessProfile> profiles, string change, string changedBy, int basedOnVersionID, CancellationToken token)
     {

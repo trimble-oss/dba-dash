@@ -74,6 +74,37 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         }
     }
 
+    /// <summary>
+    /// What is needed to send a message about an instance, or null if it isn't there any more, or doesn't have the database.  An Azure SQL database is
+    /// an instance of its own, and the service would connect to any other on the server that it was given the name of, so the name has to be one the
+    /// repository has for this instance.
+    /// </summary>
+    /// <param name="database">Null for the whole instance</param>
+    public async Task<MessageTarget?> GetMessageTargetAsync(int instanceID, string? database, CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        if (!scope.Includes(instanceID)) throw Refused(access, instanceID);
+        const string query = """
+            SELECT I.ConnectionID, I.UTCOffset, I.ImportAgentID, I.CollectAgentID, D.name
+            FROM dbo.Instances I
+            LEFT JOIN dbo.Databases D ON D.InstanceID = I.InstanceID AND D.IsActive = 1 AND (D.name = @Database OR (I.EngineEdition = 5 AND @Database IS NULL))
+            WHERE I.InstanceID = @InstanceID
+            AND I.IsActive = 1
+            AND (D.name IS NOT NULL OR (I.EngineEdition <> 5 AND @Database IS NULL))
+            """;
+        var found = await RunAsync(access, query, CommandType.Text, [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@Database", SqlDbType.NVarChar, 128) { Value = string.IsNullOrEmpty(database) ? DBNull.Value : database }], token);
+        if (found.Rows is not { Count: 1 } || found.Rows[0] is not { } row || row["ImportAgentID"] is not int importAgent || row["CollectAgentID"] is not int collectAgent) return null;
+        var import = await AgentAsync(importAgent);
+        return new MessageTarget((string)row["ConnectionID"], row["name"] as string, row["UTCOffset"] as int? ?? 0, importAgent, import, collectAgent == importAgent ? import : await AgentAsync(collectAgent));
+
+        async Task<DBADash.DBADashAgent> AgentAsync(int id)
+        {
+            using var reader = (await RunAsync(access, "dbo.DBADashAgent_Get", CommandType.StoredProcedure, [new SqlParameter("@DBADashAgentID", id)], token)).CreateDataReader();
+            return reader.Read() ? DBADash.DBADashAgent.FromRecord(reader) : throw new InvalidOperationException($"There is no DBA Dash service {id}.");
+        }
+    }
+
     /// <summary>The choices for a report's parameter, from the procedure it names</summary>
     public async Task<DataTable> GetPickerItemsAsync(string procedure, CancellationToken token = default) => await QueryAsync(procedure, [], token);
 
@@ -137,6 +168,14 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         if (plan.Rows.Count == 0) return null;
         if (!scope.Includes((int)plan.Rows[0]["InstanceID"])) throw Refused(access, (int)plan.Rows[0]["InstanceID"]);
         return Unzip(plan.Rows[0]["query_plan_compressed"]);
+    }
+
+    /// <summary>The definition of a table or view in the schema snapshots.  Null if the database has none, and without text if they don't have it</summary>
+    public async Task<Definition?> GetDefinitionAsync(int instanceID, string database, string schema, string name, CancellationToken token = default)
+    {
+        SqlParameter Name(string parameter, string value) => new(parameter, SqlDbType.NVarChar, 128) { Value = value };
+        var found = await QueryAsync("dbo.SchemaSnapshotObject_Get", [new SqlParameter("@InstanceID", instanceID), Name("@DatabaseName", database), Name("@SchemaName", schema), Name("@ObjectName", name)], token);
+        return found.Rows.Count == 0 ? null : new Definition(Unzip(found.Rows[0]["DDL"]), (DateTime)found.Rows[0]["LastValidated"]);
     }
 
     /// <summary>
@@ -239,6 +278,61 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         return tags.Rows.Cast<DataRow>().Select(r => new Tag((int)r["TagID"], (string)r["TagName"], (string)r["TagValue"])).ToList();
     }
 
+    /// <summary>The instances whose service lets sessions be killed, and plans be forced</summary>
+    public async Task<(IReadOnlySet<int> Kill, IReadOnlySet<int> ForcePlans)> GetAllowedChangesAsync(CancellationToken token = default)
+    {
+        var rows = await RunAsync(await session.GetAccessAsync(), "SELECT I.InstanceID, A.KillSessionEnabled, A.PlanForcingEnabled FROM dbo.Instances I JOIN dbo.DBADashAgent A ON A.DBADashAgentID = I.CollectAgentID WHERE I.IsActive = 1", CommandType.Text, [], token);
+        return (With("KillSessionEnabled"), With("PlanForcingEnabled"));
+
+        HashSet<int> With(string column) => rows.Rows.Cast<DataRow>().Where(r => r[column] is true).Select(r => (int)r["InstanceID"]).ToHashSet();
+    }
+
+    /// <summary>A session as it was in a snapshot, or null if it wasn't in it</summary>
+    public async Task<SnapshotSession?> GetSnapshotSessionAsync(int instanceID, DateTime snapshotUtc, int sessionID, CancellationToken token = default)
+    {
+        var rows = await QueryAsync("dbo.RunningQueries_Get", [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@SnapshotDate", SqlDbType.DateTime2) { Value = snapshotUtc }, new SqlParameter("@SessionID", sessionID)], token);
+        if (rows.Rows.Count == 0) return null;
+        var row = rows.Rows[0];
+        string? Text(string column) => row[column] as string is { Length: > 0 } text ? text : null;
+        return new SnapshotSession(instanceID, snapshotUtc, sessionID, Text("login_name"), row["start_time_utc"] as DateTime? ?? row["last_request_start_time_utc"] as DateTime?, Text("host_name"), Text("program_name"), Text("database_name"), Text("text") ?? Text("command"));
+    }
+
+    /// <summary>A SQL Server Agent job with its steps, or null if the instance doesn't have it any more</summary>
+    public async Task<AgentJob?> GetJobAsync(int instanceID, Guid jobID, CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        if (!scope.Includes(instanceID)) throw Refused(access, instanceID);
+        var found = await RunAsync(access, "SELECT name FROM dbo.Jobs WHERE InstanceID = @InstanceID AND job_id = @JobID AND IsActive = 1", CommandType.Text, [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@JobID", jobID)], token);
+        if (found.Rows.Count == 0) return null;
+        var steps = await QueryAsync("dbo.JobSteps_Get", [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@JobID", jobID)], token);
+        return new AgentJob(instanceID, jobID, (string)found.Rows[0]["name"], steps.Rows.Cast<DataRow>().Select(r => ((int)r["step_id"], (string)r["step_name"])).ToList());
+    }
+
+    /// <summary>When another snapshot of an instance's running queries is from, or null if there isn't one</summary>
+    public async Task<DateTime?> GetSnapshotAsync(int instanceID, DateTime snapshotUtc, SnapshotTo to, CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        if (!scope.Includes(instanceID)) throw Refused(access, instanceID);
+        var (where, order) = to switch
+        {
+            SnapshotTo.Previous => (" AND SnapshotDateUTC < @SnapshotDate", " DESC"),
+            SnapshotTo.Next => (" AND SnapshotDateUTC > @SnapshotDate", ""),
+            _ => ("", " DESC")
+        };
+        var found = await RunAsync(access, $"SELECT TOP(1) SnapshotDateUTC FROM dbo.RunningQueriesSummary WHERE InstanceID = @InstanceID{where} ORDER BY SnapshotDateUTC{order}", CommandType.Text,
+            [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@SnapshotDate", SqlDbType.DateTime2) { Value = snapshotUtc }], token);
+        return found.Rows.Count == 0 ? null : (DateTime)found.Rows[0][0];
+    }
+
+    /// <summary>The latest snapshot of an instance's running queries, and the latest that a session is in.  Null if there isn't one</summary>
+    public async Task<(DateTime? Session, DateTime? Instance)> GetLatestSnapshotsAsync(int instanceID, int sessionID, CancellationToken token = default)
+    {
+        var row = (await QueryAsync("dbo.RunningQueriesSessionLatestSnapshot_Get", [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@session_id", sessionID)], token)).Rows[0];
+        return (row["SessionLatestSnapshotUTC"] as DateTime?, row["InstanceLatestSnapshotUTC"] as DateTime?);
+    }
+
     public Task<DataTable> GetDatabasesAsync(int instanceID, CancellationToken token = default) =>
         QueryAsync("dbo.DatabasesByInstance_Get", [new SqlParameter("@InstanceID", instanceID)], token);
 
@@ -298,11 +392,25 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
     private static string EscapeLike(string text) => text.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
 }
 
+public enum SnapshotTo { Previous, Next, Latest }
+
+/// <param name="StartTimeUtc">When its request started, or its last one if it was idle</param>
+/// <param name="Text">What it was running</param>
+public sealed record SnapshotSession(int InstanceID, DateTime SnapshotDateUtc, int SessionID, string? LoginName, DateTime? StartTimeUtc, string? HostName, string? ProgramName, string? DatabaseName, string? Text);
+
+public sealed record AgentJob(int InstanceID, Guid JobID, string Name, IReadOnlyList<(int StepID, string Name)> Steps);
+
+/// <summary>A plan in Query Store on an instance, with what is logged about it</summary>
+public sealed record StoredPlan(int InstanceID, string Database, long QueryID, long PlanID, string? ObjectName, string? QueryText, byte[]? QueryHash, byte[]? PlanHash);
+
 /// <summary>What identifies the plan of a query that was running</summary>
 public sealed record RunningQueryPlan(int InstanceID, DateTime SnapshotDateUtc, byte[] PlanHandle, byte[] PlanHash, int StatementStart, int StatementEnd);
 
 /// <param name="Messages">What the procedure said about its results</param>
 public sealed record ReportData(DataSet Results, IReadOnlyList<string> Messages);
+
+/// <param name="CheckedUtc">When the snapshots were last found to be up to date</param>
+public sealed record Definition(string? Text, DateTime CheckedUtc);
 
 public sealed record Tag(int TagID, string Name, string Value);
 

@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
 namespace DBADashWeb.Data;
 
 /// <summary>What the Access page starts from</summary>
-public sealed record AccessPageData(AccessVersion Version, IReadOnlyList<PermissionLevel> Levels, IReadOnlyList<AccessChange> History, IReadOnlyList<AccessMember> Administrators);
+/// <param name="ActionUsers">The database users that the web app can send messages as</param>
+public sealed record AccessPageData(AccessVersion Version, IReadOnlyList<PermissionLevel> Levels, IReadOnlySet<string> ActionUsers, IReadOnlyList<AccessChange> History, IReadOnlyList<AccessMember> Administrators);
 
 /// <summary>What someone would get, and why</summary>
 /// <param name="Note">What to know about the answer, such as that their groups aren't known</param>
@@ -37,7 +38,8 @@ public sealed class AccessAdmin(UserSession session, IAccessStore store, AccessL
     {
         await CheckAsync();
         // Not the ones in use, which can be a little behind
-        return new AccessPageData(await store.GetAsync(token), PermissionLevel.For(await store.GetLevelsAsync(token)), await store.GetHistoryAsync(token), resolver.Administrators());
+        var users = (await store.GetDatabaseUsersAsync(token)).ToLookup(InstanceAction.IsActionUser);
+        return new AccessPageData(await store.GetAsync(token), PermissionLevel.For(users[false]), users[true].ToHashSet(StringComparer.OrdinalIgnoreCase), await store.GetHistoryAsync(token), resolver.Administrators());
     }
 
     /// <summary>Replaces the profiles.  They are used straight away here, and within a minute on any other web server.</summary>
@@ -46,7 +48,7 @@ public sealed class AccessAdmin(UserSession session, IAccessStore store, AccessL
         var access = await CheckAsync();
         foreach (var profile in profiles) profile.Name = profile.Name.Trim();
         if (AccessRules.Problems(profiles) is { Count: > 0 } problems) throw new AccessChangeException(string.Join("  ", problems));
-        var levels = await store.GetLevelsAsync(token);
+        var levels = await store.GetDatabaseUsersAsync(token);
         if (profiles.FirstOrDefault(p => !levels.Contains(p.DatabaseUser, StringComparer.Ordinal)) is { } wrong)
         {
             throw new AccessChangeException($"{wrong.Name} has the permission level {wrong.DatabaseUser}, which the web app can't use.  Choose another.");

@@ -18,10 +18,21 @@ public sealed class InstanceScopes(RepositoryConnections connections, TimeProvid
 
     public async Task<Entry> GetAsync(UserAccess access)
     {
-        if (access.AllInstances) return new Entry(InstanceScope.All, new HashSet<string>());
+        return access.AllInstances ? new Entry(InstanceScope.All, new HashSet<string>()) : await GetAsync(access.DatabaseUser, access.Profiles);
+    }
 
+    /// <summary>Can the person do something on an instance?  It has to be one that they see, and in a profile that allows it.</summary>
+    public async Task<bool> CanAsync(UserAccess access, InstanceAction action, int instanceID)
+    {
+        var profiles = access.ActionProfiles.Where(p => p.Actions.Contains(action.Id)).ToList();
+        if (profiles.Count == 0 || !(await GetAsync(access)).Scope.Includes(instanceID)) return false;
+        return profiles.Any(p => p.AllInstances) || (await GetAsync(access.DatabaseUser, profiles)).Scope.Includes(instanceID);
+    }
+
+    private async Task<Entry> GetAsync(string databaseUser, IReadOnlyList<AccessProfile> profiles)
+    {
         var now = time.GetUtcNow();
-        var current = cache.AddOrUpdate(access.ScopeKey, _ => (LoadAsync(access.Profiles, access.DatabaseUser), now + KeepFor), (_, old) => old.Expires > now && !old.Task.IsFaulted ? old : (LoadAsync(access.Profiles, access.DatabaseUser), now + KeepFor));
+        var current = cache.AddOrUpdate(UserAccess.ScopeKey(databaseUser, profiles), _ => (LoadAsync(profiles, databaseUser), now + KeepFor), (_, old) => old.Expires > now && !old.Task.IsFaulted ? old : (LoadAsync(profiles, databaseUser), now + KeepFor));
         return await current.Task;
     }
 

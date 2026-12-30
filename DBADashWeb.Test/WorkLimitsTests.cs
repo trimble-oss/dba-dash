@@ -42,6 +42,36 @@ public class WorkLimitsTests
     }
 
     [TestMethod]
+    public async Task Messages_WaitForThePersonsOwnAndForEveryones()
+    {
+        var limits = new WorkLimits();
+        var waiting = new List<IDisposable>();
+        for (var i = 0; i < WorkLimits.Messages; i++) waiting.Add(await limits.StartMessageAsync($"p{i / WorkLimits.MessagesPerPerson}", default).WaitAsync(Soon));
+        using var closed = new CancellationTokenSource();
+        var next = limits.StartMessageAsync("other", closed.Token);
+        Assert.IsFalse(next.IsCompleted);
+        await closed.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => next);
+
+        waiting.ForEach(w => w.Dispose());
+        for (var i = 0; i < WorkLimits.MessagesPerPerson; i++) await limits.StartMessageAsync("other", default).WaitAsync(Soon);
+        Assert.IsFalse(limits.StartMessageAsync("OTHER", default).IsCompleted, "The one that was given up doesn't have a place, and no more than their own");
+    }
+
+    [TestMethod]
+    public void Collections_AreNotRunAgainStraightAway()
+    {
+        var recent = new RecentCollections(TimeProvider.System);
+        recent.Start(1, ["Drives", "RunningQueries"]);
+        Assert.Throws<MessageException>(() => recent.Start(1, ["Backups", "drives"]));
+        recent.Start(1, ["Backups"]); // It wasn't started with the other
+        recent.Start(2, ["Drives"]);
+        recent.Start(1, ["RunningQueries"]);
+        recent.Forget(1, ["Drives"]);
+        recent.Start(1, ["Drives"]);
+    }
+
+    [TestMethod]
     public async Task Drawings_LeaveRoomForOthers()
     {
         var limits = new WorkLimits(2);

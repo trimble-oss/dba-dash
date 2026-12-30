@@ -331,10 +331,23 @@ AND pr.name <> N'dbo'
 AND NOT (p.class = 1 AND OBJECT_SCHEMA_NAME(p.major_id) = N'sys') /* System views granted to public by SQL Server */
 AND NOT (p.class = 0 AND p.permission_name IN(N'CONNECT',N'UNMASK',N'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION',N'VIEW ANY COLUMN MASTER KEY DEFINITION'))
 AND NOT (p.class IN(1,3,6) AND p.permission_name IN(N'SELECT',N'EXECUTE',N'UNMASK'))
-/* The web app's permission levels, which can't send messages. */
+/* The web app's permission levels, which can't send messages - see WebLevelsCantSendMessages.  WebMessaging can, so it isn't granted here: that is for a DBA to do. */
 AND NOT (p.class = 4 AND p.permission_name = N'IMPERSONATE' AND pr.name = N'WebApp' AND USER_NAME(p.major_id) IN(N'WebReadOnly',N'WebCustomReports',N'WebSecurityReports'))");
 
             Assert.AreEqual(0, unexpected.Count, "Review these grants for a way round the messaging checks: " + string.Join(", ", unexpected));
+        }
+
+        /// <summary>The users that the web app can be after an upgrade can't send messages.  Only WebMessaging can, and only what the Messaging role can.</summary>
+        [TestMethod]
+        public void WebLevelsCantSendMessages()
+        {
+            var payload = new CollectionMessage { ConnectionID = Guid.NewGuid().ToString() }.Serialize();
+            foreach (var user in new[] { "WebReadOnly", "WebCustomReports", "WebSecurityReports" })
+            {
+                StringAssert.Contains(Send(payload, user), "permission was denied", user);
+            }
+            Assert.IsNull(Send(payload, "WebMessaging"));
+            CollectionAssert.AreEqual(new[] { "Messaging" }, Query("SELECT r.name FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id WHERE m.member_principal_id = USER_ID('WebMessaging')"));
         }
 
         /// <summary>Ending a conversation is only for ones with the service, from the side that started them.</summary>

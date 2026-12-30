@@ -1,0 +1,99 @@
+@using DBADashWeb.Reports
+@using DBADashWeb.Tree
+@implements IDisposable
+@inject Repository Repository
+@inject InstanceMessenger Messenger
+@inject PageErrors Errors
+@* The definition of a table: from the schema snapshots, or as it is on the instance now. *@
+<div class="viewer" role="dialog" aria-label="@Name">
+    <div class="viewer-bar">
+        <h3>@Name</h3>
+        <span class="space"></span>
+        @if (Instance.CanRead && !loading)
+        {
+            <button type="button" @onclick="ReadAsync">@(isLive ? "Refresh" : "Get from the instance")</button>
+        }
+        <button type="button" @onclick="OnClose">Close</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (loading)
+    {
+        <p class="loading">@(isLive ? "Asking the instance…" : "Loading…")</p>
+    }
+    else if (note != null)
+    {
+        <p class="note">@note</p>
+    }
+    @if (definition != null)
+    {
+        <pre tabindex="0">@definition</pre>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public InstanceRow Instance { get; set; } = null!;
+    [Parameter, EditorRequired] public string Database { get; set; } = null!;
+    [Parameter, EditorRequired] public string Schema { get; set; } = null!;
+    [Parameter, EditorRequired] public string Table { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private string? definition;
+    private string? note;
+    private string? error;
+    private bool loading = true;
+    private bool isLive;
+
+    private string Name => $"{Database}.{Schema}.{Table}";
+
+    protected override Task OnInitializedAsync() => RunAsync(async () =>
+    {
+        var snapshot = await Repository.GetDefinitionAsync(Instance.InstanceID, Database, Schema, Table, closed.Token);
+        if (snapshot is { Text: { } text })
+        {
+            (definition, note) = (text, $"From the schema snapshot last checked at {snapshot.CheckedUtc:yyyy-MM-dd HH:mm} UTC.  It could have been changed since.");
+        }
+        else if (Instance.CanRead)
+        {
+            isLive = true;
+            StateHasChanged();
+            await LoadLiveAsync();
+        }
+        else note = snapshot == null ? "There are no schema snapshots of this database." : "The schema snapshots don't have this.  It could be new, or left out of them.";
+    });
+
+    private Task ReadAsync()
+    {
+        isLive = true;
+        return RunAsync(LoadLiveAsync);
+    }
+
+    private async Task LoadLiveAsync()
+    {
+        definition = await Messenger.GetDefinitionAsync(Instance.InstanceID, Database, Schema, Table, closed.Token);
+        note = definition == null ? "This isn't on the instance any more, or the DBA Dash service can't see it." : $"From the instance at {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC.";
+    }
+
+    private async Task RunAsync(Func<Task> load)
+    {
+        (loading, error) = (true, null);
+        try
+        {
+            await load();
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            error = Errors.Describe(ex);
+        }
+        loading = false;
+    }
+
+    public void Dispose() => closed.Cancel();
+}

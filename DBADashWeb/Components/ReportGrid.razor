@@ -34,14 +34,24 @@
                         var name = column.Column.ColumnName;
                         var style = column.GetStyle(row);
                         var bar = column.GetDataBar(row);
-                        var text = Result.Actions.Contains(name) ? column.Header : column.GetText(row);
+                        var text = Result.Text(column, row);
                         var isLink = Result.Links.ContainsKey(name) && row[column.Column] is not DBNull && text.Length > 0;
                         <td class="@Class(column, style, bar != null)">
                             @if (bar is { } b)
                             {
                                 <svg class="bar" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"><rect x="@Number(b.From)" y="0" width="@Number(b.To - b.From)" height="1" fill="@Html(b.Color)" /></svg>
                             }
-                            @if (isLink)
+                            @if (isLink && BusyText?.Invoke(name, row) is { } busy)
+                            {
+                                <span class="busy">
+                                    @if (busy.IsRunning)
+                                    {
+                                        <span class="spinner" aria-hidden="true"></span>
+                                    }
+                                    @busy.Text
+                                </span>
+                            }
+                            else if (isLink)
                             {
                                 <button type="button" class="link" title="@Tip(text)" @onclick="() => OnLink.InvokeAsync((name, row))">@(Wrap ? text : Short(text))</button>
                             }
@@ -81,6 +91,12 @@
 
     [Parameter] public EventCallback<(string Column, DataRow Row)> OnLink { get; set; }
 
+    /// <summary>What to show instead of a link that can't be used for now, or null if it can</summary>
+    [Parameter] public Func<string, DataRow, (string Text, bool IsRunning)?>? BusyText { get; set; }
+
+    /// <summary>What the result is of.  The page that is shown is kept if it is loaded again for the same one</summary>
+    [Parameter] public ReportRequest? Request { get; set; }
+
     /// <summary>Show long text over as many lines as it needs, rather than the start of it</summary>
     [Parameter] public bool Wrap { get; set; }
 
@@ -89,6 +105,7 @@
 
     private RunResult? shown;
     private string? shownFilter;
+    private ReportRequest? shownRequest;
     private IReadOnlyList<ReportColumn> columns = [];
     private List<DataRow> rows = [];
     private ReportColumn? sort;
@@ -106,8 +123,10 @@
             // The same order after a refresh
             sort = sort == null ? null : columns.FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
         }
-        (shown, shownFilter) = (Result, Filter);
+        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter ? page : 0;
+        (shown, shownFilter, shownRequest) = (Result, Filter, Request);
         Load();
+        page = Math.Clamp(shownPage, 0, Math.Max(0, pages - 1));
     }
 
     private void Load()
