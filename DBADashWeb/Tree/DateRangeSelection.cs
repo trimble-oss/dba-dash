@@ -28,11 +28,9 @@ public sealed record DateRangeSelection
     public static DateRangeSelection Last(TimeSpan span) => new() { Span = span };
 
     /// <summary>Fixed dates in a time zone.  Null if they aren't a range.</summary>
-    public static DateRangeSelection? Between(DateTime from, DateTime to, TimeZoneInfo zone)
-    {
-        var (fromUtc, toUtc) = (ToUtc(from, zone), ToUtc(to, zone));
-        return toUtc > fromUtc ? new DateRangeSelection { CustomFromUtc = fromUtc, CustomToUtc = toUtc } : null;
-    }
+    public static DateRangeSelection? Between(DateTime from, DateTime to, TimeZoneInfo zone) => Between(ToUtc(from, zone), ToUtc(to, zone));
+
+    public static DateRangeSelection? Between(DateTime fromUtc, DateTime toUtc) => toUtc > fromUtc ? new DateRangeSelection { CustomFromUtc = fromUtc, CustomToUtc = toUtc } : null;
 
     public string Text => Span is { } span ? Ranges.FirstOrDefault(r => r.Span == span).Text ?? span.ToString() : "Custom";
 

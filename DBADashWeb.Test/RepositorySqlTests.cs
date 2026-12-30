@@ -17,7 +17,7 @@ namespace DBADashWeb.Test;
 /// </summary>
 [TestClass]
 [TestCategory("SqlServer")]
-public class RepositorySqlTests
+public partial class RepositorySqlTests
 {
     private static readonly string? Server = Environment.GetEnvironmentVariable("DBADASH_TEST_SQL") is { Length: > 0 } cs ? cs : null;
     private static readonly string Database = "DBADashWebTest_" + Guid.NewGuid().ToString("N");
@@ -61,6 +61,9 @@ public class RepositorySqlTests
         // A procedure as someone might write for a custom report, that tries to get back to the app's own login
         Execute("CREATE PROC UserReport.GoBack(@InstanceID INT) AS REVERT; SELECT USER_NAME() AS UserName;");
         Execute("GRANT EXECUTE ON SCHEMA::UserReport TO web_read;");
+        Execute(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ReportData.sql")));
+        PlanData.Add(ConnectionStringFor(Database));
+        CreateReports();
         ids = Query("SELECT ConnectionID, InstanceID FROM dbo.Instances").Rows.Cast<DataRow>().ToDictionary(r => (string)r[0], r => (int)r[1]);
 
         var app = new SqlConnectionStringBuilder(ConnectionStringFor(Database));

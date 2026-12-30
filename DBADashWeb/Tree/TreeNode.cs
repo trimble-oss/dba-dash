@@ -1,10 +1,14 @@
 namespace DBADashWeb.Tree;
 
-public enum NodeKind { Root, InstanceFolder, Instance, AzureServer, AzureDatabase, ElasticPool, Configuration, Checks, HADR, Storage, Jobs, ElasticJobs, Tags, DatabasesFolder, SystemDatabases, Database }
+public enum NodeKind { Root, InstanceFolder, Instance, AzureServer, AzureDatabase, ElasticPool, Configuration, Checks, HADR, Storage, Jobs, ElasticJobs, Tags, DatabasesFolder, SystemDatabases, Database, Reports, Report, Deadlocks }
 
 /// <summary>A row of dbo.Instances_Get: an instance, or an Azure SQL database.</summary>
 public sealed record InstanceRow(int InstanceID, string Instance, string DisplayName, bool IsAzure)
 {
+    /// <summary>The name reports have for it in their lists of instances to show or hide for</summary>
+    public string? ConnectionID { get; init; }
+
+    public int EngineEdition { get; init; }
     public int? DatabaseID { get; init; }
     public string? DatabaseName { get; init; }
     public string? ElasticPool { get; init; }
@@ -25,6 +29,8 @@ public sealed record InstanceRow(int InstanceID, string Instance, string Display
         var azure = Flag("IsAzure");
         return new InstanceRow((int)row["InstanceID"], (string)row["Instance"], (string)row["InstanceDisplayName"], azure)
         {
+            ConnectionID = row["ConnectionID"] as string,
+            EngineEdition = row["EngineEdition"] is DBNull ? 0 : Convert.ToInt32(row["EngineEdition"]),
             DatabaseID = row["AzureDatabaseID"] as int?,
             DatabaseName = row["AzureDBName"] as string,
             ElasticPool = row["elastic_pool_name"] as string,
@@ -61,6 +67,12 @@ public sealed class TreeNode(string key, string text, NodeKind kind, IReadOnlyLi
     public IReadOnlyList<TreeNode> Children => children;
 
     public int? DatabaseID { get; init; }
+
+    /// <summary>Of a database's node.  Its text can have the database's state after it</summary>
+    public string? DatabaseName { get; init; }
+
+    /// <summary>The reports the node opens, each in a tab</summary>
+    public IReadOnlyList<DBADashGUI.CustomReports.CustomReport> Reports { get; init; } = [];
 
     /// <summary>The node's children come from the repository, and haven't been loaded</summary>
     public bool IsLazy { get; set; }

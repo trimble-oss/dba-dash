@@ -6,6 +6,7 @@ namespace DBADashWeb.Components;
 /// <summary>The few things that need the browser: wwwroot/js/app.js.</summary>
 public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
 {
+    private readonly HashSet<string> colors = [];
     private Task<IJSObjectReference>? module;
 
     private Task<IJSObjectReference> Module => module ??= js.InvokeAsync<IJSObjectReference>("import", "./js/app.js").AsTask();
@@ -19,6 +20,46 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
     public async Task CloseAsync(ElementReference menu) => await (await Module).InvokeVoidAsync("close", menu);
 
     public async Task ShowAsync(string elementId) => await (await Module).InvokeVoidAsync("show", elementId);
+
+    /// <summary>What there is for the charts of a report now.  It is told when that changes, until it is taken off the page</summary>
+    public async Task<ChartSpace> WatchSizeAsync(ElementReference element, DotNetObjectReference<ReportView> report) =>
+        await (await Module).InvokeAsync<ChartSpace>("watchSize", element, report);
+
+    /// <summary>Adds the rules for colours the page doesn't have yet</summary>
+    public async Task AddColorsAsync(IEnumerable<string> colors)
+    {
+        var added = colors.Where(this.colors.Add).ToArray();
+        if (added.Length > 0) await (await Module).InvokeVoidAsync("addColors", (object)added);
+    }
+
+    /// <summary>Starts a graph: its zooming, scrolling and tooltips.  See graph in app.js</summary>
+    public async Task<IJSObjectReference> StartGraphAsync(ElementReference element, DotNetObjectReference<GraphView> view) =>
+        await (await Module).InvokeAsync<IJSObjectReference>("graph", element, view);
+
+    /// <summary>Starts a timeline: what is done to it, and its tooltips.  See timeline in app.js</summary>
+    public async Task<IJSObjectReference> StartTimelineAsync(ElementReference canvas, DotNetObjectReference<TimelinePicture> picture) =>
+        await (await Module).InvokeAsync<IJSObjectReference>("timeline", canvas, picture);
+
+    /// <summary>Keeps a setting in this browser, for next time</summary>
+    public async Task RememberAsync(string name, int[] value) => await (await Module).InvokeVoidAsync("remember", name, value);
+
+    /// <summary>A setting kept in this browser, which could be anything, or null</summary>
+    public async Task<int[]?> RecallAsync(string name) => await (await Module).InvokeAsync<int[]?>("recall", name);
+
+    /// <summary>Opens another site in a new tab, which isn't told anything about this one</summary>
+    public async Task OpenAsync(string address) => await (await Module).InvokeVoidAsync("openLink", address);
+
+    /// <summary>As the browser's back button</summary>
+    public async Task BackAsync(Reports.PageHistory history)
+    {
+        if (history.GoBack()) await (await Module).InvokeVoidAsync("back");
+    }
+
+    public async Task DownloadAsync(string fileName, byte[] content)
+    {
+        using var stream = new DotNetStreamReference(new MemoryStream(content));
+        await (await Module).InvokeVoidAsync("download", fileName, stream);
+    }
 
     public async ValueTask DisposeAsync()
     {

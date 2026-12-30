@@ -1,27 +1,29 @@
 namespace DBADashWeb.Tree;
 
-/// <summary>Builds the tree in the same order as the Windows app's.  Reports are added to it with the report viewer.</summary>
+/// <summary>Builds the tree in the same order as the Windows app's.</summary>
 public static class TreeBuilder
 {
     private static readonly HashSet<string> SystemDatabases = new(StringComparer.OrdinalIgnoreCase) { "master", "model", "msdb", "tempdb" };
 
     /// <param name="rows">Sorted by the tags they are grouped by, as dbo.Instances_Get returns them.  An instance with more than one value for a tag is there for each.</param>
-    public static TreeNode Build(string rootName, IReadOnlyList<InstanceRow> rows, IReadOnlyList<string> groupByTags)
+    /// <param name="addReports">Adds the reports for a node, once it has everything else</param>
+    public static TreeNode Build(string rootName, IReadOnlyList<InstanceRow> rows, IReadOnlyList<string> groupByTags, Action<TreeNode>? addReports = null)
     {
         var distinct = rows.DistinctBy(r => r.InstanceID).ToList();
         var root = new TreeNode(string.Empty, rootName, NodeKind.Root, distinct) { IsExpanded = true };
         AddGroupNodes(root);
-        AddLevel(root, rows, groupByTags, 0);
+        addReports?.Invoke(root);
+        AddLevel(root, rows, groupByTags, 0, addReports);
         return root;
     }
 
     public static bool IsAzureOnly(IReadOnlyList<InstanceRow> instances) => instances.Count > 0 && instances.All(i => i.IsAzure);
 
-    private static void AddLevel(TreeNode parent, IReadOnlyList<InstanceRow> rows, IReadOnlyList<string> groupByTags, int level)
+    private static void AddLevel(TreeNode parent, IReadOnlyList<InstanceRow> rows, IReadOnlyList<string> groupByTags, int level, Action<TreeNode>? addReports)
     {
         if (level == groupByTags.Count)
         {
-            AddInstances(parent, rows.DistinctBy(r => r.InstanceID).ToList());
+            AddInstances(parent, rows.DistinctBy(r => r.InstanceID).ToList(), addReports);
             return;
         }
         foreach (var group in rows.GroupBy(r => r.TagGroups.ElementAtOrDefault(level) ?? string.Empty))
@@ -29,7 +31,8 @@ public static class TreeBuilder
             var text = $"{groupByTags[level]}: {group.Key}";
             var folder = parent.Add(new TreeNode("g-" + Uri.EscapeDataString(text), text, NodeKind.InstanceFolder, group.DistinctBy(r => r.InstanceID).ToList()));
             AddGroupNodes(folder);
-            AddLevel(folder, group.ToList(), groupByTags, level + 1);
+            addReports?.Invoke(folder);
+            AddLevel(folder, group.ToList(), groupByTags, level + 1, addReports);
         }
     }
 
@@ -44,7 +47,7 @@ public static class TreeBuilder
 
     private static void AddFixed(TreeNode node, string key, string text, NodeKind kind) => node.Add(new TreeNode(key, text, kind, node.Instances));
 
-    private static void AddInstances(TreeNode parent, List<InstanceRow> rows)
+    private static void AddInstances(TreeNode parent, List<InstanceRow> rows, Action<TreeNode>? addReports)
     {
         var servers = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
@@ -58,6 +61,7 @@ public static class TreeBuilder
                 AddFixed(instance, "storage", "Storage", NodeKind.Storage);
                 instance.Add(new TreeNode("databases", "Databases", NodeKind.DatabasesFolder, [row]) { IsLazy = true });
                 AddFixed(instance, "jobs", "Jobs", NodeKind.Jobs);
+                addReports?.Invoke(instance);
                 continue;
             }
 
@@ -71,7 +75,13 @@ public static class TreeBuilder
                 AddFixed(server, "tags", "Tags", NodeKind.Tags);
                 AddFixed(server, "storage", "Storage", NodeKind.Storage);
                 var jobDatabases = databases.Where(d => d.HasElasticJobs).ToList();
-                if (jobDatabases.Count > 0) server.Add(new TreeNode("elastic-jobs", "Elastic Jobs", NodeKind.ElasticJobs, jobDatabases));
+                if (jobDatabases.Count > 0)
+                {
+                    // The job stats are of one database's agent, so there is a node for each if there are more
+                    var jobs = server.Add(new TreeNode("elastic-jobs", "Elastic Jobs", NodeKind.ElasticJobs, jobDatabases));
+                    foreach (var job in jobDatabases.Where(_ => jobDatabases.Count > 1)) jobs.Add(new TreeNode("i" + job.InstanceID, job.DatabaseName ?? job.DisplayName, NodeKind.ElasticJobs, [job]));
+                }
+                addReports?.Invoke(server);
                 foreach (var pool in databases.Where(d => d.ElasticPool != null).GroupBy(d => d.ElasticPool!, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
                 {
                     server.Add(new TreeNode("p-" + Uri.EscapeDataString(pool.Key), pool.Key, NodeKind.ElasticPool, pool.ToList()));
@@ -83,18 +93,20 @@ public static class TreeBuilder
             AddFixed(database, "configuration", "Configuration", NodeKind.Configuration);
             AddFixed(database, "checks", "Checks", NodeKind.Checks);
             if (row.HasElasticJobs) AddFixed(database, "elastic-jobs", "Elastic Jobs", NodeKind.ElasticJobs);
+            addReports?.Invoke(database);
         }
     }
 
     /// <summary>Adds an instance's databases to its Databases folder, with the system databases in a folder of their own.</summary>
-    public static void AddDatabases(TreeNode folder, IEnumerable<(int DatabaseID, string Name, string Status)> databases)
+    /// <param name="hasReports">There are reports for a database, to add when it is opened</param>
+    public static void AddDatabases(TreeNode folder, IEnumerable<(int DatabaseID, string Name, string Status)> databases, bool hasReports = false)
     {
         folder.IsLazy = false;
         var system = folder.Add(new TreeNode("system", "System Databases", NodeKind.SystemDatabases, folder.Instances));
         foreach (var (id, name, status) in databases)
         {
             var parent = SystemDatabases.Contains(name) ? system : folder;
-            parent.Add(new TreeNode("db" + id, string.IsNullOrEmpty(status) ? name : $"{name} ({status})", NodeKind.Database, folder.Instances) { DatabaseID = id });
+            parent.Add(new TreeNode("db" + id, string.IsNullOrEmpty(status) ? name : $"{name} ({status})", NodeKind.Database, folder.Instances) { DatabaseID = id, DatabaseName = name, IsLazy = hasReports });
         }
     }
 

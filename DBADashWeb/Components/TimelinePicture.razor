@@ -1,0 +1,189 @@
+@using DBADashWeb.Viewers
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject PageScript Script
+@* A timeline.  The browser passes on what is done to it, and shows the pictures it is sent.  Everything else is on the server, in the Windows app's code. *@
+
+<div class="timeline-picture">
+    <canvas @ref="canvas" tabindex="0" role="application" aria-label="@Label" aria-describedby="@id"></canvas>
+</div>
+<div class="timeline-selected" id="@id" aria-live="polite">
+    @if (ShowSelected)
+    {
+        @if (Drawing.Selection is { } selection)
+        {
+            <strong>@selection.Title</strong>
+            <span title="@selection.Details">@selection.Details</span>
+            @if (selection.Action != null)
+            {
+                <button type="button" @onclick="() => ChangeAsync(view => { if (view.SelectedBar is { } bar) view.Activate(bar); })">@selection.Action</button>
+            }
+            <button type="button" title="Zoom in to when it ran" @onclick="() => ChangeAsync(view => { if (view.SelectedBar is { } bar) view.ZoomToBar(bar); })">Zoom to it</button>
+        }
+        else
+        {
+            <span>Drag to move, Ctrl and the mouse wheel to zoom, or drag across the times to zoom to them. Click a run to select it.</span>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The most to do at once.  The browser sends far fewer</summary>
+    private const int MaxInputs = 200;
+
+    [Parameter, EditorRequired] public TimelineDrawing Drawing { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+
+    /// <summary>What it is a picture of, for someone who can't see it</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = null!;
+
+    /// <summary>Say what is selected under it</summary>
+    [Parameter] public bool ShowSelected { get; set; } = true;
+
+    /// <summary>The time in view, or the size, has changed and has now stopped changing</summary>
+    [Parameter] public EventCallback OnSettled { get; set; }
+
+    [Parameter] public EventCallback<Exception> OnError { get; set; }
+
+    private static readonly TimeSpan Settling = TimeSpan.FromMilliseconds(350);
+
+    private readonly string id = $"timeline-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource closed = new();
+    private ElementReference canvas;
+    private DotNetObjectReference<TimelinePicture>? self;
+    private IJSObjectReference? script;
+    private CancellationTokenSource settling = new();
+    private TimelineSelection? shown;
+    private bool isDark;
+    private bool isDrawing;
+    private bool isOutOfDate;
+
+    protected override void OnInitialized()
+    {
+        Drawing.NeedsDrawing += NeedsDrawing;
+        Drawing.View.ViewChanged += ViewChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (isDark == Dark) return;
+        isDark = Dark;
+        await ChangeAsync(view => view.Theme = Dark ? DBADash.Timeline.TimelineTheme.Dark : DBADash.Timeline.TimelineTheme.Light);
+        NeedsDrawing();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await TryAsync(async () =>
+        {
+            script = await Script.StartTimelineAsync(canvas, self = DotNetObjectReference.Create(this));
+            NeedsDrawing();
+        });
+    }
+
+    private void ViewChanged(object? sender, EventArgs e) => _ = InvokeAsync(SettleAsync);
+
+    private async Task SettleAsync()
+    {
+        settling.Cancel();
+        settling = CancellationTokenSource.CreateLinkedTokenSource(closed.Token);
+        await TryAsync(async () =>
+        {
+            await Task.Delay(Settling, settling.Token);
+            await OnSettled.InvokeAsync();
+        });
+    }
+
+    private void NeedsDrawing() => _ = InvokeAsync(DrawAsync);
+
+    /// <summary>Draws until it is up to date, waiting for the browser to show each picture before the next.  Changes in the meantime are all in the next one.</summary>
+    private async Task DrawAsync()
+    {
+        isOutOfDate = true;
+        if (isDrawing || script == null) return;
+        isDrawing = true;
+        await TryAsync(async () =>
+        {
+            while (isOutOfDate)
+            {
+                isOutOfDate = false;
+                var (image, width, height) = await Drawing.DrawAsync();
+                await script.InvokeVoidAsync("show", closed.Token, image, width, height);
+            }
+        });
+        isDrawing = false;
+    }
+
+    private Task ChangeAsync(Action<DBADash.Timeline.TimelineView> change) => TryAsync(async () =>
+    {
+        await Drawing.ChangeAsync(change);
+        ShowSelection();
+    });
+
+    private void ShowSelection()
+    {
+        if (ReferenceEquals(shown, Drawing.Selection)) return;
+        shown = Drawing.Selection;
+        StateHasChanged();
+    }
+
+    private async Task TryAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException or ObjectDisposedException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            await OnError.InvokeAsync(ex);
+        }
+    }
+
+    [JSInvokable]
+    public Task ResizeAsync(double width, double height, double pixelRatio) => TryAsync(async () =>
+    {
+        await Drawing.ResizeAsync(width, height, pixelRatio);
+        await SettleAsync();
+    });
+
+    /// <returns>The pointer to show</returns>
+    [JSInvokable]
+    public async Task<string?> InputAsync(TimelineInput[] inputs)
+    {
+        string? cursor = null;
+        await TryAsync(async () =>
+        {
+            cursor = await Drawing.InputAsync(inputs.Take(MaxInputs));
+            ShowSelection();
+        });
+        return cursor;
+    }
+
+    [JSInvokable]
+    public TimelineTip? Tip(double x, double y) => closed.IsCancellationRequested ? null : Drawing.Tip(x, y);
+
+    public async ValueTask DisposeAsync()
+    {
+        Drawing.NeedsDrawing -= NeedsDrawing;
+        Drawing.View.ViewChanged -= ViewChanged;
+        await closed.CancelAsync();
+        self?.Dispose();
+        try
+        {
+            if (script != null)
+            {
+                await script.InvokeVoidAsync("stop");
+                await script.DisposeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+            // The page has gone, and the script with it
+        }
+    }
+}

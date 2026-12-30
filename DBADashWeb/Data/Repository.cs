@@ -1,6 +1,9 @@
+using DBADash.PerformanceInsights;
+using DBADash.Reports;
 using DBADashWeb.Security;
 using Microsoft.Data.SqlClient;
 using System.Data;
+using System.Globalization;
 
 namespace DBADashWeb.Data;
 
@@ -10,13 +13,172 @@ namespace DBADashWeb.Data;
 /// </summary>
 public sealed class Repository(UserSession session, RepositoryConnections connections, InstanceScopes scopes)
 {
+    public const int ReportTimeoutSeconds = 120;
+
     /// <summary>Runs a stored procedure for its first result.  Refused if it could return something for an instance the person can't see.</summary>
     public async Task<DataTable> QueryAsync(string procedure, IReadOnlyList<SqlParameter> parameters, CancellationToken token = default)
     {
+        var access = await CheckAsync(procedure, parameters, token);
+        return await RunAsync(access, procedure, CommandType.StoredProcedure, parameters, token);
+    }
+
+    /// <summary>Runs a report's stored procedure for all of its results, up to a number of rows of each.  Refused as <see cref="QueryAsync"/> is.</summary>
+    public async Task<ReportData> RunReportAsync(string procedure, IReadOnlyList<SqlParameter> parameters, int maxRows, CancellationToken token)
+    {
+        var access = await CheckAsync(procedure, parameters, token);
+        await using var open = await connections.OpenAsync(access.DatabaseUser, token);
+        var messages = new List<string>();
+        // Only what the procedure says itself (PRINT and RAISERROR), not the warnings that come the same way
+        void Message(object sender, SqlInfoMessageEventArgs e) => messages.AddRange(e.Errors.Cast<SqlError>().Where(x => x.Number is 0 or 50000).Select(x => x.Message));
+        open.Connection.InfoMessage += Message;
+        await using var command = new SqlCommand(procedure, open.Connection) { CommandType = CommandType.StoredProcedure, CommandTimeout = ReportTimeoutSeconds };
+        command.Parameters.AddRange(parameters.ToArray());
+        try
+        {
+            // Read off the page's thread, which the rest of the page is waiting for
+            await using var stop = token.Register(command.Cancel);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            var data = await Task.Run(() => ReportResultLoader.Load(reader, maxRows), token);
+            return new ReportData(data, messages);
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(token);
+        }
+        finally
+        {
+            command.Parameters.Clear();
+            open.Connection.InfoMessage -= Message;
+        }
+    }
+
+    /// <summary>
+    /// Reads something about one instance with code that is shared with the other apps.  Refused if the person can't see the instance, but it is up
+    /// to the code to read nothing about any other.
+    /// </summary>
+    public async Task<T> ReadInstanceAsync<T>(int instanceID, Func<SqlConnection, CancellationToken, T> read, CancellationToken token)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        if (!scope.Includes(instanceID)) throw new InstanceAccessException("You don't have access to this instance.");
+        await using var open = await connections.OpenAsync(access.DatabaseUser, token);
+        try
+        {
+            return await Task.Run(() => read(open.Connection, token), token);
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(token);
+        }
+    }
+
+    /// <summary>The choices for a report's parameter, from the procedure it names</summary>
+    public async Task<DataTable> GetPickerItemsAsync(string procedure, CancellationToken token = default) => await QueryAsync(procedure, [], token);
+
+    /// <summary>The custom reports the person's database user can run, as dbo.CustomReport_Get returns them.  They have no data in them.</summary>
+    public async Task<DataTable> GetCustomReportsAsync(CancellationToken token = default) =>
+        await RunAsync(await session.GetAccessAsync(), "dbo.CustomReport_Get", CommandType.StoredProcedure, [], token);
+
+    /// <summary>The folders reports have been put in: schema, procedure and path</summary>
+    public async Task<DataTable> GetReportFoldersAsync(CancellationToken token = default) =>
+        await RunAsync(await session.GetAccessAsync(), "dbo.CustomReportFolder_Get", CommandType.StoredProcedure, [], token);
+
+    /// <summary>The tags of the instances the person can see, for reports that are only for some tags</summary>
+    public async Task<ILookup<int, ReportTag>> GetInstanceTagsAsync(CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        var tags = await RunAsync(access, "dbo.InstanceTagValues_Get", CommandType.StoredProcedure, [], token);
+        return tags.Rows.Cast<DataRow>().Where(r => scope.Includes((int)r[0])).ToLookup(r => (int)r[0], r => new ReportTag { TagName = r[1] as string, TagValue = r[2] as string });
+    }
+
+    /// <summary>The thresholds SQL Patching is coloured by</summary>
+    public async Task<PatchingThresholds> GetPatchingThresholdsAsync(CancellationToken token = default)
+    {
+        var values = await GetSettingsAsync("GUI%Threshold", token);
+        return PatchingThresholds.From(values.GetValueOrDefault);
+    }
+
+    /// <summary>How long a sleeping session can have a transaction open for before it is a problem</summary>
+    public async Task<IdleTransactionThresholds> GetIdleTransactionThresholdsAsync(CancellationToken token = default)
+    {
+        var values = await GetSettingsAsync("Idle%ThresholdForSleepingSessionWithOpenTran", token);
+        double Value(string name, double otherwise) => values.GetValueOrDefault(name) is { } value ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : otherwise;
+        return new IdleTransactionThresholds(Value(IdleTransactionThresholds.WarningSetting, IdleTransactionThresholds.Default.WarningSec), Value(IdleTransactionThresholds.CriticalSetting, IdleTransactionThresholds.Default.CriticalSec));
+    }
+
+    /// <summary>The repository's settings with names like this, without the ones that aren't set</summary>
+    private async Task<Dictionary<string, object?>> GetSettingsAsync(string like, CancellationToken token)
+    {
+        var settings = await RunAsync(await session.GetAccessAsync(), "SELECT SettingName, SettingValue FROM dbo.Settings WHERE SettingName LIKE @Name", CommandType.Text, [new SqlParameter("@Name", like)], token);
+        return settings.Rows.Cast<DataRow>().Where(r => r[1] is not DBNull).ToDictionary(r => (string)r[0], r => (object?)r[1], StringComparer.OrdinalIgnoreCase);
+    }
+
+    #region Plans and deadlocks
+
+    /// <summary>A deadlock's graph, or null if it wasn't kept</summary>
+    public async Task<string?> GetDeadlockGraphAsync(int instanceID, DateTime eventTimeUtc, byte[] hash, CancellationToken token = default)
+    {
+        var graph = await QueryAsync("dbo.DeadlockGraph_Get", [new SqlParameter("@InstanceID", instanceID), new SqlParameter("@EventTime", SqlDbType.DateTime2) { Scale = 3, Value = eventTimeUtc }, new SqlParameter("@DeadlockHash", SqlDbType.Binary, 16) { Value = hash }], token);
+        return graph.Rows.Count == 1 ? graph.Rows[0][0] as string : null;
+    }
+
+    /// <summary>
+    /// The plan of a statement in Query Stats, or null if it wasn't captured.  The procedure isn't given an instance to check, but says which one
+    /// the statement ran on, so that is checked before anything is returned.
+    /// </summary>
+    public async Task<string?> GetQueryStatsPlanAsync(long statementID, byte[] planHash, CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        var plan = await RunAsync(access, "dbo.QueryStatsPlan_Get", CommandType.StoredProcedure, [new SqlParameter("@StatementID", statementID), new SqlParameter("@query_plan_hash", SqlDbType.Binary, 8) { Value = planHash }], token);
+        if (plan.Rows.Count == 0) return null;
+        if (!scope.Includes((int)plan.Rows[0]["InstanceID"])) throw new InstanceAccessException("You don't have access to this instance.");
+        return Unzip(plan.Rows[0]["query_plan_compressed"]);
+    }
+
+    /// <summary>
+    /// The plan of a query in a running queries snapshot, or null if there isn't one.  Plans are kept once for all of the instances, so someone who
+    /// can't see them all has to have the instance the query ran on, and it has to have been in the snapshot.
+    /// </summary>
+    public async Task<string?> GetRunningQueryPlanAsync(RunningQueryPlan query, CancellationToken token = default)
+    {
+        var access = await session.GetAccessAsync();
+        var (scope, _) = await scopes.GetAsync(access);
+        SqlParameter[] Key() =>
+        [
+            new("@plan_handle", SqlDbType.VarBinary, 64) { Value = query.PlanHandle }, new("@query_plan_hash", SqlDbType.Binary, 8) { Value = query.PlanHash },
+            new("@statement_start_offset", query.StatementStart), new("@statement_end_offset", query.StatementEnd)
+        ];
+        if (scope.IsRestricted)
+        {
+            const string ran = """
+                SELECT TOP(1) 1
+                FROM dbo.RunningQueries
+                WHERE InstanceID = @InstanceID
+                AND SnapshotDateUTC = @SnapshotDate
+                AND plan_handle = @plan_handle
+                AND query_plan_hash = @query_plan_hash
+                AND statement_start_offset = @statement_start_offset
+                AND statement_end_offset = @statement_end_offset
+                """;
+            var found = scope.Includes(query.InstanceID) ? await RunAsync(access, ran, CommandType.Text, [.. Key(), new SqlParameter("@InstanceID", query.InstanceID), new SqlParameter("@SnapshotDate", SqlDbType.DateTime2) { Value = query.SnapshotDateUtc }], token) : null;
+            if (found is not { Rows.Count: > 0 }) throw new InstanceAccessException("You don't have access to this instance.");
+        }
+        var plan = await RunAsync(access, "dbo.QueryPlan_Get", CommandType.StoredProcedure, Key(), token);
+        return plan.Rows.Count == 0 ? null : Unzip(plan.Rows[0][0]);
+    }
+
+    private static string? Unzip(object value) => value is byte[] { Length: > 0 } compressed ? DBADash.SMOBaseClass.Unzip(compressed) : null;
+
+    #endregion Plans and deadlocks
+
+    private async Task<UserAccess> CheckAsync(string procedure, IReadOnlyList<SqlParameter> parameters, CancellationToken token)
+    {
         var access = await session.GetAccessAsync();
         var (scope, otherNames) = await scopes.GetAsync(access);
-        await InstanceGuard.CheckAsync(scope, procedure, parameters, id => DatabaseInstanceAsync(access, id, token), () => Task.FromResult(otherNames));
-        return await RunAsync(access, procedure, CommandType.StoredProcedure, parameters, token);
+        await InstanceGuard.CheckAsync(scope, procedure, parameters, (name, id) => OwnerAsync(access, name, id, token), () => Task.FromResult(otherNames));
+        return access;
     }
 
     /// <summary>The instances for the tree: the ones the person can see that match the filters.</summary>
@@ -81,9 +243,18 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         await QueryAsync("DBADash.User_Upd", [new SqlParameter("@UserID", user.UserID), new SqlParameter("@TimeZone", (object?)timeZone ?? DBNull.Value), new SqlParameter("@Theme", (object?)theme ?? DBNull.Value)], token);
     }
 
-    private async Task<int?> DatabaseInstanceAsync(UserAccess access, int databaseID, CancellationToken token)
+    /// <summary>The instance that one of <see cref="InstanceGuard.OwnedIDs"/> belongs to</summary>
+    private async Task<int?> OwnerAsync(UserAccess access, string name, long id, CancellationToken token)
     {
-        var result = await RunAsync(access, "SELECT InstanceID FROM dbo.Databases WHERE DatabaseID = @DatabaseID", CommandType.Text, [new SqlParameter("@DatabaseID", databaseID)], token);
+        var query = name.ToUpperInvariant() switch
+        {
+            "DATABASEID" => "SELECT InstanceID FROM dbo.Databases WHERE DatabaseID = @ID",
+            "DRIVEID" => "SELECT InstanceID FROM dbo.Drives WHERE DriveID = @ID",
+            "FILEID" => "SELECT D.InstanceID FROM dbo.DBFiles F JOIN dbo.Databases D ON D.DatabaseID = F.DatabaseID WHERE F.FileID = @ID",
+            "OBJECTID" => "SELECT D.InstanceID FROM dbo.DBObjects O JOIN dbo.Databases D ON D.DatabaseID = O.DatabaseID WHERE O.ObjectID = @ID",
+            _ => throw new ArgumentOutOfRangeException(nameof(name))
+        };
+        var result = await RunAsync(access, query, CommandType.Text, [new SqlParameter("@ID", id)], token);
         return result.Rows.Count == 1 ? (int)result.Rows[0][0] : null;
     }
 
@@ -98,7 +269,7 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         return table;
     }
 
-    private static SqlParameter IDs(string name, IEnumerable<int> ids)
+    internal static SqlParameter IDs(string name, IEnumerable<int> ids)
     {
         var table = new DataTable();
         table.Columns.Add("ID", typeof(int));
@@ -108,6 +279,12 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
 
     private static string EscapeLike(string text) => text.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
 }
+
+/// <summary>What identifies the plan of a query that was running</summary>
+public sealed record RunningQueryPlan(int InstanceID, DateTime SnapshotDateUtc, byte[] PlanHandle, byte[] PlanHash, int StatementStart, int StatementEnd);
+
+/// <param name="Messages">What the procedure said about its results</param>
+public sealed record ReportData(DataSet Results, IReadOnlyList<string> Messages);
 
 public sealed record Tag(int TagID, string Name, string Value);
 

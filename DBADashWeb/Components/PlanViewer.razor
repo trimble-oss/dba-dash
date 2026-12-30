@@ -1,0 +1,369 @@
+@using DBADash.QueryPlan
+@using DBADash.QueryPlan.Layout
+@using DBADash.QueryPlan.Model
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using System.Data
+@using System.Globalization
+@using System.Text
+@implements IDisposable
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@* A query plan, laid out as the Windows app's viewer is. *@
+
+<div class="viewer graph-viewer" role="dialog" aria-label="@Target.Title">
+    <div class="viewer-bar">
+        <h3>@Target.Title</h3>
+        <span class="summary">@view?.Summary</span>
+        <span class="space"></span>
+        @if (!string.IsNullOrWhiteSpace(xml))
+        {
+            <button type="button" title="Save the plan, to open in SSMS or the Windows app" @onclick="DownloadAsync">Download</button>
+        }
+        <button type="button" @onclick="OnClose">Close</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (message != null)
+    {
+        <p class="note">@message</p>
+    }
+    else if (view == null && error == null)
+    {
+        <p class="loading">Loading…</p>
+    }
+    @if (statements != null && plan!.Statements.Count > 1)
+    {
+        <details class="statements" open>
+            <summary>@plan.Statements.Count statements</summary>
+            <ReportGrid Result="statements" IsCurrent="row => ReferenceEquals(StatementOf(row), view?.Statement)" OnLink="link => ShowStatementAsync(StatementOf(link.Row))" />
+        </details>
+    }
+    @if (view is { } shown)
+    {
+        <div class="tabs" role="tablist">
+            @foreach (var (name, count) in Tabs(shown))
+            {
+                <button type="button" role="tab" aria-selected="@(name == tab ? "true" : "false")" @onclick="() => tab = name">@name@(count > 0 ? $" ({count})" : null)</button>
+            }
+        </div>
+        <div class="graph-tab" hidden="@(tab != PlanTab)">
+            <GraphView @ref="graph" Graph="shown" Dark="Dark" Label="@($"Query plan: {shown.Summary}.  The {PlanView.OperatorsTab} tab has the same operators as a list.")" OnClick="at => ChangeAsync(v => { v.Click(at.X, at.Y); return null; })" OnKey="key => ChangeAsync(v => v.Move(key))" OnError="Fail">
+                <Tools>
+                    <label title="How wide the operators are drawn.  @PlanLayoutChoices.OperatorWidths[width].Tip">Operators
+                        <input type="range" min="0" max="@(PlanLayoutChoices.OperatorWidths.Length - 1)" value="@width" aria-valuetext="@PlanLayoutChoices.OperatorWidths[width].Short" @oninput="e => ArrangeAsync(int.Parse((string)e.Value!, CultureInfo.InvariantCulture), spacing)" />
+                        <output class="operators">@PlanLayoutChoices.OperatorWidths[width].Short</output>
+                    </label>
+                    <label title="How much room is left between the columns of operators.  @PlanLayoutChoices.ColumnSpacings[spacing].Tip">Columns
+                        <input type="range" min="0" max="@(PlanLayoutChoices.ColumnSpacings.Length - 1)" value="@spacing" aria-valuetext="@PlanLayoutChoices.ColumnSpacings[spacing].Text" @oninput="e => ArrangeAsync(width, int.Parse((string)e.Value!, CultureInfo.InvariantCulture))" />
+                        <output class="columns">@PlanLayoutChoices.ColumnSpacings[spacing].Text</output>
+                    </label>
+                    @if (shown.Metrics.Count > 0)
+                    {
+                        <label title="What the bars on the operators measure">Show
+                            <select value="@shown.Metric" @onchange="e => ChangeAsync(v => { v.Metric = Enum.Parse<PlanHeatMetric>((string)e.Value!); return null; })">
+                                @foreach (var metric in shown.Metrics)
+                                {
+                                    <option value="@metric">@PlanLayoutMetrics.NameOf(metric)</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                    <input type="search" placeholder="Find" aria-label="Find an operator" title="Find an operator, table, index or predicate - or a node's number" maxlength="200" value="@find" @onchange="FindAsync" />
+                    @if (!string.IsNullOrWhiteSpace(find))
+                    {
+                        <span role="status">@(shown.Matches == 0 ? "Not found" : $"{shown.Match} of {shown.Matches}")</span>
+                        <button type="button" disabled="@(shown.Matches < 2)" @onclick="() => ChangeAsync(v => v.NextMatch())">Next</button>
+                    }
+                    @if (shown.HasCollapsed)
+                    {
+                        <button type="button" title="Show every input hidden by collapsing" @onclick="() => ChangeAsync(v => { v.ExpandAll(); return null; })">Expand All</button>
+                    }
+                </Tools>
+                <Properties>
+                    <aside class="properties" aria-label="Properties">
+                        @if (shown.Selected is { } op)
+                        {
+                            <h4>@op.DisplayName <span class="faint">(node @op.NodeId)</span></h4>
+                            <p class="faint">@shown.Description</p>
+                        }
+                        else
+                        {
+                            <h4>Statement</h4>
+                        }
+                        @foreach (var finding in shown.Findings)
+                        {
+                            <div class="insight @PlanView.Level(finding.Severity)">
+                                <span title="@shown.Expanded(finding.Text)">@finding.Text</span>
+                                @if (finding.MissingIndex is { } missing)
+                                {
+                                    @if (shown.AdviceFor(missing) is { Length: > 0 } advice)
+                                    {
+                                        <span>@($"\nAdvice: {advice}.")</span>
+                                    }
+                                    <button type="button" class="link" @onclick="@(() => Open("Missing Index", shown.ScriptFor(missing)))">View T-SQL</button>
+                                }
+                                @if (finding.IsCombinedWarning)
+                                {
+                                    <button type="button" class="link" @onclick="@(() => Open("Warnings", finding.FullText!))">Show all @finding.WarningCount</button>
+                                }
+                                @if (shown.Selected == null)
+                                {
+                                    @foreach (var target in finding.Operators.Take(MaxOperatorLinks))
+                                    {
+                                        <button type="button" class="link" @onclick="() => GoToAsync(target.NodeId)">Go to @target.DisplayName (node @target.NodeId)</button>
+                                    }
+                                }
+                            </div>
+                        }
+                        @if (shown.Findings.Count == 0 && shown.Selected == null)
+                        {
+                            <p class="insight">No warnings or missing indexes in this statement.</p>
+                        }
+                        <table>
+                            <tbody>
+                                @foreach (var row in shown.Properties())
+                                {
+                                    <tr class="@(row.IsHeading ? "bold" : null)">
+                                        <th scope="row" class="depth-@Math.Min(row.Depth, 4)">@row.Name</th>
+                                        <td>
+                                            @if (row.FullText is { } full)
+                                            {
+                                                <button type="button" class="link" @onclick="() => Open(row.Name, full)">@Short(row.Value)</button>
+                                            }
+                                            else
+                                            {
+                                                @row.Value
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </aside>
+                </Properties>
+            </GraphView>
+        </div>
+        @if (shown.Lists.FirstOrDefault(l => l.Name == tab) is { } list)
+        {
+            <div class="list-tab">
+                @if (list.Note != null)
+                {
+                    <p class="note">@list.Note</p>
+                }
+                <ReportGrid @key="list" Result="list.Grid" Wrap="list.Wrap" OnLink="link => FollowAsync(shown, list, link.Column, link.Row)" />
+                @if (!string.IsNullOrEmpty(list.Script))
+                {
+                    <pre tabindex="0">@list.Script</pre>
+                }
+            </div>
+        }
+        else if (tab is QueryTab or XmlTab)
+        {
+            <pre tabindex="0">@(tab == QueryTab ? shown.Statement.StatementText : ShownXml)</pre>
+        }
+    }
+</div>
+@if (text is { } open)
+{
+    <TextViewer Title="@open.Title" Text="@open.Text" OnClose="() => text = null" />
+}
+
+@code {
+    private const string PlanTab = "Plan", QueryTab = "Query", XmlTab = "XML";
+    private const int MaxOperatorLinks = 5;
+    private const string LayoutSetting = "planLayout";
+
+    /// <summary>The most of the XML to put in the page.  All of it is in the download</summary>
+    private const int MaxXml = 1_000_000;
+
+    [Parameter, EditorRequired] public LinkTarget.Plan Target { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private GraphView? graph;
+    private string? xml;
+    private ExecutionPlan? plan;
+    private IReadOnlyList<PlanStatementSummary> summaries = [];
+    private RunResult? statements;
+    private PlanView? view;
+    private string tab = PlanTab;
+    private string? find;
+    private int width = Array.FindIndex(PlanLayoutChoices.OperatorWidths, w => w.Width == PlanNodeWidth.Normal);
+    private int spacing = Array.FindIndex(PlanLayoutChoices.ColumnSpacings, s => s.Spacing == PlanColumnSpacing.Normal);
+    private (string Title, string Text)? text;
+    private string? message;
+    private string? error;
+
+    private string ShownXml => xml!.Length <= MaxXml ? xml : xml[..MaxXml] + "…\n\nThis is the start of it.  Download has it all.";
+
+    private static IEnumerable<(string Name, int Count)> Tabs(PlanView view) => [(PlanTab, 0), .. view.Lists.Select(l => (l.Name, l.Count)), (QueryTab, 0), (XmlTab, 0)];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            xml = await Target.Load(Repository, closed.Token);
+            if (string.IsNullOrWhiteSpace(xml))
+            {
+                message = Target.Missing;
+                return;
+            }
+            if (xml.Length > GraphImage.MaxXml)
+            {
+                message = "This is too large to show here.  Download it to open in SSMS or the Windows app.";
+                return;
+            }
+            // As they were left, in this browser
+            if (await Script.RecallAsync(LayoutSetting) is { Length: 2 } saved)
+            {
+                if (saved[0] >= 0 && saved[0] < PlanLayoutChoices.OperatorWidths.Length) width = saved[0];
+                if (saved[1] >= 0 && saved[1] < PlanLayoutChoices.ColumnSpacings.Length) spacing = saved[1];
+            }
+            var opened = await DrawingQueue.RunAsync(() =>
+            {
+                var parsed = PlanParser.Parse(xml);
+                var all = PlanStatementSummary.For(parsed);
+                return (Plan: parsed, All: all, Grid: PlanView.StatementGrid(all), First: (parsed.PrimaryStatement ?? parsed.Statements.FirstOrDefault()) is { } first ? NewView(first) : null);
+            }, closed.Token);
+            if (closed.IsCancellationRequested)
+            {
+                opened.First?.Dispose();
+                return;
+            }
+            await AddColorsAsync([opened.Grid], opened.First);
+            (plan, summaries, statements, view) = (opened.Plan, opened.All, opened.Grid, opened.First);
+            if (view == null) message = "There are no statements in this plan.";
+            else if (Target.Tab is { } wanted && view.Lists.Any(l => l.Name == wanted)) tab = wanted;
+        }
+        catch (PlanParseException ex)
+        {
+            message = "This can't be opened as a query plan.  " + ex.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private PlanView NewView(PlanStatement statement) => new(statement, PlanLayoutChoices.OperatorWidths[width].Width, PlanLayoutChoices.ColumnSpacings[spacing].Spacing);
+
+    private async Task ArrangeAsync(int newWidth, int newSpacing)
+    {
+        (width, spacing) = (newWidth, newSpacing);
+        await ChangeAsync(v => v.Arrange(PlanLayoutChoices.OperatorWidths[newWidth].Width, PlanLayoutChoices.ColumnSpacings[newSpacing].Spacing));
+        await Script.RememberAsync(LayoutSetting, [newWidth, newSpacing]);
+    }
+
+    private void Fail(Exception ex) => error = Errors.Describe(ex);
+
+    private Task AddColorsAsync(IEnumerable<RunResult> grids, PlanView? view) => Script.AddColorsAsync(CellColors.In(grids.Concat(view?.Lists.Select(l => l.Grid) ?? [])));
+
+    private PlanStatement StatementOf(DataRow row) => summaries.First(s => s.Ordinal == (int)row[PlanStatementGrid.Ordinal]).Statement;
+
+    private async Task ShowStatementAsync(PlanStatement statement)
+    {
+        if (ReferenceEquals(view?.Statement, statement)) return;
+        try
+        {
+            var next = await DrawingQueue.RunAsync(() => NewView(statement), closed.Token);
+            await AddColorsAsync([], next);
+            // The one before isn't disposed until it can't be being drawn
+            replaced.Add(view!);
+            (view, find) = (next, null);
+            if (Tabs(next).All(t => t.Name != tab)) tab = PlanTab;
+        }
+        catch (OperationCanceledException)
+        {
+            // It was closed
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    /// <param name="change">Returns a place to scroll to, or null</param>
+    private async Task ChangeAsync(Func<PlanView, double[]?> change)
+    {
+        if (graph != null && view is { } changing) await graph.UpdateAsync(() => change(changing));
+    }
+
+    private Task FindAsync(ChangeEventArgs e)
+    {
+        find = e.Value as string;
+        return ChangeAsync(v => v.Find(find));
+    }
+
+    private Task GoToAsync(int nodeID)
+    {
+        tab = PlanTab;
+        return ChangeAsync(v => v.Select(nodeID));
+    }
+
+    private void Open(string title, string value) => text = (title, value);
+
+    private static string Short(string? value) => value is { Length: > 120 } ? value[..120] + "…" : value ?? string.Empty;
+
+    /// <summary>What a link in one of the lists does</summary>
+    private async Task FollowAsync(PlanView shown, PlanList list, string column, DataRow row)
+    {
+        var index = row.Table.Columns.Contains(PlanView.IndexColumn) && row[PlanView.IndexColumn] is int i ? i : 0;
+        switch (list.Name, column)
+        {
+            case (PlanView.OperatorsTab, PlanOperatorGrid.SeekPredicate or PlanOperatorGrid.Predicate):
+                var op = shown.Statement.Operators.First(o => o.NodeId == (int)row[PlanOperatorGrid.NodeId]);
+                Open(column == PlanOperatorGrid.Predicate ? "Predicate" : "Seek Predicate", PlanScripts.Predicate(shown.Statement, column == PlanOperatorGrid.Predicate ? op.Predicate : op.SeekPredicate));
+                break;
+            case (PlanView.MissingIndexesTab, _):
+                Open("Missing Index", shown.ScriptFor(shown.Statement.MissingIndexes[index]));
+                break;
+            case (PlanView.ExpressionsTab, "Name"):
+                Open("Expression " + shown.Statement.Expressions[index].DisplayName, PlanScripts.Expression(shown.Statement.Expressions[index]));
+                break;
+            case (PlanView.WaitsTab, _):
+                if (PlanView.WaitHelp(row["WaitType"] as string) is { } address) await Script.OpenAsync(address);
+                break;
+            default:
+                if (row[PlanView.NodeColumn] is int node) await GoToAsync(node);
+                else tab = PlanTab; // It is about the statement
+                break;
+        }
+    }
+
+    /// <summary>As SSMS saves them</summary>
+    private async Task DownloadAsync()
+    {
+        try
+        {
+            await Script.DownloadAsync("QueryPlan.sqlplan", [.. Encoding.Unicode.Preamble, .. Encoding.Unicode.GetBytes(xml!)]);
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private readonly List<PlanView> replaced = [];
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        _ = DisposeViewsAsync();
+    }
+
+    private async Task DisposeViewsAsync()
+    {
+        if (graph != null) await graph.FinishAsync();
+        replaced.ForEach(v => v.Dispose());
+        view?.Dispose();
+    }
+}

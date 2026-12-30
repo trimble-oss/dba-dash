@@ -16,6 +16,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="ReportData.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\DBADash.QueryPlan.Test\Plans\*.sqlplan" LinkBase="Plans" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\DBADash.Deadlock.Test\Graphs\*.xdl" LinkBase="Graphs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DBADashWeb\DBADashWeb.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,169 @@
+@using DBADash.Timeline
+@using DBADashGUI.CustomReports
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@implements IAsyncDisposable
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@inject NavigationManager Navigation
+@* When the elastic jobs of a job database ran, and against which targets. *@
+
+<div class="timeline" aria-busy="@(loading ? "true" : "false")">
+    <div class="report-bar">
+        <h2>Elastic Job Timeline</h2>
+        <label title="Show each job's steps beneath it: a bar for each run of the step.  Expand a step for a row for each target"><input type="checkbox" @bind="steps" @bind:after="LoadAsync" /> Steps</label>
+        <label title="Only executions that failed, were retried, canceled or skipped"><input type="checkbox" @bind="problemsOnly" @bind:after="LoadAsync" /> Problems only</label>
+        <input type="search" placeholder="Filter jobs" aria-label="Filter jobs" maxlength="128" @oninput="e => ChangeAsync(view => view.Filter = e.Value as string ?? string.Empty)" />
+        <span class="space"></span>
+        <button type="button" title="Show the whole period (0)" @onclick="() => ChangeAsync(view => view.ResetZoom())">Reset zoom</button>
+        <button type="button" title="Save a picture of it, with all of the rows" @onclick="SaveAsync">Save image</button>
+        <button type="button" disabled="@loading" @onclick="RefreshAsync">Refresh</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <TimelinePicture Drawing="drawing" Dark="Dark" Label="Elastic job timeline" OnError="Fail" />
+</div>
+@if (execution != null)
+{
+    <div class="viewer graph-viewer" role="dialog" aria-label="@execution.Name">
+        <div class="viewer-bar"><h3>@execution.Name</h3><button type="button" @onclick="CloseAsync">Close</button></div>
+        <div class="list-tab"><ReportView @key="execution" Request="execution" Scope="Scope" RenewDates="RenewDates" Dark="Dark" OnNavigate="OnNavigate" History="History" Entry="@Entry" /></div>
+    </div>
+}
+
+@code {
+    private const string Name = "Elastic Job Timeline";
+
+    [Parameter, EditorRequired] public ReportScope Scope { get; set; } = null!;
+    /// <summary>Moves dates like the last hour on to now, which loads what they are for.  False if they are the same, so there is only this to load</summary>
+    [Parameter] public Func<bool>? RenewDates { get; set; }
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback<LinkTarget.Node> OnNavigate { get; set; }
+    /// <summary>What has been opened from the timeline</summary>
+    [Parameter, EditorRequired] public PageHistory History { get; set; } = null!;
+    /// <summary>The entry of it to show</summary>
+    [Parameter, EditorRequired] public string Entry { get; set; } = null!;
+
+    private TimelineDrawing drawing = null!;
+    private ReportScope? loaded;
+    private TimeZoneInfo? zone;
+    private CancellationTokenSource stop = new();
+    private JobTimelineModel? model;
+    private Dictionary<TimelineBar, ElasticJobTimelineModel.BarInfo> details = [];
+    private List<Guid?> executions = [];
+    private bool steps;
+    private bool problemsOnly;
+    private ReportRequest? execution;
+    private string? error;
+    private bool loading;
+
+    protected override void OnInitialized()
+    {
+        drawing = new TimelineDrawing(() => Local(DateTime.UtcNow));
+        var view = drawing.View;
+        view.EmptyText = "No elastic job executions in the selected period";
+        view.BarDetailsProvider = bar => details.TryGetValue(bar, out var info) ? ElasticJobTimelineModel.Details(bar, info) : null!;
+        view.BarActivated += (_, bar) =>
+        {
+            if (bar.HistoryId is not { } index || index < 0 || index >= executions.Count || executions[index] is not { } id) return;
+            var opened = new ReportRequest(ElasticJobHistory.TargetsInstance) { Title = bar.JobName }.With("@InstanceID", bar.InstanceId).With("@JobID", bar.JobId).With("@job_execution_id", id);
+            _ = InvokeAsync(() => History.Open(Navigation, Name, Name, new ReportStep(opened)));
+        };
+    }
+
+    private DateTime Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Scope.Zone);
+
+    /// <summary>Back to the timeline, or on to it if something was opened from the execution</summary>
+    private Task CloseAsync()
+    {
+        if (History.BackTo(Name) != null) return Script.BackAsync(History);
+        History.Open(Navigation, Name, Name, new ReportStep(null));
+        return Task.CompletedTask;
+    }
+
+    protected override void OnParametersSet()
+    {
+        execution = History.For(Name)?.Request;
+        if (ReferenceEquals(loaded, Scope)) return;
+        loaded = Scope;
+        // Not waited for: it needs to be on the page first, to know its size
+        _ = InvokeAsync(LoadAsync);
+    }
+
+    private Task RefreshAsync() => RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await stop.CancelAsync();
+        stop = new CancellationTokenSource();
+        var token = stop.Token;
+        loading = true;
+        error = null;
+        try
+        {
+            var (scope, withSteps, instanceID) = (Scope, steps, Scope.Instances[0].InstanceID);
+            await drawing.WaitForSizeAsync(token);
+            var gap = Math.Max(1, TimelineData.GapFor(scope.ToUtc - scope.FromUtc, Math.Max(500, drawing.View.TimeAxisWidth)));
+            var data = await new TimelineQueries(Repository).ElasticJobsAsync(instanceID, scope.FromUtc, scope.ToUtc, withSteps, problemsOnly, gap, scope.Zone, token);
+            var info = new Dictionary<TimelineBar, ElasticJobTimelineModel.BarInfo>();
+            var before = model;
+            var built = await Task.Run(() => ElasticJobTimelineModel.Build(data, instanceID, withSteps, before, info), token);
+            token.ThrowIfCancellationRequested();
+            var reset = !scope.Zone.Equals(zone);
+            await drawing.ChangeAsync(view =>
+            {
+                (model, details, zone) = (built, info, scope.Zone);
+                executions = [.. data.Rows.Cast<System.Data.DataRow>().Select(r => r["job_execution_id"] as Guid?)];
+                view.Title = scope.Instances[0].DisplayName;
+                view.Banner = ElasticJobTimelineModel.MergedText(data);
+                view.SetData(built, Local(scope.FromUtc), Local(scope.ToUtc), reset);
+            });
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) Fail(ex);
+        }
+        if (token.IsCancellationRequested) return;
+        loading = false;
+        StateHasChanged();
+    }
+
+    private void Fail(Exception ex)
+    {
+        if (ex is not OperationCanceledException) error = Errors.Describe(ex);
+        StateHasChanged();
+    }
+
+    private async Task ChangeAsync(Action<TimelineView> change)
+    {
+        try
+        {
+            await drawing.ChangeAsync(change);
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await Script.DownloadAsync("Elastic job timeline.png", await drawing.SaveAsync());
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await stop.CancelAsync();
+        await drawing.DisposeAsync();
+    }
+}

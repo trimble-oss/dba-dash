@@ -114,7 +114,7 @@ public class AccessTests
         try
         {
             await InstanceGuard.CheckAsync(scope, procedure, parameters.Select(p => new SqlParameter(p.Name, p.Value ?? DBNull.Value)),
-                id => Task.FromResult<int?>(id switch { 10 => 1, 30 => 3, _ => null }), () => Task.FromResult<ISet<string>>(OtherNames));
+                (kind, id) => Task.FromResult<int?>((kind, id) switch { ("DatabaseID", 10) or ("FileID", 100) => 1, ("DatabaseID", 30) or ("FileID", 300) => 3, _ => null }), () => Task.FromResult<ISet<string>>(OtherNames));
             return true;
         }
         catch (InstanceAccessException)
@@ -142,6 +142,9 @@ public class AccessTests
         Assert.IsTrue(await AllowedAsync(Scope, "dbo.P", ("@DatabaseID", 10)));
         Assert.IsTrue(await AllowedAsync(Scope, "dbo.P", ("@InstanceDisplayName", "payments")));
         Assert.IsTrue(await AllowedAsync(Scope, "DBADash.User_Get", ("@UserName", "a")));
+        Assert.IsTrue(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", null), ("@InstanceIDs", Table(1, 2))), "The list is what it is limited by");
+        Assert.IsTrue(await AllowedAsync(Scope, "dbo.P", ("@FileID", 100)));
+        Assert.IsTrue(await AllowedAsync(Scope, "[dbo].[JobHistory_Get]", ("@InstanceID", 1), ("@JobID", Guid.NewGuid()), ("@instance_id", 3)), "SQL Server Agent's instance_id is a run of the job");
         Assert.IsTrue(await AllowedAsync(InstanceScope.All, "dbo.P"));
     }
 
@@ -152,6 +155,9 @@ public class AccessTests
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", 3)));
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", null)), "Null is every instance");
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceIDs", Table())), "Empty is every instance");
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", null), ("@InstanceIDs", Table())));
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", null), ("@InstanceIDs", Table(1, 3))));
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.DBOptionsDetail_Get", ("@InstanceGroupName", "azure.server")), "Doesn't say which of the server's databases");
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceIDs", "")));
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceIDs", Table(1, 3))), "One of them can't be seen");
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceIDs", "1,3")));
@@ -162,6 +168,10 @@ public class AccessTests
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@DatabaseID", -1)));
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", 1), ("@JobID", Guid.NewGuid())), "Could be a job on any instance");
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", 1), ("@object_id", 5)));
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@FileID", 300)));
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@FileID", 10)), "An ID of a database, not a file");
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceID", 1), ("@instance_id", 1)), "Only known to be a run of a job in the procedures that were checked");
+        Assert.IsFalse(await AllowedAsync(Scope, "dbo.JobHistory_Get", ("@JobID", Guid.NewGuid())), "Doesn't say which instance");
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@Instance", "SQL3")));
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@Instance", "%")));
         Assert.IsFalse(await AllowedAsync(Scope, "dbo.P", ("@InstanceGroupName", "azure.server")), "Has databases that can't be seen");

@@ -1,0 +1,171 @@
+@using DBADash.QueryPlan.Model
+@using DBADash.Reports
+@using DBADash.Timeline
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using System.Data
+@implements IAsyncDisposable
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@* One execution of a job: when its steps ran, how they went, and what they said. *@
+
+<div class="viewer graph-viewer" role="dialog" aria-label="@($"Job execution: {Execution.JobName}")">
+    <div class="viewer-bar">
+        <h3>Job execution</h3>
+        <button type="button" disabled="@(loading || previousID == null)" title="The job's execution before this" @onclick="() => GoToAsync(previousID, false)">‹ Previous</button>
+        <button type="button" disabled="@(loading || (nextID == null && !nextIsRunning))" title="The job's execution after this" @onclick="() => GoToAsync(nextID, nextIsRunning)">Next ›</button>
+        <button type="button" disabled="@loading" @onclick="() => LoadAsync(false)">Refresh</button>
+        <span class="space"></span>
+        <label title="Put each message of the step's output on its own line"><input type="checkbox" @bind="format" /> Format message</label>
+        <button type="button" @onclick="OnClose">Close</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <p class="execution-summary">@(summary ?? "Loading…")</p>
+    <div class="timeline execution-timeline">
+        <TimelinePicture Drawing="drawing" Dark="Dark" Label="When the steps ran" ShowSelected="false" OnError="Fail" />
+    </div>
+    @if (grid != null)
+    {
+        <div class="execution-steps"><ReportGrid Result="grid" EmptyText="@string.Empty" IsCurrent="row => ReferenceEquals(row, step)" OnLink="link => SelectAsync(link.Row)" /></div>
+    }
+    @if (step != null)
+    {
+        <pre tabindex="0">@JobExecution.StepDetails(step, format)</pre>
+    }
+</div>
+
+@code {
+    private static readonly PlanGridColumn[] Columns =
+    [
+        new("step_id", "Step", typeof(int)), new("step_name", "Step Name", typeof(string)), new("Status", "Status", typeof(string)), new("RunDateTime", "Start", typeof(DateTime)), new("FinishDateTime", "Finish", typeof(DateTime)),
+        new("Duration", "Duration", typeof(string)), new("Typical", "Typical", typeof(string), ToolTip: "Average duration of the last 30 successful runs before this execution"), new("retries_attempted", "Retries", typeof(int)),
+        new("sql_message_id", "Message ID", typeof(int)), new("sql_severity", "Severity", typeof(int)), new("message", "Message", typeof(string))
+    ];
+
+    [Parameter, EditorRequired] public JobExecutionKey Execution { get; set; } = null!;
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private TimelineDrawing drawing = null!;
+    private JobExecutionKey shown = null!;
+    private int? wantedStep;
+    private int? previousID;
+    private int? nextID;
+    private bool nextIsRunning;
+    private DataTable? steps;
+    private RunResult? grid;
+    private DataRow? step;
+    private string? summary;
+    private bool format = true;
+    private bool loading;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        shown = Execution;
+        wantedStep = Execution.HistoryID; // A step's bar can be opened as well as the job's
+        drawing = new TimelineDrawing(() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone));
+        var view = drawing.View;
+        (view.Title, view.EmptyText, view.ActivateHint) = ("Steps", "No history found for this execution", false);
+        view.SelectedBarChanged += (_, bar) =>
+        {
+            if (bar == null || steps == null || bar.SourceIndex < 0 || bar.SourceIndex >= steps.Rows.Count) return;
+            step = steps.Rows[bar.SourceIndex];
+            _ = InvokeAsync(StateHasChanged);
+        };
+        await LoadAsync(true);
+    }
+
+    private Task GoToAsync(int? historyID, bool running)
+    {
+        if (historyID == null && !running) return Task.CompletedTask;
+        shown = shown with { HistoryID = historyID, RunningAtUtc = null };
+        return LoadAsync(true);
+    }
+
+    private async Task LoadAsync(bool isNew)
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            var results = await new TimelineQueries(Repository).ExecutionAsync(shown, Zone, closed.Token);
+            var table = results.Tables[0];
+            JobExecution.Describe(table);
+            for (var i = 0; i < Columns.Length; i++) table.Columns[Columns[i].Name]!.SetOrdinal(i); // The grid has them in the order of the table
+            var neighbours = results.Tables.Count > 1 && results.Tables[1].Rows.Count > 0 ? results.Tables[1].Rows[0] : null;
+            (previousID, nextID, nextIsRunning) = (neighbours?["PreviousExecutionID"] as int?, neighbours?["NextExecutionID"] as int?, neighbours?["NextIsRunning"] is true);
+
+            // Stays on this one once it has finished, rather than following the job to its next
+            var outcome = table.Rows.Cast<DataRow>().FirstOrDefault(r => (int)r["step_id"] == 0);
+            if (shown.HistoryID == null && outcome != null)
+            {
+                shown = outcome["instance_id"] is int id ? shown with { HistoryID = id, RunningAtUtc = null }
+                    : shown with { RunningAtUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind((DateTime)outcome["RunDateTime"], DateTimeKind.Unspecified), Zone) };
+            }
+
+            var rows = table.Rows.Cast<DataRow>().ToList();
+            var selected = !isNew && step != null ? rows.Find(r => (int)r["step_id"] == (int)step["step_id"] && Equals(r["RunDateTime"], step["RunDateTime"]))
+                : rows.Find(r => wantedStep != null && Equals(r["instance_id"], wantedStep) && (int)r["step_id"] != 0);
+            wantedStep = null;
+            steps = table;
+            step = selected ?? JobExecution.StartRow(table);
+            summary = JobExecution.Summary(table, shown.JobName);
+            grid = rows.Count == 0 ? null : ViewerGrid.Create(table, Columns, links: ["step_id", "step_name", "message"], cells: row => new Dictionary<string, SystemReportCell>
+            {
+                ["Status"] = new((RunStatus)(int)row["run_status"] switch { RunStatus.Failed => ViewerGrid.Critical, RunStatus.Succeeded => ViewerGrid.OK, RunStatus.InProgress => ViewerGrid.Information, _ => ViewerGrid.Warning }),
+                ["Duration"] = new(row["IsSlow"] is true ? ViewerGrid.Warning : null)
+            });
+            if (grid != null) await Script.AddColorsAsync(CellColors.In([grid]));
+
+            var model = JobTimelineModel.Build(table, true, true);
+            var (from, to) = JobExecution.Period(table);
+            await drawing.ChangeAsync(view =>
+            {
+                view.SetData(model, from, to, isNew);
+                Select(view);
+            });
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+        loading = false;
+    }
+
+    private void Select(TimelineView view)
+    {
+        var index = steps!.Rows.IndexOf(step);
+        view.SelectBar(b => b.SourceIndex == index);
+    }
+
+    private async Task SelectAsync(DataRow row)
+    {
+        step = row;
+        try
+        {
+            await drawing.ChangeAsync(Select);
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private void Fail(Exception ex)
+    {
+        if (ex is not OperationCanceledException) error = Errors.Describe(ex);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await closed.CancelAsync();
+        await drawing.DisposeAsync();
+    }
+}

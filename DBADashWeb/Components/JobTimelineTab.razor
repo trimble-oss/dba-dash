@@ -1,0 +1,249 @@
+@using DBADash.Timeline
+@using DBADashGUI.Charts
+@using DBADashWeb.Reports
+@using DBADashWeb.Viewers
+@using System.Globalization
+@implements IAsyncDisposable
+@inject Repository Repository
+@inject PageScript Script
+@inject PageErrors Errors
+@inject NavigationManager Navigation
+@* When SQL Server Agent jobs ran: those of an instance, or a row for each instance that expands to its jobs. *@
+
+<div class="timeline" aria-busy="@(loading ? "true" : "false")">
+    <div class="report-bar">
+        <h2>Job Timeline</h2>
+        @if (!source.IsMultiInstance)
+        {
+            <select aria-label="Show" title="Show each job as a whole, its steps, or both" @bind="show" @bind:after="LoadAsync">
+                <option value="@Outcomes">Outcome</option>
+                <option value="@StepsOnly">Steps</option>
+                <option value="@Both">Both</option>
+            </select>
+        }
+        <select aria-label="Category" @bind="category" @bind:after="LoadAsync">
+            <option value="">All categories</option>
+            @foreach (var name in categories)
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+        <select aria-label="Sort" title="Sort by" @bind="sort" @bind:after="() => ChangeAsync(view => view.Sort = sort)">
+            <option value="@TimelineSort.Name">Name</option>
+            <option value="@TimelineSort.FirstStart">First start</option>
+            <option value="@TimelineSort.TotalDuration">Total duration</option>
+            <option value="@TimelineSort.Failures">Failures</option>
+        </select>
+        <select aria-label="Duration" title="Leave out short runs" @bind="minimumSeconds" @bind:after="LoadAsync">
+            @foreach (var (seconds, name) in Durations)
+            {
+                <option value="@seconds">@name</option>
+            }
+        </select>
+        <select aria-label="Detail" title="How runs close together are combined.  Auto combines those too close to tell apart, and shows more as you zoom in" @bind="group" @bind:after="LoadAsync">
+            <option value="@AutoGroup">Auto</option>
+            @foreach (var (minutes, name) in ChartDateGroups.Groups)
+            {
+                <option value="@minutes">@name</option>
+            }
+        </select>
+        <label title="Only the runs that failed, were retried or were cancelled"><input type="checkbox" @bind="problemsOnly" @bind:after="LoadAsync" /> Problems only</label>
+        <label title="How many jobs were running at once"><input type="checkbox" @bind="showConcurrency" @bind:after="SetBandsAsync" /> Running at once</label>
+        @if (!source.IsMultiInstance)
+        {
+            <label title="The instance's CPU above the jobs: SQL Server in blue, other processes in grey, and the peak in red"><input type="checkbox" @bind="source.ShowCpu" @bind:after="SetBandsAsync" /> CPU</label>
+            <label title="Shade when the instance is busy, as set in the Windows app"><input type="checkbox" @bind="showBusyHours" @bind:after="() => ChangeAsync(view => view.ShowBusyPeriods = showBusyHours)" /> Busy hours</label>
+        }
+        <input type="search" placeholder="Filter jobs" aria-label="Filter jobs" maxlength="128" value="@filter" @oninput="FilterAsync" />
+        <span class="space"></span>
+        @if (source.Drawing.View.HasGroups)
+        {
+            <button type="button" @onclick="() => ChangeAsync(view => view.SetAllCollapsed(false))">Expand all</button>
+            <button type="button" @onclick="() => ChangeAsync(view => view.SetAllCollapsed(true))">Collapse all</button>
+        }
+        <button type="button" title="Show the whole period (0)" @onclick="() => ChangeAsync(view => view.ResetZoom())">Reset zoom</button>
+        <button type="button" title="Save a picture of it, with all of the rows" @onclick="SaveAsync">Save image</button>
+        <button type="button" disabled="@loading" @onclick="RefreshAsync">Refresh</button>
+    </div>
+    @if (error != null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (source.IsEmpty)
+    {
+        <p class="empty">None of these have SQL Server Agent.</p>
+    }
+    else
+    {
+        <TimelinePicture Drawing="source.Drawing" Dark="Dark" Label="Job timeline" OnSettled="source.LoadViewAsync" OnError="Fail" />
+    }
+</div>
+@if (execution != null)
+{
+    <JobExecutionViewer @key="execution" Execution="execution" Zone="Scope.Zone" Dark="Dark" OnClose="() => Script.BackAsync(History)" />
+}
+
+@code {
+    private const string Name = "Job Timeline";
+    private const string Outcomes = "Outcome", StepsOnly = "Steps", Both = "Both";
+    private const int AutoGroup = -1;
+
+    private static readonly (int Seconds, string Name)[] Durations =
+    [
+        (0, "Any duration"), (10, "10 seconds or longer"), (30, "30 seconds or longer"), (60, "1 minute or longer"), (300, "5 minutes or longer"), (900, "15 minutes or longer"), (3600, "1 hour or longer")
+    ];
+
+    [Parameter, EditorRequired] public ReportScope Scope { get; set; } = null!;
+    /// <summary>Moves dates like the last hour on to now, which loads what they are for.  False if they are the same, so there is only this to load</summary>
+    [Parameter] public Func<bool>? RenewDates { get; set; }
+    [Parameter] public bool Dark { get; set; }
+    /// <summary>What has been opened from the timeline</summary>
+    [Parameter, EditorRequired] public PageHistory History { get; set; } = null!;
+    /// <summary>The entry of it to show</summary>
+    [Parameter, EditorRequired] public string Entry { get; set; } = null!;
+
+    private JobTimelineSource source = null!;
+    private ReportScope? loaded;
+    private IReadOnlyList<string> categories = [];
+    private string show = Outcomes;
+    private string category = string.Empty;
+    private TimelineSort sort = TimelineSort.Name;
+    private int minimumSeconds;
+    private int group = AutoGroup;
+    private bool problemsOnly;
+    private bool showConcurrency = true;
+    private bool showBusyHours = true;
+    private string filter = string.Empty;
+    private CancellationTokenSource typing = new();
+    private JobExecutionKey? execution;
+    private string? error;
+    private bool loading;
+    private int loads;
+
+    protected override void OnInitialized()
+    {
+        source = new JobTimelineSource(new TimelineQueries(Repository), Errors.Describe);
+        source.Drawing.View.ShowBusyPeriods = showBusyHours;
+        source.Drawing.View.BarActivated += (_, bar) =>
+        {
+            var opened = new JobExecutionKey(bar.InstanceId, bar.JobId, bar.JobName, bar.IsRunning ? null : bar.HistoryId, bar.IsRunning ? source.ToUtc(bar.Start) : null);
+            _ = InvokeAsync(() => History.Open(Navigation, Name, Name, new ReportStep(null, opened)));
+        };
+    }
+
+    protected override void OnParametersSet()
+    {
+        execution = History.For(Name)?.Viewer as JobExecutionKey;
+        if (ReferenceEquals(loaded, Scope)) return;
+        var isFirst = loaded == null;
+        loaded = Scope;
+        if (isFirst) _ = InvokeAsync(LoadCategoriesAsync);
+        // Not waited for: it needs to be on the page first, to know its size
+        _ = InvokeAsync(LoadAsync);
+    }
+
+    private async Task LoadCategoriesAsync()
+    {
+        try
+        {
+            categories = await source.CategoriesAsync(Scope);
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private Task RefreshAsync() => RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await typing.CancelAsync();
+        var load = ++loads;
+        loading = true;
+        error = null;
+        source.Steps = show != Outcomes;
+        source.Outcome = show != StepsOnly;
+        source.GroupMinutes = group == AutoGroup ? null : group;
+        source.Filters = new JobRunFilters(category, filter, minimumSeconds, problemsOnly);
+        try
+        {
+            await source.LoadAsync(Scope);
+        }
+        catch (Exception ex)
+        {
+            if (load == loads) Fail(ex);
+        }
+        if (load != loads) return;
+        loading = false;
+        StateHasChanged();
+    }
+
+    private void Fail(Exception ex)
+    {
+        if (ex is not OperationCanceledException) error = Errors.Describe(ex);
+        StateHasChanged();
+    }
+
+    private async Task ChangeAsync(Action<TimelineView> change)
+    {
+        try
+        {
+            await source.Drawing.ChangeAsync(change);
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    private async Task SetBandsAsync()
+    {
+        await ChangeAsync(view => view.ShowConcurrency = showConcurrency);
+        await source.LoadBandsAsync();
+    }
+
+    /// <summary>An instance's jobs are here to be filtered.  The rest is filtered by the repository, so waits until the typing stops</summary>
+    private async Task FilterAsync(ChangeEventArgs e)
+    {
+        filter = e.Value as string ?? string.Empty;
+        await typing.CancelAsync();
+        typing = new CancellationTokenSource();
+        var token = typing.Token;
+        await ChangeAsync(view => view.Filter = filter);
+        try
+        {
+            await Task.Delay(600, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // More was typed
+        }
+        if (source.IsMultiInstance)
+        {
+            await LoadAsync();
+            return;
+        }
+        source.Filters = source.Filters with { JobName = filter };
+        await source.LoadBandsAsync(true);
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await Script.DownloadAsync("Job timeline.png", await source.Drawing.SaveAsync());
+        }
+        catch (Exception ex)
+        {
+            Fail(ex);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await typing.CancelAsync();
+        await source.DisposeAsync();
+    }
+}

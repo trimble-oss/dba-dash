@@ -1,0 +1,63 @@
+@using DBADash.PerformanceInsights
+@using DBADashWeb.Reports
+@inject PageScript Script
+@* The cards above a report.  Whether they are hidden is remembered for the report, in this browser. *@
+
+@if (ready && Insights.Count > 0)
+{
+    <section class="insights">
+        <button type="button" class="link @Worst" aria-expanded="@(hidden ? "false" : "true")" title="@(hidden ? "Show" : "Hide") the insights.  Remembered for this report" @onclick="ToggleAsync">@(hidden ? "▸" : "▾") @InsightCards.Heading(Insights)</button>
+        @if (!hidden)
+        {
+            @foreach (var insight in Insights)
+            {
+                <div class="insight @Level(insight)">@if (insight.Level > InsightLevel.Info)
+                    {<span class="unseen">@insight.Level: </span>}@foreach (var part in InsightCards.Parts(insight))
+                    {@if (part.Link is { } link)
+                        {<button type="button" class="link" title="@link.Tooltip" @onclick="() => OnOpen.InvokeAsync(link)">@part.Text</button>}
+                        else if (part.Address != null)
+                        {<a class="link" href="@part.Address" target="_blank" rel="noopener noreferrer">@part.Text</a>}
+                        else
+                        {@part.Text}}</div>
+            }
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PerformanceInsightItem> Insights { get; set; } = [];
+
+    /// <summary>The report they are for</summary>
+    [Parameter, EditorRequired] public string Report { get; set; } = null!;
+
+    [Parameter] public EventCallback<InsightLink> OnOpen { get; set; }
+
+    private bool ready;
+    private bool hidden;
+
+    private string Setting => "hide-insights:" + Report;
+    private string? Worst => Insights.Where(i => !i.IsSummary).Select(i => i.Level).DefaultIfEmpty().Max() switch { InsightLevel.Critical => "critical", InsightLevel.Warning => "warning", _ => null };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            hidden = await Script.RecallAsync(Setting) is [1];
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // They are shown
+        }
+        ready = true;
+        StateHasChanged();
+    }
+
+    private async Task ToggleAsync()
+    {
+        hidden = !hidden;
+        await Script.RememberAsync(Setting, [hidden ? 1 : 0]);
+    }
+
+    private static string? Level(PerformanceInsightItem insight) => insight.Level == InsightLevel.Info ? null : insight.Level.ToString().ToLowerInvariant();
+}

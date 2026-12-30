@@ -104,6 +104,14 @@ public static class TabRules
                 AddIf(node.Instances.Count == 1, "Timeline", "Job Stats");
                 break;
 
+            case NodeKind.Reports:
+                Add("Reports");
+                break;
+
+            case NodeKind.Report or NodeKind.Deadlocks:
+                Add([.. node.Reports.Select(r => r.ReportName)]);
+                break;
+
             case NodeKind.Tags:
                 Add("Tags");
                 break;
