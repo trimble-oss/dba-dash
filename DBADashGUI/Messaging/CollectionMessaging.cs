@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using System.Threading;
 using System.Windows.Forms;
-using System.Xml.Linq;
 using Serilog;
 
 namespace DBADashGUI.Messaging
@@ -311,8 +310,8 @@ namespace DBADashGUI.Messaging
                         try
                         {
                             message = Encoding.Unicode.GetString(reply.Payload ?? Array.Empty<byte>());
-                            message = ServiceBrokerXMLErrorToSimpleString(message);
-                            await MessageProcessing.EndConversation(reply.Handle, Common.ConnectionString);
+                            message = MessageProcessing.ServiceBrokerXMLErrorToSimpleString(message);
+                            await EndConversation(reply.Handle);
                             return new ResponseMessage()
                             { Message = message, Type = ResponseMessage.ResponseTypes.Failure };
                         }
@@ -325,11 +324,12 @@ namespace DBADashGUI.Messaging
                 case MessageProcessing.EndDialogMessageType:
                     try
                     {
-                        await MessageProcessing.EndConversation(reply.Handle, Common.ConnectionString);
+                        await EndConversation(reply.Handle);
                         return new ResponseMessage() { Type = ResponseMessage.ResponseTypes.EndConversation };
                     }
                     catch (Exception ex)
                     {
+                        Log.Warning(ex, "Error ending conversation {Handle}", reply.Handle);
                         return new ResponseMessage() { Message = ex.ToString(), Type = ResponseMessage.ResponseTypes.EndConversation };
                     }
 
@@ -344,35 +344,17 @@ namespace DBADashGUI.Messaging
             }
         }
 
-        public static string ServiceBrokerXMLErrorToSimpleString(string xml)
+        /// <summary>
+        /// Ends the app's side of a conversation.  With a procedure, as END CONVERSATION needs permissions on the queue that
+        /// Messaging members don't have - see Messaging.EndConversation.
+        /// </summary>
+        private static async Task EndConversation(Guid handle)
         {
-            try
-            {
-                var _byteOrderMarkUtf8 = Encoding.UTF8.GetString(Encoding.UTF8.GetPreamble());
-                if (xml.StartsWith(_byteOrderMarkUtf8))
-                {
-                    xml = xml.Remove(0, _byteOrderMarkUtf8.Length);
-                }
-                var errorElement = XElement.Parse(xml);
-                XNamespace ns = "http://schemas.microsoft.com/SQL/ServiceBroker/Error";
-                var codeElement = errorElement.Element(ns + "Code");
-                var descriptionElement = errorElement.Element(ns + "Description");
-
-                // If we have a code & description, return a formatted string
-                if (codeElement != null && descriptionElement != null)
-                {
-                    // Return the concatenated Code and Description
-                    return $"{codeElement.Value} {descriptionElement.Value}";
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Debug(ex, "Error parsing XML error message");
-                // If an exception occurs (e.g., invalid XML), return the full text
-            }
-
-            // Return the full text if elements are missing or an exception occurred
-            return xml;
+            await using var cn = new SqlConnection(Common.ConnectionString);
+            await using var cmd = new SqlCommand("Messaging.EndConversation", cn) { CommandType = CommandType.StoredProcedure };
+            cmd.Parameters.AddWithValue("@ConversationHandle", handle);
+            await cn.OpenAsync();
+            await cmd.ExecuteNonQueryAsync();
         }
 
         private static bool IsRecentlyTriggered(string instanceName, string typeName)

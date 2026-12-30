@@ -1118,6 +1118,7 @@
     <Build Include="Security\MessagingInternal.sql" />
     <Build Include="MessagingInternal\SendMessage.sql" />
     <Build Include="Messaging\Cleanup.sql" />
+    <Build Include="Messaging\EndConversation.sql" />
     <Build Include="Security\AppReadOnly.sql" />
     <Build Include="dbo\Stored Procedures\DBADashAgent_Get.sql" />
     <Build Include="dbo\Stored Procedures\DBADashAgentRelay_Get.sql" />
