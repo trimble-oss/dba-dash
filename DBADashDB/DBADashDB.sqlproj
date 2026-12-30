@@ -133,6 +133,9 @@
     <Folder Include="SecurityCheck\Views\" />
     <Folder Include="SecurityCheck\Stored Procedures\" />
     <Folder Include="AI\User Defined Types\" />
+    <Folder Include="Web\" />
+    <Folder Include="Web\Tables\" />
+    <Folder Include="Web\Stored Procedures\" />
   </ItemGroup>
   <ItemGroup>
     <Build Include="dbo\Tables\LogRestoreThresholds.sql" />
@@ -1387,6 +1390,13 @@
     <Build Include="Security\AIService.sql" />
     <Build Include="Security\AIUser.sql" />
     <Build Include="Security\McpUser.sql" />
+    <Build Include="Security\Web.sql" />
+    <Build Include="Security\WebApp.sql" />
+    <Build Include="Web\Tables\AccessVersion.sql" />
+    <Build Include="Web\Stored Procedures\Access_Get.sql" />
+    <Build Include="Web\Stored Procedures\Access_Upd.sql" />
+    <Build Include="Web\Stored Procedures\AccessHistory_Get.sql" />
+    <Build Include="Web\Stored Procedures\PermissionLevels_Get.sql" />
     <Build Include="Migration\DBFileSnapshot.sql" />
     <Build Include="Security\Migration.sql" />
     <Build Include="dbo\Stored Procedures\DBOptionsSummary_Get.sql" />

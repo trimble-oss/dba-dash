@@ -23,6 +23,7 @@ public partial class RepositorySqlTests
     private static readonly string Database = "DBADashWebTest_" + Guid.NewGuid().ToString("N");
     private static bool hasLogin;
     private static RepositoryConnections connections = null!;
+    private static string appConnectionString = null!;
     private static Dictionary<string, int> ids = null!;
 
     private static string ConnectionStringFor(string database) =>
@@ -71,9 +72,10 @@ public partial class RepositorySqlTests
         if (hasLogin)
         {
             var password = Guid.NewGuid() + "Aa1!";
-            Execute($"CREATE LOGIN [{Database}] WITH PASSWORD = '{password}'; CREATE USER web_service FOR LOGIN [{Database}]; GRANT IMPERSONATE ON USER::web_read TO web_service; GRANT IMPERSONATE ON USER::web_app TO web_service; GRANT IMPERSONATE ON USER::[web o'brien]] x] TO web_service;");
+            Execute($"CREATE LOGIN [{Database}] WITH PASSWORD = '{password}'; CREATE USER web_service FOR LOGIN [{Database}]; ALTER ROLE WebApp ADD MEMBER web_service; GRANT IMPERSONATE ON USER::web_read TO web_service; GRANT IMPERSONATE ON USER::web_app TO web_service; GRANT IMPERSONATE ON USER::[web o'brien]] x] TO web_service;");
             (app.IntegratedSecurity, app.UserID, app.Password) = (false, Database, password);
         }
+        appConnectionString = app.ConnectionString;
         app.MaxPoolSize = 1; // So a connection that comes back with someone else's access is noticed
         connections = new RepositoryConnections(new ConfigurationBuilder().AddInMemoryCollection([new("ConnectionStrings:Repository", app.ConnectionString)]).Build(), NullLogger<RepositoryConnections>.Instance);
     }
@@ -127,16 +129,23 @@ public partial class RepositorySqlTests
         command.ExecuteNonQuery();
     }
 
-    private sealed class SignedIn(UserAccess? access) : AuthenticationStateProvider
+    private sealed class SignedIn(Person? person) : AuthenticationStateProvider
     {
-        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new AccessIdentity("someone", access))));
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new AccessIdentity("someone", null, person))));
     }
 
     private static Repository RepositoryFor(AccessProfile profile, double hours = 1, string user = "someone")
     {
-        var access = new UserAccess(user, user, profile.DatabaseUser, [profile], DateTimeOffset.UtcNow.AddHours(hours));
-        return new Repository(new UserSession(new SignedIn(access), TimeProvider.System), connections, new InstanceScopes(connections, TimeProvider.System, NullLogger<InstanceScopes>.Instance));
+        profile = profile.Copy();
+        profile.Members = [TestAccess.User(user)];
+        return RepositoryFor(new Person(user, Person.Set([user]), Person.Set([]), DateTimeOffset.UtcNow.AddHours(hours - new SignInOptions().SessionHours)), new TestAccess(profile));
     }
+
+    private static Repository RepositoryFor(Person? person, IAccessStore access) => new(SessionFor(person, TestAccess.Resolver(access)), connections, Scopes(), new WorkLimits(), NullLogger<Repository>.Instance);
+
+    private static UserSession SessionFor(Person? person, AccessResolver resolver) => new(new SignedIn(person), resolver, TimeProvider.System);
+
+    private static InstanceScopes Scopes() => new(connections, TimeProvider.System, NullLogger<InstanceScopes>.Instance);
 
     private static AccessProfile Profile(string databaseUser = "web_read") => new() { Name = "Test", DatabaseUser = databaseUser };
 
@@ -250,7 +259,7 @@ public partial class RepositorySqlTests
     public async Task EndedSession_GetsNothing()
     {
         await Assert.ThrowsAsync<SessionEndedException>(() => RepositoryFor(Everything(), hours: -1).GetTagsAsync());
-        var nobody = new Repository(new UserSession(new SignedIn(null), TimeProvider.System), connections, new InstanceScopes(connections, TimeProvider.System, NullLogger<InstanceScopes>.Instance));
+        var nobody = RepositoryFor(null, new TestAccess(Everything()));
         await Assert.ThrowsAsync<SessionEndedException>(() => nobody.GetTagsAsync());
     }
 

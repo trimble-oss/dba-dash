@@ -6,6 +6,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @inject NavigationManager Navigation
 @* When the elastic jobs of a job database ran, and against which targets. *@
 
@@ -62,7 +63,7 @@
 
     protected override void OnInitialized()
     {
-        drawing = new TimelineDrawing(() => Local(DateTime.UtcNow));
+        drawing = new TimelineDrawing(() => Local(DateTime.UtcNow), Queue);
         var view = drawing.View;
         view.EmptyText = "No elastic job executions in the selected period";
         view.BarDetailsProvider = bar => details.TryGetValue(bar, out var info) ? ElasticJobTimelineModel.Details(bar, info) : null!;

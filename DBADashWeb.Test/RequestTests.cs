@@ -1,3 +1,4 @@
+using DBADashWeb.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Net;
@@ -8,22 +9,17 @@ namespace DBADashWeb.Test;
 [TestClass]
 public class RequestTests
 {
+    private const string Repository = "Server=127.0.0.1,1;Database=None;Connect Timeout=1";
+    private static readonly TestAccess Access = new(new AccessProfile { Name = "DBAs", Members = [TestAccess.Group("dba")], DatabaseUser = "web", AllInstances = true });
     private static WebApplication app = null!;
     private static HttpClient client = null!;
 
     [ClassInitialize]
     public static async Task ClassInitialize(TestContext _)
     {
-        var access = new Dictionary<string, string?>
-        {
-            ["Access:Profiles:0:Name"] = "DBAs",
-            ["Access:Profiles:0:Groups:0"] = "dba",
-            ["Access:Profiles:0:DatabaseUser"] = "web",
-            ["Access:Profiles:0:AllInstances"] = "true"
-        };
-        app = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, access);
+        app = TestHost.Build(Repository, 0, Access);
         await app.StartAsync();
-        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(app.Urls.Single()) };
+        client = new HttpClient(TestHost.Handler()) { BaseAddress = new Uri(app.Urls.Single()) };
     }
 
     [ClassCleanup]
@@ -99,14 +95,78 @@ public class RequestTests
     public async Task SignOutWithoutAToken_IsRefused() =>
         Assert.AreEqual(HttpStatusCode.BadRequest, (await SendAsync("/signout", "someone", "dba", method: HttpMethod.Post)).StatusCode);
 
+    /// <summary>HTTP is only for a reverse proxy that says the person's own connection to it is HTTPS</summary>
     [TestMethod]
-    public async Task WithoutHttps_OnlyThisComputerIsAnswered()
+    [DataRow("127.0.0.1", "https", HttpStatusCode.OK)]
+    [DataRow("127.0.0.1", "http", HttpStatusCode.Forbidden)]
+    [DataRow("127.0.0.1", null, HttpStatusCode.Forbidden)]
+    [DataRow("10.0.0.1", "https", HttpStatusCode.Forbidden)]
+    [DataRow(null, "https", HttpStatusCode.Forbidden)]
+    public async Task Http_IsRefusedExceptFromAProxy(string? proxy, string? forwardedProto, HttpStatusCode expected)
     {
-        var response = await SendAsync("/", "someone", "dba", host: "dbadash.example");
+        var settings = new Dictionary<string, string?> { ["Kestrel:Endpoints:Http:Url"] = "http://127.0.0.1:0" };
+        if (proxy != null) settings["ReverseProxy:KnownProxies:0"] = proxy;
+        await using var http = TestHost.Build(Repository, 0, Access, settings: settings);
+        await http.StartAsync();
+        var request = new HttpRequestMessage(HttpMethod.Get, http.Urls.Single());
+        request.Headers.Add(TestHost.UserHeader, "someone");
+        request.Headers.Add(TestHost.GroupHeader, "dba");
+        if (forwardedProto != null) request.Headers.Add("X-Forwarded-Proto", forwardedProto);
 
-        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
-        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "HTTPS");
+        var response = await client.SendAsync(request);
+
+        Assert.AreEqual(expected, response.StatusCode);
+        if (expected == HttpStatusCode.Forbidden) StringAssert.Contains(await response.Content.ReadAsStringAsync(), "HTTPS");
     }
+
+    /// <summary>Administrators don't depend on the profiles, so they can put them right</summary>
+    [TestMethod]
+    public async Task WhenAccessCannotBeRead_PeopleAreToldToTryLater()
+    {
+        await using var down = TestHost.Build(Repository, 0, new TestAccess { Error = new InvalidOperationException("Secret") });
+        await down.StartAsync();
+        async Task<HttpResponseMessage> OpenAsync(string group)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, down.Urls.Single());
+            request.Headers.Add(TestHost.UserHeader, "someone");
+            request.Headers.Add(TestHost.GroupHeader, group);
+            return await client.SendAsync(request);
+        }
+
+        var response = await OpenAsync("dba");
+
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.IsFalse((await response.Content.ReadAsStringAsync()).Contains("Secret"));
+        Assert.AreEqual(HttpStatusCode.OK, (await OpenAsync("admins")).StatusCode);
+    }
+
+    /// <summary>Signs in as whoever runs the tests.  Windows uses NTLM for that, as it is on the same computer</summary>
+    [TestMethod]
+    [DataRow(false, HttpStatusCode.OK)]
+    [DataRow(true, HttpStatusCode.Forbidden)]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public async Task WindowsSignIn_CanRefuseNtlm(bool kerberosOnly, HttpStatusCode expected)
+    {
+        var log = new LogLines();
+        await using var windows = TestHost.BuildWindows(Repository, System.Security.Principal.WindowsIdentity.GetCurrent().Name, kerberosOnly, log);
+        await windows.StartAsync();
+        using var handler = TestHost.Handler();
+        handler.UseDefaultCredentials = true;
+        using var browser = new HttpClient(handler) { BaseAddress = new Uri(windows.Urls.Single()) };
+
+        var response = await browser.GetAsync("/");
+
+        Assert.AreEqual(expected, response.StatusCode);
+        Assert.AreEqual(kerberosOnly, (await response.Content.ReadAsStringAsync()).Contains("NTLM"));
+        var line = log.Lines.Single(l => l.Contains(kerberosOnly ? "was refused from" : "opened DBA Dash from"));
+        StringAssert.Contains(line, "127.0.0.1");
+        StringAssert.Contains(line, Environment.UserName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>It would apply to every other site on the server</summary>
+    [TestMethod]
+    public async Task Hsts_IsNotSentUnlessAskedFor() =>
+        Assert.IsFalse((await SendAsync("/", "someone", "dba", host: "dbadash.example")).Headers.Contains("Strict-Transport-Security"));
 
     [TestMethod]
     public async Task SignedOutPage_NeedsNoSignIn() => Assert.AreEqual(HttpStatusCode.OK, (await SendAsync("/signed-out")).StatusCode);

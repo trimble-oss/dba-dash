@@ -16,11 +16,14 @@ public sealed class PageErrors(ILogger<PageErrors> logger)
         {
             case SessionEndedException:
                 return exception.Message + "  Continue to sign in again.";
-            case InstanceAccessException or ReportException:
+            case InstanceAccessException or ReportException or AccessChangeException or AccessUnavailableException:
                 return exception.Message;
             case SqlException { Number: 229 or 230 }:
                 logger.LogWarning(exception, "Permission denied in the repository");
                 return "You don't have permission to see this.";
+            case SqlException { Number: 2812 }:
+                logger.LogError(exception, "A procedure isn't in the repository");
+                return "The repository doesn't have something this needs.  It might not be the same version as the web app.";
             case SqlException { Number: -2 }:
                 logger.LogWarning(exception, "Query timed out");
                 return "This took too long to load.  Try fewer instances or a shorter date range.";

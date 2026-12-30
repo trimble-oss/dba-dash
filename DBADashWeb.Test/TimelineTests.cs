@@ -24,7 +24,7 @@ public class TimelineTests
     /// <summary>A job for each name, running from 04:00 to 06:00 in the middle of the period</summary>
     private static async Task<TimelineDrawing> OpenAsync(params string[] jobs)
     {
-        var drawing = new TimelineDrawing(() => To);
+        var drawing = new TimelineDrawing(() => To, TestAccess.Queue());
         await drawing.ResizeAsync(1000, 400, 1);
         await drawing.ChangeAsync(view => view.SetData(JobTimelineModel.FromBars(jobs.Select((name, i) => new TimelineBar
         {

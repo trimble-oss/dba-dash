@@ -40,6 +40,11 @@ jobs:
         shell: pwsh
         run: ./Scripts/Publish-Visualizer.ps1 -Unsigned
 
+      # DBADash_Web_<version>-unsigned.zip in the repository root, signed in the same way.
+      - name: Publish Web
+        shell: pwsh
+        run: ./Scripts/Publish-Web.ps1 -Unsigned
+
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
         
@@ -77,6 +82,6 @@ jobs:
           [System.IO.File]::WriteAllText("$pwd\ReleaseNotes.generated.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
 
       - name: Publish - GitHub CLI
-        run: gh release create ${{steps.GetVersion.outputs.BUILD_NUMBER}} "DBADash_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" "DBADash_GUI_Only_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" "DBADash_Visualizer_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" --generate-notes --notes-file ReleaseNotes.generated.md --draft
+        run: gh release create ${{steps.GetVersion.outputs.BUILD_NUMBER}} "DBADash_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" "DBADash_GUI_Only_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" "DBADash_Visualizer_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" "DBADash_Web_${{steps.GetVersion.outputs.BUILD_NUMBER}}-unsigned.zip" --generate-notes --notes-file ReleaseNotes.generated.md --draft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

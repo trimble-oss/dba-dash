@@ -1,4 +1,5 @@
 using DBADash.Timeline;
+using DBADashWeb.Data;
 using SkiaSharp;
 using System.Drawing;
 
@@ -31,6 +32,7 @@ public sealed class TimelineDrawing : IAsyncDisposable
     /// <summary>More pixels than the picture on the page, as it has all of the rows</summary>
     private const int MaxSavedPixels = 40_000_000;
 
+    private readonly DrawingQueue queue;
     private readonly SemaphoreSlim inUse = new(1);
     private readonly CancellationTokenSource closed = new();
     private readonly TaskCompletionSource sized = new();
@@ -38,8 +40,9 @@ public sealed class TimelineDrawing : IAsyncDisposable
     private double scale = 1;
 
     /// <param name="now">The current time, in the time zone the runs are in</param>
-    public TimelineDrawing(Func<DateTime> now)
+    public TimelineDrawing(Func<DateTime> now, DrawingQueue queue)
     {
+        this.queue = queue;
         View = new TimelineView(now);
         View.Invalidated += (_, _) => NeedsDrawing?.Invoke();
     }
@@ -98,7 +101,7 @@ public sealed class TimelineDrawing : IAsyncDisposable
         await inUse.WaitAsync(closed.Token);
         try
         {
-            return await DrawingQueue.RunAsync(() =>
+            return await queue.RunAsync(() =>
             {
                 var (width, height) = (Math.Max(1, View.Width), Math.Max(1, View.Height));
                 using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque));
@@ -121,7 +124,7 @@ public sealed class TimelineDrawing : IAsyncDisposable
         await inUse.WaitAsync(closed.Token);
         try
         {
-            return await DrawingQueue.RunAsync(() =>
+            return await queue.RunAsync(() =>
             {
                 using var image = View.DrawAll(MaxSavedPixels / Math.Max(1, View.Width));
                 using var data = image.Encode(SKEncodedImageFormat.Png, 100);

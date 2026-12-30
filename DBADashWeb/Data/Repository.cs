@@ -11,7 +11,7 @@ namespace DBADashWeb.Data;
 /// The repository, as the person using the page sees it.  This is the only way pages get data: each query runs as the person's database user,
 /// and is checked against the instances they can see.
 /// </summary>
-public sealed class Repository(UserSession session, RepositoryConnections connections, InstanceScopes scopes)
+public sealed class Repository(UserSession session, RepositoryConnections connections, InstanceScopes scopes, WorkLimits limits, ILogger<Repository> logger)
 {
     public const int ReportTimeoutSeconds = 120;
 
@@ -26,6 +26,7 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
     public async Task<ReportData> RunReportAsync(string procedure, IReadOnlyList<SqlParameter> parameters, int maxRows, CancellationToken token)
     {
         var access = await CheckAsync(procedure, parameters, token);
+        using var turn = await limits.StartQueryAsync(access.UserName, token);
         await using var open = await connections.OpenAsync(access.DatabaseUser, token);
         var messages = new List<string>();
         // Only what the procedure says itself (PRINT and RAISERROR), not the warnings that come the same way
@@ -60,7 +61,8 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
     {
         var access = await session.GetAccessAsync();
         var (scope, _) = await scopes.GetAsync(access);
-        if (!scope.Includes(instanceID)) throw new InstanceAccessException("You don't have access to this instance.");
+        if (!scope.Includes(instanceID)) throw Refused(access, instanceID);
+        using var turn = await limits.StartQueryAsync(access.UserName, token);
         await using var open = await connections.OpenAsync(access.DatabaseUser, token);
         try
         {
@@ -133,7 +135,7 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         var (scope, _) = await scopes.GetAsync(access);
         var plan = await RunAsync(access, "dbo.QueryStatsPlan_Get", CommandType.StoredProcedure, [new SqlParameter("@StatementID", statementID), new SqlParameter("@query_plan_hash", SqlDbType.Binary, 8) { Value = planHash }], token);
         if (plan.Rows.Count == 0) return null;
-        if (!scope.Includes((int)plan.Rows[0]["InstanceID"])) throw new InstanceAccessException("You don't have access to this instance.");
+        if (!scope.Includes((int)plan.Rows[0]["InstanceID"])) throw Refused(access, (int)plan.Rows[0]["InstanceID"]);
         return Unzip(plan.Rows[0]["query_plan_compressed"]);
     }
 
@@ -163,7 +165,7 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
                 AND statement_end_offset = @statement_end_offset
                 """;
             var found = scope.Includes(query.InstanceID) ? await RunAsync(access, ran, CommandType.Text, [.. Key(), new SqlParameter("@InstanceID", query.InstanceID), new SqlParameter("@SnapshotDate", SqlDbType.DateTime2) { Value = query.SnapshotDateUtc }], token) : null;
-            if (found is not { Rows.Count: > 0 }) throw new InstanceAccessException("You don't have access to this instance.");
+            if (found is not { Rows.Count: > 0 }) throw Refused(access, query.InstanceID);
         }
         var plan = await RunAsync(access, "dbo.QueryPlan_Get", CommandType.StoredProcedure, Key(), token);
         return plan.Rows.Count == 0 ? null : Unzip(plan.Rows[0][0]);
@@ -177,8 +179,23 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
     {
         var access = await session.GetAccessAsync();
         var (scope, otherNames) = await scopes.GetAsync(access);
-        await InstanceGuard.CheckAsync(scope, procedure, parameters, (name, id) => OwnerAsync(access, name, id, token), () => Task.FromResult(otherNames));
+        try
+        {
+            await InstanceGuard.CheckAsync(scope, procedure, parameters, (name, id) => OwnerAsync(access, name, id, token), () => Task.FromResult(otherNames));
+        }
+        catch (InstanceAccessException ex)
+        {
+            logger.LogWarning("{UserName} was refused {Procedure}: {Reason}", access.UserName, procedure, ex.Message);
+            throw;
+        }
         return access;
+    }
+
+    /// <summary>The page doesn't offer these, so it is worth knowing that someone asked</summary>
+    private InstanceAccessException Refused(UserAccess access, int instanceID)
+    {
+        logger.LogWarning("{UserName} was refused instance {InstanceID}, which they don't have access to", access.UserName, instanceID);
+        return new InstanceAccessException("You don't have access to this instance.");
     }
 
     /// <summary>The instances for the tree: the ones the person can see that match the filters.</summary>
@@ -260,6 +277,7 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
 
     private async Task<DataTable> RunAsync(UserAccess access, string text, CommandType type, IReadOnlyList<SqlParameter> parameters, CancellationToken token)
     {
+        using var turn = await limits.StartQueryAsync(access.UserName, token);
         await using var open = await connections.OpenAsync(access.DatabaseUser, token);
         await using var command = new SqlCommand(text, open.Connection) { CommandType = type };
         command.Parameters.AddRange(parameters.ToArray());

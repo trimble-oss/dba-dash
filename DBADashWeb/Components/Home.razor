@@ -6,6 +6,9 @@
 @inject NavigationManager Navigation
 @inject PageErrors Errors
 @inject ReportCatalogue Catalogue
+@inject AccessAdmin Access
+@inject UserSession Session
+@inject VersionCheck Versions
 @using DBADashWeb.Reports
 @inject Microsoft.Extensions.Options.IOptions<DBADashWeb.Security.SignInOptions> SignIn
 
@@ -42,6 +45,10 @@
                         </select>
                     </label>
                     <button type="button" title="Use this time zone when you next open DBA Dash, here and in the Windows app" @onclick="() => RunAsync(SaveZoneAsync)">Save time zone</button>
+                    @if (canChangeAccess)
+                    {
+                        <a href="access">Access</a>
+                    }
                     @if (SignIn.Value.IsOidc)
                     {
                         <form method="post" action="/signout">
@@ -66,6 +73,20 @@
             {
                 <button type="button" aria-label="Close" @onclick="() => message = null">×</button>
             }
+        </div>
+    }
+
+    @if (notice != null && notice != closedNotice)
+    {
+        <div class="message warning" role="status">
+            <span>
+                @notice.Text
+                @if (notice.Command != null)
+                {
+                    <code>@notice.Command</code>
+                }
+            </span>
+            <button type="button" aria-label="Close" @onclick="() => closedNotice = notice">×</button>
         </div>
     }
 
@@ -147,6 +168,7 @@
     private readonly PageHistory history = new();
     private string? shownAddress;
     private UserProfile? user;
+    private bool canChangeAccess;
     private TreeNode? root;
     private TreeNode? selected;
     private IReadOnlyList<string> tabs = [];
@@ -161,6 +183,8 @@
     private TimeZoneInfo zone = TimeZoneInfo.Utc;
     private string theme = Themes[0];
     private string? message;
+    private VersionNotice? notice;
+    private VersionNotice? closedNotice;
     private bool ended;
     private bool loading = true;
 
@@ -173,6 +197,7 @@
         {
             await Script.StartAsync();
             user = await Repository.GetUserAsync();
+            canChangeAccess = await Access.IsAvailableAsync();
             theme = Themes.FirstOrDefault(t => string.Equals(t, user.Theme, StringComparison.OrdinalIgnoreCase)) ?? Themes[0];
             zone = user.TimeZone != null && TimeZoneInfo.TryFindSystemTimeZoneById(user.TimeZone, out var saved) ? saved : await Script.TimeZoneAsync();
             await RefreshAsync();
@@ -375,6 +400,20 @@
         finally
         {
             loading = false;
+        }
+        await CheckVersionAsync();
+    }
+
+    /// <summary>After the page has done what it was asked to, as different versions could be why it failed</summary>
+    private async Task CheckVersionAsync()
+    {
+        try
+        {
+            notice = VersionNotice.For(await Versions.GetAsync(), VersionNotice.App, (await Session.GetAccessAsync()).IsAdministrator);
+        }
+        catch (Exception ex) when (ex is SessionEndedException or DBADashWeb.Security.AccessUnavailableException)
+        {
+            // The next thing that is done on the page says so
         }
     }
 

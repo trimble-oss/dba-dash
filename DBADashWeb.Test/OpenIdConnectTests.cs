@@ -1,6 +1,7 @@
 using DBADashWeb.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -18,6 +19,8 @@ public class OpenIdConnectTests
     private const string Authority = "https://signin.invalid";
     private static readonly RsaSecurityKey Key = new(RSA.Create(2048)) { KeyId = "key" };
     private static readonly Provider provider = new();
+    private static readonly AccessProfile Dbas = new() { Name = "DBAs", Members = [TestAccess.Group("dba")], DatabaseUser = "web", AllInstances = true };
+    private static readonly TestAccess access = new(Dbas);
     private static WebApplication app = null!;
     private static HttpClient client = null!;
 
@@ -53,15 +56,9 @@ public class OpenIdConnectTests
     [ClassInitialize]
     public static async Task ClassInitialize(TestContext _)
     {
-        app = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, new Dictionary<string, string?>
-        {
-            ["Access:Profiles:0:Name"] = "DBAs",
-            ["Access:Profiles:0:Groups:0"] = "dba",
-            ["Access:Profiles:0:DatabaseUser"] = "web",
-            ["Access:Profiles:0:AllInstances"] = "true"
-        }, provider);
+        app = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, access, provider);
         await app.StartAsync();
-        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = new Uri(app.Urls.Single()) };
+        client = new HttpClient(TestHost.Handler()) { BaseAddress = new Uri(app.Urls.Single()) };
     }
 
     [ClassCleanup]
@@ -95,13 +92,13 @@ public class OpenIdConnectTests
     private static List<string> SetCookies(HttpResponseMessage response) => response.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies.ToList() : [];
 
     /// <summary>Signs in with the token given for a nonce.  Returns the answer to the provider sending the person back.</summary>
-    private static async Task<(HttpResponseMessage Response, Dictionary<string, string> Asked)> SignInAsync(Func<string, string> token)
+    private static async Task<(HttpResponseMessage Response, Dictionary<string, string> Asked)> SignInAsync(Func<string, string> token, string site = "")
     {
-        var challenge = await GetAsync("/?node=i1");
+        var challenge = await GetAsync(site + "/?node=i1");
         Assert.AreEqual(HttpStatusCode.Redirect, challenge.StatusCode);
         var asked = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query).ToDictionary(p => p.Key, p => p.Value.ToString());
         provider.Token = () => token(asked["nonce"]);
-        return (await GetAsync($"/signin-oidc?code=code&state={Uri.EscapeDataString(asked["state"])}", SetCookies(challenge)), asked);
+        return (await GetAsync($"{site}/signin-oidc?code=code&state={Uri.EscapeDataString(asked["state"])}", SetCookies(challenge)), asked);
     }
 
     [TestMethod]
@@ -111,6 +108,7 @@ public class OpenIdConnectTests
 
         Assert.AreEqual("code", asked["response_type"]);
         Assert.AreEqual("S256", asked["code_challenge_method"]);
+        Assert.AreEqual("openid profile", asked["scope"], "Some providers refuse scopes they don't know");
         Assert.IsTrue(provider.TokenRequest!.ContainsKey("code_verifier"));
         Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode, await response.Content.ReadAsStringAsync());
         StringAssert.EndsWith(response.Headers.Location!.ToString(), "/?node=i1", "Back to the link that was opened");
@@ -125,6 +123,37 @@ public class OpenIdConnectTests
         Assert.AreEqual(HttpStatusCode.Redirect, (await GetAsync("/", [changed])).StatusCode, "A cookie that was changed is no sign-in");
     }
 
+    /// <summary>Without signing in again: the group wasn't in any profile when they did</summary>
+    [TestMethod]
+    public async Task GroupGivenAccessLater_HasIt()
+    {
+        var store = new TestAccess(Dbas);
+        await using var late = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, store, provider);
+        await late.StartAsync();
+        var groups = Enumerable.Range(0, 300).Select(i => $"00000000-0000-0000-0000-{i:D12}").Append("dba").Append("new").ToArray();
+        var (response, _) = await SignInAsync(nonce => Sign(Claims(nonce, groups)), late.Urls.Single());
+        var session = SetCookies(response).Single(c => c.StartsWith("__Host-DBADashWeb="));
+        Assert.IsTrue(session.Length < 1200, "However many groups they are in");
+        Assert.AreEqual(HttpStatusCode.OK, (await GetAsync(late.Urls.Single() + "/", [session])).StatusCode);
+
+        late.Services.GetRequiredService<AccessList>().Use(new AccessVersion(2, [new AccessProfile { Name = "New", Members = [TestAccess.Group("new")], DatabaseUser = "web", AllInstances = true }]));
+
+        Assert.AreEqual(HttpStatusCode.OK, (await GetAsync(late.Urls.Single() + "/", [session])).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ExtraScopes_AreAskedFor()
+    {
+        await using var okta = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, access, provider,
+            [new("Authentication:OpenIdConnect:ExtraScopes", "groups, openid groups")]);
+        await okta.StartAsync();
+        using var browser = new HttpClient(TestHost.Handler()) { BaseAddress = new Uri(okta.Urls.Single()) };
+
+        using var challenge = await browser.GetAsync("/");
+
+        Assert.AreEqual("openid profile groups", QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["scope"].ToString());
+    }
+
     [TestMethod]
     public async Task SignInWithoutAProfile_GetsNoAccess()
     {
@@ -136,7 +165,10 @@ public class OpenIdConnectTests
             return Sign(claims);
         });
 
-        Assert.AreEqual(HttpStatusCode.Forbidden, (await GetAsync("/", SetCookies(response).Where(c => c.StartsWith("__Host-DBADashWeb=")))).StatusCode);
+        var refused = await GetAsync("/", SetCookies(response).Where(c => c.StartsWith("__Host-DBADashWeb=")));
+
+        Assert.AreEqual(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.IsTrue(SetCookies(refused).Any(c => c.StartsWith("__Host-DBADashWeb=;")), "Signed out, so that they get their groups again once they have been given access");
     }
 
     [TestMethod]

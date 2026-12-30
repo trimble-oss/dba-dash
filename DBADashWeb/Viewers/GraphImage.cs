@@ -50,22 +50,3 @@ public interface IGraph
     GraphImage Draw(bool dark);
     GraphTip? Tip(double x, double y);
 }
-
-/// <summary>Drawing uses all of a processor, so only some of them are given to it.</summary>
-internal static class DrawingQueue
-{
-    private static readonly SemaphoreSlim Places = new(Math.Max(1, Environment.ProcessorCount / 4));
-
-    public static async Task<T> RunAsync<T>(Func<T> draw, CancellationToken token)
-    {
-        await Places.WaitAsync(token);
-        try
-        {
-            return await Task.Run(draw, token);
-        }
-        finally
-        {
-            Places.Release();
-        }
-    }
-}

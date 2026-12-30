@@ -21,13 +21,14 @@ public sealed class InstanceScopes(RepositoryConnections connections, TimeProvid
         if (access.AllInstances) return new Entry(InstanceScope.All, new HashSet<string>());
 
         var now = time.GetUtcNow();
-        var current = cache.AddOrUpdate(access.ScopeKey, _ => (LoadAsync(access), now + KeepFor), (_, old) => old.Expires > now && !old.Task.IsFaulted ? old : (LoadAsync(access), now + KeepFor));
+        var current = cache.AddOrUpdate(access.ScopeKey, _ => (LoadAsync(access.Profiles, access.DatabaseUser), now + KeepFor), (_, old) => old.Expires > now && !old.Task.IsFaulted ? old : (LoadAsync(access.Profiles, access.DatabaseUser), now + KeepFor));
         return await current.Task;
     }
 
-    private async Task<Entry> LoadAsync(UserAccess access)
+    /// <summary>What some profiles that don't have every instance are for</summary>
+    internal async Task<Entry> LoadAsync(IReadOnlyList<AccessProfile> profiles, string databaseUser)
     {
-        await using var open = await connections.OpenAsync(access.DatabaseUser, CancellationToken.None);
+        await using var open = await connections.OpenAsync(databaseUser, CancellationToken.None);
 
         var all = await InstancesAsync(open.Connection, null);
         var tags = new List<(int TagID, string Name, string Text)>();
@@ -42,7 +43,7 @@ public sealed class InstanceScopes(RepositoryConnections connections, TimeProvid
         }
 
         var visible = new Dictionary<int, ScopeInstance>();
-        foreach (var profile in access.Profiles)
+        foreach (var profile in profiles)
         {
             foreach (var name in profile.Instances)
             {

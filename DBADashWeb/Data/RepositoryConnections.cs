@@ -4,7 +4,7 @@ namespace DBADashWeb.Data;
 
 /// <summary>
 /// Opens connections to the repository as a database user.  The app's own login needs no access to any data: only to connect, and
-/// IMPERSONATE on the users in the access profiles.  SQL Server then applies the roles of the person's database user to everything they do.
+/// the WebApp role, which has IMPERSONATE on the users that people's queries run as.  SQL Server then applies the roles of the person's database user to everything they do.
 /// </summary>
 public sealed class RepositoryConnections
 {
@@ -13,7 +13,7 @@ public sealed class RepositoryConnections
     public RepositoryConnections(IConfiguration configuration, ILogger<RepositoryConnections> logger)
     {
         var configured = configuration.GetConnectionString("Repository");
-        if (string.IsNullOrWhiteSpace(configured)) throw new InvalidOperationException("ConnectionStrings:Repository is needed.");
+        if (string.IsNullOrWhiteSpace(configured)) throw new InvalidOperationException("ConnectionStrings:Repository is needed.  Run DBADashWeb.exe --setup to set up the web app.");
         SqlConnectionStringBuilder builder;
         try
         {
@@ -35,6 +35,22 @@ public sealed class RepositoryConnections
     }
 
     public string DatabaseName { get; }
+
+    /// <summary>A connection as the app's own login, which can only use the Web schema.  Nothing about an instance comes from it.</summary>
+    public async Task<SqlConnection> OpenAsAppAsync(CancellationToken token)
+    {
+        var connection = new SqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(token);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
 
     public async Task<RepositoryConnection> OpenAsync(string databaseUser, CancellationToken token)
     {

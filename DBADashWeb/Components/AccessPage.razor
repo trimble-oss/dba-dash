@@ -1,0 +1,419 @@
+@page "/access"
+@using DBADashWeb.Security
+@inject AccessAdmin Admin
+@inject Repository Repository
+@inject PageErrors Errors
+@inject PageScript Script
+@inject NavigationManager Navigation
+
+<PageTitle>Access - DBA Dash</PageTitle>
+
+<div class="app theme-@theme.ToLowerInvariant()">
+    <header>
+        <span class="brand">DBA Dash</span>
+        <a class="bar-link" href="/">Back to the tree</a>
+    </header>
+
+    @if (message != null)
+    {
+        <div class="message error" role="alert">
+            <span>@message</span>
+            @if (ended)
+            {
+                <button type="button" class="primary" @onclick="() => Navigation.NavigateTo(Navigation.Uri, forceLoad: true)">Continue</button>
+            }
+            else
+            {
+                <button type="button" aria-label="Close" @onclick="() => message = null">×</button>
+            }
+        </div>
+    }
+    @if (done != null)
+    {
+        <div class="message" role="status"><span>@done</span><button type="button" aria-label="Close" @onclick="() => done = null">×</button></div>
+    }
+
+    <main class="settings-page" aria-busy="@(busy ? "true" : "false")">
+        <h1>Access</h1>
+        @if (data == null)
+        {
+            @if (message == null)
+            {
+                <p class="loading">Loading…</p>
+            }
+        }
+        else if (draft != null)
+        {
+            <section class="card" aria-label="Access profile">
+                <h2>@(draftIndex < 0 ? "New profile" : $"Change {data.Version.Profiles[draftIndex].Name}")</h2>
+                <label class="field">Name <input maxlength="100" @bind="draft.Name" /></label>
+
+                <h3>Who it is for</h3>
+                <Members Values="draft.Members" IsWindows="Admin.IsWindows" Find="Admin.FindMemberAsync" OnChanged="() => message = null" OnError="ShowError" />
+
+                <h3>What they can do</h3>
+                @foreach (var level in data.Levels)
+                {
+                    <label class="choice">
+                        <input type="radio" name="level" checked="@(draft.DatabaseUser == level.DatabaseUser)" @onchange="() => draft.DatabaseUser = level.DatabaseUser" />
+                        <span>@level.Name <small>@level.Description</small></span>
+                    </label>
+                }
+                @if (data.Levels.All(l => l.DatabaseUser != draft.DatabaseUser) && draft.DatabaseUser.Length > 0)
+                {
+                    <p class="note">This profile has the level @draft.DatabaseUser, which the web app can't use any more. Choose another.</p>
+                }
+                @if (data.Levels.Count == 0)
+                {
+                    <p class="note">The web app's account can't use any permission levels. It needs to be in the WebApp role in the repository.</p>
+                }
+
+                <h3>Which instances they see</h3>
+                <label class="choice"><input type="radio" name="instances" checked="@draft.AllInstances" @onchange="() => SetAll(true)" /> <span>All instances <small>Including ones added later</small></span></label>
+                <label class="choice"><input type="radio" name="instances" checked="@(!draft.AllInstances)" @onchange="() => SetAll(false)" /> <span>Only some <small>By tag, by name or both. An instance needs to match one of them.</small></span></label>
+                @if (!draft.AllInstances)
+                {
+                    <div class="indent">
+                        <h4>By tag</h4>
+                        @for (var i = 0; i < draft.TagScopes.Count; i++)
+                        {
+                            var scope = draft.TagScopes[i];
+                            <div class="chips">
+                                @foreach (var tag in scope)
+                                {
+                                    <span class="chip">@tag<button type="button" aria-label="Remove @tag" @onclick="() => RemoveTagAsync(scope, tag)">×</button></span>
+                                }
+                                <select @key="(scope, scope.Count)" aria-label="Add a tag" value="" @onchange="e => AddTagAsync(scope, e.Value as string)">
+                                    <option value="">Add a tag…</option>
+                                    @foreach (var tag in tags.Where(t => !scope.Contains(t, StringComparer.OrdinalIgnoreCase)))
+                                    {
+                                        <option value="@tag">@tag</option>
+                                    }
+                                </select>
+                                <button type="button" @onclick="() => RemoveScopeAsync(scope)">Remove set</button>
+                            </div>
+                        }
+                        <button type="button" disabled="@(tags.Count == 0)" @onclick="() => draft.TagScopes.Add([])">Add a set of tags</button>
+                        <p class="hint">In a set, tags with different names must all match, and tags with the same name are alternatives. Anyone who can edit tags in the Windows app can change what these people see.</p>
+                        <h4>By name</h4>
+                        <div class="chips">
+                            @foreach (var name in draft.Instances)
+                            {
+                                <span class="chip">@InstanceText(name)<button type="button" aria-label="Remove @name" @onclick="() => RemoveInstanceAsync(name)">×</button></span>
+                            }
+                            <select @key="draft.Instances.Count" aria-label="Add an instance" value="" @onchange="e => AddInstanceAsync(e.Value as string)">
+                                <option value="">Add an instance…</option>
+                                @foreach (var (name, text) in instances.Where(n => !draft.Instances.Contains(n.Name, StringComparer.OrdinalIgnoreCase)))
+                                {
+                                    <option value="@name">@text</option>
+                                }
+                            </select>
+                        </div>
+                        @if (preview != null)
+                        {
+                            <p class="note" role="status">@preview</p>
+                        }
+                    </div>
+                }
+
+                <div class="actions">
+                    <button type="button" class="primary" disabled="@busy" @onclick="SaveAsync">Save</button>
+                    <button type="button" @onclick="() => draft = null">Cancel</button>
+                </div>
+            </section>
+        }
+        else
+        {
+            <p>
+                Administrators see everything and can change access: @string.Join(", ", data.Administrators.Select(a => a.Name)).
+                They are set on the web server, by running its setup again.
+            </p>
+            <section aria-label="Access profiles">
+                @if (data.Version.Profiles.Count == 0)
+                {
+                    <p>Nobody else has access yet. Add a profile to give a group or some users access.</p>
+                }
+                else
+                {
+                    <div class="table wrap">
+                        <table>
+                            <thead><tr><th>Profile</th><th>Who</th><th>What they can do</th><th>Instances</th><th><span class="unseen">Actions</span></th></tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < data.Version.Profiles.Count; i++)
+                                {
+                                    var (index, profile) = (i, data.Version.Profiles[i]);
+                                    <tr>
+                                        <td class="bold">@profile.Name</td>
+                                        <td>@string.Join(", ", profile.Members.Select(m => m.Name))</td>
+                                        <td>@PermissionLevel.For(profile.DatabaseUser).Name</td>
+                                        <td>@Describe(profile)</td>
+                                        <td>
+                                            @if (deleting == index)
+                                            {
+                                                <span>Delete @profile.Name? </span>
+                                                <button type="button" class="primary" disabled="@busy" @onclick="() => DeleteAsync(index)">Delete</button>
+                                                <button type="button" @onclick="() => deleting = null">Keep</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button" @onclick="() => EditAsync(index)">Change</button>
+                                                <button type="button" aria-label="Move @profile.Name up" disabled="@(busy || index == 0)" @onclick="() => MoveAsync(index, -1)">↑</button>
+                                                <button type="button" aria-label="Move @profile.Name down" disabled="@(busy || index == data.Version.Profiles.Count - 1)" @onclick="() => MoveAsync(index, 1)">↓</button>
+                                                <button type="button" @onclick="() => deleting = index">Delete…</button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="hint">The first profile that matches someone decides what they can do. Others that match and let them do the same add their instances. The rest aren't used, so put the ones with the most access first.</p>
+                }
+                <button type="button" class="primary" @onclick="() => EditAsync(-1)">Add a profile</button>
+            </section>
+
+            <section class="card" aria-label="Check a person">
+                <h2>Check a person</h2>
+                <form class="line" @onsubmit="CheckAsync">
+                    <label>User <input maxlength="256" placeholder="@(Admin.IsWindows ? "DOMAIN\\Name" : "name@example.com")" @bind="checkName" /></label>
+                    @if (!Admin.IsWindows)
+                    {
+                        <label>Groups, separated by commas <input @bind="checkGroups" /></label>
+                    }
+                    <button type="submit" disabled="@busy">Check</button>
+                </form>
+                @if (check != null)
+                {
+                    <div role="status">
+                        <p>
+                            @if (check.Access == null)
+                            {
+                                <strong>@check.Name has no access.</strong>
+                            }
+                            else if (check.Access.IsAdministrator)
+                            {
+                                <strong>@check.Name is an administrator, so they see everything.</strong>
+                            }
+                            else
+                            {
+                                <strong>@check.Name has: @PermissionLevel.For(check.Access.DatabaseUser).Name.</strong>
+                                <span> Instances: @string.Join("; ", check.Access.Profiles.Select(Describe)).</span>
+                            }
+                        </p>
+                        @foreach (var (profile, because, isUsed) in check.Matches)
+                        {
+                            <p>@profile.Name matches, because of @because.@(isUsed ? null : check.Access?.IsAdministrator == true ? " It isn't needed." : " It isn't used, as a profile above it gives a different permission level.")</p>
+                        }
+                        @if (check.Note != null)
+                        {
+                            <p class="hint">@check.Note</p>
+                        }
+                    </div>
+                }
+            </section>
+
+            @if (data.History.Count > 0)
+            {
+                <details class="card">
+                    <summary>Changes</summary>
+                    <div class="table wrap">
+                        <table>
+                            <thead><tr><th>When</th><th>Who</th><th>Change</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in data.History)
+                                {
+                                    <tr><td>@TimeZoneInfo.ConvertTimeFromUtc(item.ChangedDateUtc, zone).ToString("yyyy-MM-dd HH:mm:ss")</td><td>@item.ChangedBy</td><td>@item.Change</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            }
+        }
+    </main>
+</div>
+
+@code {
+    private AccessPageData? data;
+    private AccessProfile? draft;
+    private int draftIndex;
+    private int? deleting;
+    private IReadOnlyList<string> tags = [];
+    private IReadOnlyList<(string Name, string Text)> instances = [];
+    private HashSet<int> active = [];
+    private string? preview;
+    private string checkName = string.Empty;
+    private string checkGroups = string.Empty;
+    private AccessCheck? check;
+    private string theme = "Default";
+    private TimeZoneInfo zone = TimeZoneInfo.Utc;
+    private string? message;
+    private string? done;
+    private bool ended;
+    private bool busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await RunAsync(async () =>
+        {
+            await Script.StartAsync();
+            var user = await Repository.GetUserAsync();
+            theme = user.Theme is "Dark" or "White" ? user.Theme : "Default";
+            zone = user.TimeZone != null && TimeZoneInfo.TryFindSystemTimeZoneById(user.TimeZone, out var saved) ? saved : await Script.TimeZoneAsync();
+            await LoadAsync();
+            tags = (await Repository.GetTagsAsync()).Where(t => t.Name.Length > 0).Select(t => $"{t.Name}:{t.Value}").ToList();
+            var rows = (await Repository.GetInstancesAsync(null, null, [])).Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From).ToList();
+            active = rows.Select(r => r.InstanceID).ToHashSet();
+            // A server's databases each have a connection name.  Its own name covers all of them, with any added later
+            instances = rows.Where(r => r.IsAzure).Select(r => r.Instance).Distinct(StringComparer.OrdinalIgnoreCase).Select(n => (n, $"{n} (all databases)"))
+                .Concat(rows.Where(r => r.ConnectionID != null).Select(r => (r.ConnectionID!, r.ConnectionID == r.DisplayName ? r.DisplayName : $"{r.DisplayName} ({r.ConnectionID})")))
+                .DistinctBy(n => n.Item1, StringComparer.OrdinalIgnoreCase).OrderBy(n => n.Item2, StringComparer.OrdinalIgnoreCase).ToList();
+        });
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        data = await Admin.LoadAsync();
+        deleting = null;
+    }
+
+    private async Task EditAsync(int index)
+    {
+        done = null;
+        draftIndex = index;
+        draft = index < 0 ? new AccessProfile { AllInstances = true, DatabaseUser = data!.Levels.FirstOrDefault()?.DatabaseUser ?? string.Empty } : data!.Version.Profiles[index].Copy();
+        await PreviewAsync();
+    }
+
+    private void SetAll(bool all)
+    {
+        draft!.AllInstances = all;
+        preview = null;
+        if (!all) return;
+        draft.Instances.Clear();
+        draft.TagScopes.Clear();
+    }
+
+    private Task AddTagAsync(List<string> scope, string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return Task.CompletedTask;
+        scope.Add(tag);
+        return PreviewAsync();
+    }
+
+    private Task RemoveTagAsync(List<string> scope, string tag)
+    {
+        scope.Remove(tag);
+        return PreviewAsync();
+    }
+
+    private Task RemoveScopeAsync(List<string> scope)
+    {
+        draft!.TagScopes.Remove(scope);
+        return PreviewAsync();
+    }
+
+    private Task AddInstanceAsync(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return Task.CompletedTask;
+        draft!.Instances.Add(name);
+        return PreviewAsync();
+    }
+
+    private Task RemoveInstanceAsync(string name)
+    {
+        draft!.Instances.Remove(name);
+        return PreviewAsync();
+    }
+
+    /// <summary>Says which instances the profile is for as it stands</summary>
+    private Task PreviewAsync()
+    {
+        preview = null;
+        if (draft == null || draft.AllInstances || (draft.Instances.Count == 0 && draft.TagScopes.All(s => s.Count == 0))) return Task.CompletedTask;
+        return RunAsync(async () =>
+        {
+            var wanted = draft.Copy();
+            wanted.TagScopes.RemoveAll(s => s.Count == 0);
+            var ids = (await Admin.PreviewAsync(wanted)).InstanceIDs.Where(active.Contains).ToHashSet();
+            var names = (await Repository.GetInstancesAsync(null, null, [])).Rows.Cast<System.Data.DataRow>().Select(InstanceRow.From).Where(r => ids.Contains(r.InstanceID)).Select(r => r.DisplayName).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            preview = names.Count switch
+            {
+                0 => "This doesn't match any instances now.",
+                1 => $"This matches 1 instance now: {names[0]}",
+                _ => $"This matches {names.Count} instances now: {string.Join(", ", names.Take(20))}{(names.Count > 20 ? $" and {names.Count - 20} more" : null)}"
+            };
+        });
+    }
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        var profiles = data!.Version.Profiles.ToList();
+        var name = draft!.Name.Trim();
+        if (draftIndex < 0) profiles.Add(draft);
+        else profiles[draftIndex] = draft;
+        await SaveAsync(profiles, draftIndex < 0 ? $"Added {name}: {Summary(draft)}" : $"Changed {data.Version.Profiles[draftIndex].Name}: {(name == data.Version.Profiles[draftIndex].Name ? null : $"now called {name}, ")}{Summary(draft)}");
+        draft = null;
+        done = $"{name} is saved. It is used from now on.";
+    });
+
+    private Task MoveAsync(int index, int by) => RunAsync(async () =>
+    {
+        var profiles = data!.Version.Profiles.ToList();
+        (profiles[index], profiles[index + by]) = (profiles[index + by], profiles[index]);
+        await SaveAsync(profiles, $"Moved {data.Version.Profiles[index].Name} {(by < 0 ? "above" : "below")} {data.Version.Profiles[index + by].Name}");
+    });
+
+    private Task DeleteAsync(int index) => RunAsync(async () =>
+    {
+        var name = data!.Version.Profiles[index].Name;
+        await SaveAsync(data.Version.Profiles.Where((_, i) => i != index).ToList(), $"Deleted {name}");
+        done = $"{name} is deleted. People who only had access from it can't use DBA Dash any more.";
+    });
+
+    private async Task SaveAsync(IReadOnlyList<AccessProfile> profiles, string change)
+    {
+        await Admin.SaveAsync(profiles, change, data!.Version.VersionID);
+        check = null;
+        await LoadAsync();
+    }
+
+    private Task CheckAsync() => RunAsync(async () =>
+    {
+        check = null;
+        check = await Admin.CheckPersonAsync(checkName, checkGroups.Split(',', StringSplitOptions.RemoveEmptyEntries));
+    });
+
+    private string Summary(AccessProfile profile) => $"{string.Join(", ", profile.Members.Select(m => m.Name))}; {PermissionLevel.For(profile.DatabaseUser).Name}; {Describe(profile)}";
+
+    private string Describe(AccessProfile profile) => profile.AllInstances ? "all instances"
+        : string.Join(", or ", profile.TagScopes.Select(s => string.Join(", ", s)).Concat(profile.Instances.Count == 0 ? [] : [string.Join(", ", profile.Instances)]));
+
+    private string InstanceText(string name) => instances.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase)).Text ?? $"{name} (not in the repository)";
+
+    private void ShowError(Exception ex)
+    {
+        message = Errors.Describe(ex);
+        ended = ex is SessionEndedException;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

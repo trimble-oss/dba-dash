@@ -1,6 +1,6 @@
 # DBA Dash on the web (preview)
 
-A web version of DBA Dash with the same tree, tabs and date range as the Windows app. It isn't included in releases.
+A web version of DBA Dash with the same tree, tabs and date range as the Windows app. It is an addition to DBA Dash, with a download of its own: `DBADash_Web_<version>.zip`.
 
 The tabs show the same data as the Windows app, with its status colors, links and drill-down. The Reports folders have the system reports and your custom reports, with their parameters and Excel export. These still need the Windows app:
 
@@ -37,89 +37,170 @@ Three things decide what someone can do:
 | | Set by | |
 |---|---|---|
 | Who they are | Windows, or your identity provider through OpenID Connect (Microsoft Entra ID, Okta, Keycloak...) | The web app never sees or stores a password |
-| What they can do | The database user in their access profile, and its database roles | SQL Server applies it: each query runs as that user |
+| What they can do | The permission level in their access profile, which is a database user in the repository | SQL Server applies it: each query runs as that user |
 | Which instances they see | The instances or tags in their access profile | The web app applies it, to every query |
 
 Someone who signs in but matches no access profile has no access.
 
-## Set up the repository
+Administrators are set on the web server. They see every instance, and give everyone else access on the Access page, which is in the menu under their name.
 
-Create a database user for each level of access. They have no login, so they can't be used to connect:
+## Set up
 
-```sql
-CREATE USER DBADashWebRead WITHOUT LOGIN;
-ALTER ROLE AppReadOnly ADD MEMBER DBADashWebRead;
+You need a Windows server with the [.NET 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) ASP.NET Core and .NET runtimes, and a repository that has been updated to the same version of DBA Dash. The Hosting Bundle has both runtimes.
+
+1. Extract `DBADash_Web_<version>.zip` to a folder that only administrators can change, such as `C:\Program Files\DBADashWeb`. A folder made in `C:\` can be changed by anyone who signs in to the server, so setup changes its permissions to only let them read it. It can't do that for a folder that the web app's folder is in, and warns you instead. Don't use the folder of the DBA Dash service.
+2. On the server, run `DBADashWeb.exe --setup`. It asks for an administrator if you aren't one.
+3. Setup opens in your browser. It asks for the repository, the address and certificate, how people sign in, and who the administrators are, and tests what you enter. With Windows sign-in, the administrators start with you. A group is better in the long run, as it changes with your team.
+4. Check the Review page, and choose Set up. It installs and starts the Windows service `DBADashWeb`.
+5. Open the web app as one of the administrators, and [give people access](#give-people-access).
+
+Run setup again to change these. It starts from the settings there are, and doesn't show passwords or secrets. The settings from before are kept in `appsettings.local.previous.json`.
+
+Setup is a program of its own that ends when you close it. Its pages are only available on the server, to the browser that opened the address it gives, which works once.
+
+If you build DBA Dash yourself, set up the service from the folder that `Scripts\Publish-Web.ps1` makes, not from `bin`. A build has only some of the files, and the service can't read the rest, so setup won't install it from there.
+
+### Upgrade
+
+The web app and the repository should be the same version. A patch release, such as 4.28.1 after 4.28.0, doesn't matter. If they are different, the web app shows a notice at the top of the page. Administrators are told whether to upgrade the web app or the DBA Dash service, and how.
+
+Upgrade the DBA Dash service first, as that updates the repository. Then run this as an administrator, in the web app's folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\UpgradeDBADash.ps1
 ```
 
-Custom reports need the `RunUserReports` role as well. Without it they aren't in the tree:
+It gets the latest release, or the one you give it, such as `-Tag 4.28.1`. It then carries on with the upgrade script that comes with that release, which checks for what the new version needs, such as a later version of .NET, before it changes anything. It stops the web app's service while it replaces the files, and starts it again. Your settings are kept.
+
+### The account the web app runs as
+
+By default this is `NT SERVICE\DBADashWeb`, an account that Windows makes for the service. It has no password. To a SQL Server on another computer it is the computer's account, such as `DOMAIN\WEB1$`. Setup gives that login the `WebApp` role in the repository, which is all it needs. If you don't have permission to do that, setup gives you the SQL for someone who does.
+
+The computer has to be in a domain for that, unless SQL Server is on it too. Otherwise use a SQL login, and add it to the role before running setup:
 
 ```sql
-ALTER ROLE RunUserReports ADD MEMBER DBADashWebRead;
+CREATE LOGIN DBADashWeb WITH PASSWORD = '<password>';
+CREATE USER DBADashWeb FOR LOGIN DBADashWeb;
+ALTER ROLE WebApp ADD MEMBER DBADashWeb;
 ```
 
-Create a user for the account the web app runs as, and let it act as those users. It needs nothing else. Don't add it to any role:
+Setup can also use a group managed service account. To use an ordinary account, change it in Services after setup, then run setup again for its permissions.
 
-```sql
-CREATE LOGIN [DOMAIN\DBADashWeb$] FROM WINDOWS;
-CREATE USER [DOMAIN\DBADashWeb$] FOR LOGIN [DOMAIN\DBADashWeb$];
-GRANT IMPERSONATE ON USER::DBADashWebRead TO [DOMAIN\DBADashWeb$];
-```
+If the repository is in an availability group, create the login on each replica.
 
-When it starts, the web app logs a warning if its login is in `sysadmin`, or if one of the users is in `db_owner`.
+### Check that it works
+
+`DBADashWeb.exe --check` looks for what would stop the web app from working, and says how to put it right. Run it as an administrator. It doesn't change anything.
+
+The web app's log is in its `Logs` folder, in a file for each day. The last 31 files are kept, and a busy day can have more than one. It has who opened the web app, from which address and with which access profiles, and anything that was refused. To keep them for longer, or somewhere that the web app's account can't change, have your log collection read them, or change `serilog.DBADashWeb.json`. An upgrade replaces that file. When it starts, it warns there if its login is in `sysadmin`, or if one of the permission levels is in `db_owner`.
 
 ## Settings
 
-Put settings in `appsettings.local.json`, next to `DBADashWeb.exe`. Restart the app after a change. It won't start if the access settings are incomplete.
+Setup writes these to `appsettings.local.json`, next to `DBADashWeb.exe`. You can also edit it, for the settings that setup doesn't ask about. Restart the service after a change. It won't start if the access settings are incomplete.
 
 ```json
 {
-  "AllowedHosts": "dbadash.example.com",
-  "Kestrel": {
-    "Endpoints": {
-      "Https": {
-        "Url": "https://*:443",
-        "Certificate": { "Subject": "dbadash.example.com", "Store": "My", "Location": "LocalMachine" }
-      }
-    }
-  },
+  "Address": "https://dbadash.example.com",
+  "Certificate": "dbadash.example.com",
   "ConnectionStrings": {
     "Repository": "Server=REPOSITORY1;Database=DBADashDB;Integrated Security=true"
   },
   "Authentication": { "Mode": "Windows" },
   "Access": {
-    "Profiles": [
-      { "Name": "DBAs", "Groups": [ "DOMAIN\\DBA Team" ], "DatabaseUser": "DBADashWebRead", "AllInstances": true },
-      {
-        "Name": "Payments team",
-        "Groups": [ "DOMAIN\\Payments" ],
-        "DatabaseUser": "DBADashWebRead",
-        "TagScopes": [ [ "Team:Payments", "Environment:Production" ] ],
-        "Instances": [ "SQLTEST01" ]
-      }
-    ]
+    "Administrators": { "Groups": [ "DOMAIN\\DBA Team" ] }
   }
 }
 ```
 
 Settings can also be environment variables starting `DBADASHWEB_`, with `__` between the levels, such as `DBADASHWEB_ConnectionStrings__Repository`. To keep a secret out of the file, run `DBADashWeb.exe --encrypt` on the web server, enter the value, and use the `dpapi:...` text it gives you as the setting. It only works on that computer, but any account that can sign in to it could decrypt it, so limit who can read the file as well.
 
-### Access profiles
+### Address and certificate
 
-- **Groups** and **Users** say who the profile is for. With Windows, groups are `DOMAIN\Group` or a SID. With OpenID Connect they are the values in the group claims, which for Entra are group object IDs or app role names.
-- **AllInstances** gives every instance, including ones added later. Otherwise use **Instances**, **TagScopes** or both.
-- **Instances** are connection names or server names. Display names don't work here, as they can be changed in the Windows app. An Azure SQL server's name covers all of its databases.
-- **TagScopes** is a list of lists of `Name:Value` tags. Within one list, tags with different names must all match and tags with the same name are alternatives, as for alert rules. An instance needs to match one of the lists. A tag that doesn't exist matches nothing.
-- If someone matches more than one profile, the first decides their database user. Other matching profiles with the same database user add their instances. Ones with a different database user are ignored, so list the profile with the most access first.
+The web app is only available over HTTPS.
+
+**Address** is what people open, such as `https://dbadash.example.com` or `https://server1:5443`. The app listens on its port, and answers to its name and the server's own names. With `https://localhost`, it only works on the server itself. Setup can allow the port through Windows Firewall.
+
+**Certificate** is one of these:
+
+- The name a certificate is for, as in the example. It has to be in the Personal certificate store of the computer, or of the account the web app runs as. When there is a renewed one, the web app uses it within an hour, without a restart.
+- The thumbprint of a certificate in the computer's Personal store. Change it when the certificate is renewed.
+- Blank for a self-signed certificate, which the web app creates, and renews every two years.
+
+The account the web app runs as needs permission to read the certificate's private key. Setup gives it that. A renewed certificate can have a new key, which needs it again: run setup, or in the computer's Certificates console use All Tasks > Manage Private Keys.
+
+Browsers warn about a self-signed certificate until the computer trusts it. That is fine to try the web app out. For everyday use, use a certificate from your organization's certificate authority, so people don't get used to ignoring the warning. If you can't, deploy `%ProgramData%\DBADash\Web\web-https.cer` to people's computers as a trusted root certificate, with Group Policy or by running this as an administrator:
+
+```powershell
+Import-Certificate -FilePath web-https.cer -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+Deploy it again when the certificate is renewed, or when a new one is made because the address changed. Never copy the `.pfx` file next to it, which has the private key. `CertificateFolder` keeps these files somewhere else.
+
+For more control, use `Kestrel:Endpoints` and `AllowedHosts` as for any ASP.NET Core app. Those endpoints are used instead of the port in Address.
+
+Set `Hsts` to `true` to have browsers refuse HTTP for this host name for a year. It applies to every site with that name, whatever the port, so don't use it if the server has other sites that use HTTP.
+
+### Windows sign-in and Kerberos
+
+With Windows sign-in, browsers use Kerberos where they can, and otherwise NTLM. Someone on your network who gets a person's computer to connect to theirs can pass on an NTLM sign-in to the web app, and use it as that person. To stop that, set `KerberosOnly`, which setup has a choice for too:
+
+```json
+"Authentication": { "Mode": "Windows", "KerberosOnly": true }
+```
+
+NTLM is then refused, with a page that says why. For Kerberos to work:
+
+- People's computers and the web server are in the same domain, or ones that trust each other.
+- People use the server's own name, such as `https://web1.example.com`. For another name, or if the service runs as a group managed service account, a domain administrator registers the name for the account: `setspn -S HTTP/dbadash.example.com DOMAIN\WEB1$`. Use the computer's account for `NT SERVICE\DBADashWeb`.
+- They aren't on the web server itself, where Windows uses NTLM. An IP address or `localhost` uses NTLM too.
+
+Try it from another computer before you rely on it. If you need sign-ins from outside the domain, use OpenID Connect.
+
+### Administrators
+
+`Access:Administrators` has the `Groups` and `Users` who can use the Access page. At least one is needed. With Windows they are `DOMAIN\Name` or a SID. With OpenID Connect, groups are the values in the group claims, which for Entra are group object IDs or app role names, and users are user names.
+
+They have the level "Read only, with custom and security reports". Set `Access:Administrators:DatabaseUser` to give them another.
+
+Set `Access:AllowChanges` to `false` to turn off the Access page. The profiles that are there still apply.
+
+## Give people access
+
+On the Access page, add a profile and choose:
+
+- **Who it is for.** Windows groups and users are looked up as you add them, and still match if they are renamed. With OpenID Connect, enter a group as its value in the group claims.
+- **What they can do.** The levels are Read only, Read only with custom reports, and Read only with custom and security reports.
+- **Which instances they see.** All instances includes ones added later. Otherwise choose tags, instances or both, and the page says which instances match. In a set of tags, tags with different names must all match and tags with the same name are alternatives, as for alert rules. An Azure SQL server's name covers all of its databases.
+
+If someone matches more than one profile, the first decides what they can do. Other matching profiles with the same level add their instances. Ones with another level are ignored, so put the profile with the most access first.
 
 **If you restrict by tag, anyone who can edit tags in the Windows app can change what those people see.** List the instances if that matters.
 
-Changes to tags take up to a minute. Changes to someone's groups apply when they next sign in, which is at most `Authentication:SessionHours` (8 by default) later. To remove someone straight away, restart the web app; with OpenID Connect, also remove their group or user from the profiles, as their sign-in cookie lasts as long as the session.
+Check a person shows what someone would get, and which profiles gave it to them. Changes shows the last changes and who made them. They are in the repository's user action log too.
+
+Changes to access and to tags apply within a minute, also to pages that are open. If someone had no access to begin with, they reload the page. Changes to someone's groups in Windows or your identity provider apply when they next sign in, which is at most `Authentication:SessionHours` (8 by default) later. To remove someone straight away, take their group or user out of the profile.
+
+Anyone who can change the `Web` schema of the repository, such as a member of `db_owner`, can change who has access. The roles for people who use the Windows app don't include it.
+
+### Your own permission levels
+
+To make another level, create a user without a login in the repository, add it to the roles you want, and let the web app use it. It is then on the Access page:
+
+```sql
+CREATE USER PaymentsReports WITHOUT LOGIN;
+ALTER ROLE AppReadOnly ADD MEMBER PaymentsReports;
+GRANT IMPERSONATE ON USER::PaymentsReports TO WebApp;
+```
 
 ### What restricted people can use
 
 A query is refused unless it says which instances it is for and they can all be seen. If the web app can't tell, it refuses. This applies to custom reports too: one that doesn't take `@InstanceIDs` or `@InstanceID` won't run for them. A report that takes those parameters but ignores them would still show other instances, so check custom reports before giving restricted people access to them.
 
 This only covers the web app. Someone who can also connect to the repository with the Windows app or a query tool sees whatever their own login can.
+
+### Limits for each person
+
+At most six of a person's queries run at once, and one of their charts, plans or deadlocks is drawn at a time, whatever they have open. The rest wait their turn, which leaves room for everyone else. A query plan can have up to 500 operators inside one another. Any more is refused, and can still be downloaded.
 
 ### OpenID Connect
 
@@ -138,6 +219,35 @@ Register `https://<your address>/signin-oidc` as the redirect address. In Entra,
 
 `GroupClaims` (`groups` and `roles` by default) and `UserNameClaim` (`preferred_username`) can be set if your provider uses other names.
 
+`ExtraScopes` has scopes to ask for as well as `openid` and `profile`, separated by spaces. Some providers, such as Okta, only send groups when asked for the `groups` scope. Others, such as Entra, refuse a sign-in that asks for a scope they don't know, so leave it blank unless yours needs it.
+
+The web app keeps who has signed in, and their groups, in memory. When it restarts, people sign in again, usually without being asked for anything. With several web servers, have the load balancer keep each person on the same one.
+
+#### Okta
+
+1. In the Okta Admin Console, create an app integration with OIDC as the sign-in method and Web Application as the type.
+2. Set the sign-in redirect URI to `https://<your address>/signin-oidc`, and assign the groups that can sign in.
+3. On the app's Sign On tab, edit OpenID Connect ID Token. Under Group claims filter, name the claim `groups`, and choose which groups it has. Only send the ones you use for DBA Dash, such as those that start with `DBADash`.
+4. In setup, choose OpenID Connect. Enter `https://<your org>.okta.com` as the authority, the app's client ID and secret, and `groups` in Extra scopes.
+5. Add an administrator group by its name in Okta, such as `DBADash-Admins`.
+
+In the settings file, that is:
+
+```json
+"OpenIdConnect": {
+  "Authority": "https://<your org>.okta.com",
+  "ClientId": "<client ID>",
+  "ClientSecret": "dpapi:...",
+  "ExtraScopes": "groups"
+}
+```
+
+Then add access profiles for your other groups on the Access page, by their names in Okta. Renaming a group in Okta means changing it here too.
+
+With a custom authorization server, the authority is its issuer address, such as `https://<your org>.okta.com/oauth2/default`. Add the `groups` claim to that server instead, under Security > API > Claims, in the ID token and always included. Leave Extra scopes blank, unless you limit the claim to a scope.
+
+If someone can sign in but has no access when a group should give it, check that they are in the group, that the claim's filter includes it, and that its name is the same in the access profile.
+
 ### Behind a reverse proxy
 
-Set `ReverseProxy:KnownProxies` to the proxy's IP addresses, and have it send `X-Forwarded-Proto` and the original `Host`. Use OpenID Connect: Windows sign-in isn't allowed behind a proxy, as it signs in a connection that the proxy could share between people.
+Set `Address` to the address people open, and `ReverseProxy:KnownProxies` to the proxy's IP addresses. Have the proxy send `X-Forwarded-Proto` and the original `Host`. If it connects to the web app over HTTP, add an endpoint for it, such as `"Kestrel": { "Endpoints": { "Http": { "Url": "http://*:5080" } } }`. HTTP is refused from anywhere else, and from the proxy when the person isn't using HTTPS. Use OpenID Connect: Windows sign-in isn't allowed behind a proxy, as it signs in a connection that the proxy could share between people.

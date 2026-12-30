@@ -101,7 +101,7 @@ if (Test-Path $signedZips) { Remove-Item $signedZips -Recurse -Force }
 
 # ---- 1. Sign the zips ---------------------------------------------------------------------------------------------------
 Write-Step "Signing"
-$zips = "DBADash_$tag", "DBADash_GUI_Only_$tag", "DBADash_Visualizer_$tag"
+$zips = "DBADash_$tag", "DBADash_GUI_Only_$tag", "DBADash_Visualizer_$tag", "DBADash_Web_$tag"
 $assets = Get-Assets
 if ($assets -like "*-unsigned.zip") {
     & (Join-Path $PSScriptRoot "SignRelease.ps1") -Repo $Repo -SignTool $SignTool -Tag $tag -OutputFolder $signedZips -SignThrottle $SignThrottle
@@ -173,7 +173,7 @@ if ($failed.Count -gt 0) {
 # ---- Check the release has everything -------------------------------------------------------------------------------------
 Write-Step "Checking the release"
 $expected = @(
-    "DBADash_$tag.zip", "DBADash_GUI_Only_$tag.zip", "DBADash_Visualizer_$tag.zip",
+    "DBADash_$tag.zip", "DBADash_GUI_Only_$tag.zip", "DBADash_Visualizer_$tag.zip", "DBADash_Web_$tag.zip",
     "DBADash_Visualizer_Setup_$tag.exe", "DBADash_Visualizer-$tag-full.nupkg", "releases.win.json", "RELEASES", "assets.win.json",
     "DBADash_GUI_Setup_$tag.exe", "DBADash_GUI-$tag-gui-full.nupkg", "releases.gui.json", "RELEASES-gui", "assets.gui.json"
 )

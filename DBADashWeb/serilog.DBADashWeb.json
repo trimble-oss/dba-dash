@@ -30,8 +30,10 @@
               "Name": "File",
               "Args": {
                 "path": "Logs/DBADashWeb-log-.json",
-                "rollingInterval": "Hour",
-                "retainedFileCountLimit": 24,
+                "rollingInterval": "Day",
+                "fileSizeLimitBytes": 52428800,
+                "rollOnFileSizeLimit": true,
+                "retainedFileCountLimit": 31,
                 "buffered": true,
                 "flushToDiskInterval": "00:00:02",
                 "formatter": "Serilog.Formatting.Compact.RenderedCompactJsonFormatter, Serilog.Formatting.Compact"

@@ -1,11 +1,14 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.Extensions.Options;
 using System.Net;
 
 namespace DBADashWeb.Security;
 
 /// <summary>Tells someone who has signed in but has no access that this is what happened, whichever way they sign in.</summary>
-public sealed class NoAccessPage(ILogger<NoAccessPage> logger) : IAuthorizationMiddlewareResultHandler
+public sealed class NoAccessPage(IOptions<SignInOptions> signIn, ILogger<NoAccessPage> logger) : IAuthorizationMiddlewareResultHandler
 {
     private readonly AuthorizationMiddlewareResultHandler standard = new();
 
@@ -17,7 +20,20 @@ public sealed class NoAccessPage(ILogger<NoAccessPage> logger) : IAuthorizationM
             return;
         }
         var name = context.User.Identity?.Name ?? string.Empty;
-        logger.LogWarning("{UserName} signed in but has no access", name);
+        if (context.User.Identity is AccessIdentity { IsUnknown: true })
+        {
+            await PlainPage.WriteAsync(context, StatusCodes.Status503ServiceUnavailable, "Try again later", "DBA Dash can't read who has access from its repository at the moment.  The details are in the web app's log.");
+            return;
+        }
+        if (context.User.Identity is AccessIdentity { IsNotKerberos: true })
+        {
+            logger.LogWarning("{UserName} was refused from {Address}, as they signed in with NTLM and Authentication:KerberosOnly is set", name, context.Connection.RemoteIpAddress);
+            await PlainPage.WriteAsync(context, StatusCodes.Status403Forbidden, "Kerberos is needed", "Your browser signed in with NTLM, which DBA Dash doesn't accept.  Use the address you were given for it, on a computer in the domain and not on the server itself.  If you did, ask whoever looks after DBA Dash to check that the address is set up for Kerberos.");
+            return;
+        }
+        logger.LogWarning("{UserName} signed in from {Address} but has no access", name, context.Connection.RemoteIpAddress);
+        // So that they get their groups again the next time, once they have been given access
+        if (signIn.Value.IsOidc) await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         await PlainPage.WriteAsync(context, StatusCodes.Status403Forbidden, "No access", $"You are signed in as {name}, but don't have access to DBA Dash.  Ask whoever looks after it to give you access.");
     }
 }

@@ -10,6 +10,7 @@
 @inject Repository Repository
 @inject PageScript Script
 @inject PageErrors Errors
+@inject DrawingQueue Queue
 @* A query plan, laid out as the Windows app's viewer is. *@
 
 <div class="viewer graph-viewer" role="dialog" aria-label="@Target.Title">
@@ -224,7 +225,7 @@
                 if (saved[0] >= 0 && saved[0] < PlanLayoutChoices.OperatorWidths.Length) width = saved[0];
                 if (saved[1] >= 0 && saved[1] < PlanLayoutChoices.ColumnSpacings.Length) spacing = saved[1];
             }
-            var opened = await DrawingQueue.RunAsync(() =>
+            var opened = await Queue.RunAsync(() =>
             {
                 var parsed = PlanParser.Parse(xml);
                 var all = PlanStatementSummary.For(parsed);
@@ -274,7 +275,7 @@
         if (ReferenceEquals(view?.Statement, statement)) return;
         try
         {
-            var next = await DrawingQueue.RunAsync(() => NewView(statement), closed.Token);
+            var next = await Queue.RunAsync(() => NewView(statement), closed.Token);
             await AddColorsAsync([], next);
             // The one before isn't disposed until it can't be being drawn
             replaced.Add(view!);

@@ -47,6 +47,11 @@ jobs:
         shell: pwsh
         run: ./Scripts/Publish-Visualizer.ps1 -NoZip
 
+      # The web app, which has a folder of its own.  Fails if something the pages need is missing from it.
+      - name: Publish Web
+        shell: pwsh
+        run: ./Scripts/Publish-Web.ps1 -NoZip
+
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
         

@@ -1,0 +1,69 @@
+@* The groups and users something is for.  With Windows each is looked up as it is added. *@
+@using DBADashWeb.Security
+<div class="chips">
+    @foreach (var member in Values)
+    {
+        <span class="chip"><small>@(member.IsGroup ? "Group" : "User")</small> @member.Name<button type="button" aria-label="Remove @member.Name" @onclick="() => Remove(member)">×</button></span>
+    }
+</div>
+<form class="line" @onsubmit="AddAsync">
+    @if (IsWindows)
+    {
+        <label>Windows group or user <input maxlength="256" placeholder="DOMAIN\Name" @bind="name" /></label>
+    }
+    else
+    {
+        <label>Kind
+            <select @bind="isGroup">
+                <option value="true">Group</option>
+                <option value="false">User</option>
+            </select>
+        </label>
+        <label>@(isGroup ? "Group's value in the sign-in" : "User name") <input maxlength="256" placeholder="@(isGroup ? "Object ID or app role" : "name@example.com")" @bind="name" /></label>
+        <label>Name to show <input maxlength="100" placeholder="Optional" @bind="label" /></label>
+    }
+    <button type="submit" disabled="@busy">Add</button>
+</form>
+
+@code {
+    private string name = string.Empty;
+    private string? label;
+    private bool isGroup = true;
+    private bool busy;
+
+    [Parameter, EditorRequired] public List<AccessMember> Values { get; set; } = [];
+    [Parameter, EditorRequired] public bool IsWindows { get; set; }
+    [Parameter, EditorRequired] public Func<string, bool, string?, Task<AccessMember>> Find { get; set; } = null!;
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback<Exception> OnError { get; set; }
+
+    private async Task AddAsync()
+    {
+        busy = true;
+        try
+        {
+            var member = await Find(name, isGroup, label);
+            if (!Values.Any(v => v.IsGroup == member.IsGroup && IsSame(v, member))) Values.Add(member);
+            (name, label) = (string.Empty, null);
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            await OnError.InvokeAsync(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>With Windows by name too, as setup has some that haven't been looked up.  With OpenID Connect the name is only a label.</summary>
+    private bool IsSame(AccessMember one, AccessMember other) =>
+        string.Equals(one.Id, other.Id, StringComparison.OrdinalIgnoreCase) || IsWindows && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
+
+    private Task Remove(AccessMember member)
+    {
+        Values.Remove(member);
+        return OnChanged.InvokeAsync();
+    }
+}
