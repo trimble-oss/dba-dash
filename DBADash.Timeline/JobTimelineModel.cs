@@ -1,14 +1,14 @@
+using DBADashSharedGUI;
 using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Drawing;
 using System.Linq;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
-namespace DBADashGUI.AgentJobs
+namespace DBADash.Timeline
 {
     /// <summary>How the top level rows of the timeline are ordered.</summary>
-    internal enum TimelineSort
+    public enum TimelineSort
     {
         Name,
         FirstStart,
@@ -17,7 +17,7 @@ namespace DBADashGUI.AgentJobs
     }
 
     /// <summary>One execution (or, with date grouping, a group of executions) of a job or job step.</summary>
-    internal sealed class TimelineBar
+    public sealed class TimelineBar
     {
         public Guid JobId { get; init; }
         public string JobName { get; init; }
@@ -82,7 +82,7 @@ namespace DBADashGUI.AgentJobs
         /// The colour <see cref="Highlights"/> are drawn in: purple, which no status uses, so an overlap isn't taken for a
         /// failure (red) or a retry (amber).
         /// </summary>
-        public static Color HighlightColor => DBADashUser.IsDarkTheme ? Color.FromArgb(0xC0, 0x8C, 0xF0) : Color.FromArgb(0x7B, 0x3F, 0xB5);
+        public static Color HighlightColor(bool dark) => dark ? Color.FromArgb(0xC0, 0x8C, 0xF0) : Color.FromArgb(0x7B, 0x3F, 0xB5);
 
         /// <summary>
         /// Parts of the run picked out faintly: overlaps no move could avoid (the plan's jobs that can't be kept apart by start
@@ -100,7 +100,7 @@ namespace DBADashGUI.AgentJobs
         public static Color BusyOutlineColor => DashColors.Warning;
 
         /// <summary>The colour <see cref="FaintHighlights"/> are drawn in</summary>
-        public static Color FaintHighlightColor => Color.FromArgb(DBADashUser.IsDarkTheme ? 90 : 70, HighlightColor);
+        public static Color FaintHighlightColor(bool dark) => Color.FromArgb(dark ? 90 : 70, HighlightColor(dark));
 
         /// <summary>
         /// A band standing for many runs of the job too close together to draw apart at the zoom it was made for (<see
@@ -132,12 +132,12 @@ namespace DBADashGUI.AgentJobs
         public string StepLabel => StepId == 0 ? "Job outcome" : $"Step {StepId}: {StepName}";
 
         /// <summary>
-        /// The colour for a status, for the current theme.  The dark theme's chart background (Gray8) is close in
+        /// The colour for a status.  The dark theme's chart background (Gray8) is close in
         /// lightness to the dark success and fail colours (about 1.2:1), so a bar a few pixels wide all but vanished.
         /// The dark theme uses lighter shades instead - 2.7:1 or better against the background, with white text still
         /// readable on them.
         /// </summary>
-        public static Color StatusColor(RunStatus status) => DBADashUser.IsDarkTheme ? DarkStatusColor(status) : LightStatusColor(status);
+        public static Color StatusColor(RunStatus status, bool dark) => dark ? DarkStatusColor(status) : LightStatusColor(status);
 
         /// <summary>
         /// Slate blue for a predicted run: no outcome uses it, and it's greyer and darker than the light blue of a run in
@@ -176,9 +176,9 @@ namespace DBADashGUI.AgentJobs
 
 
     /// <summary>A job's bars dragged sideways on the schedule preview: the row, the bar grabbed and how far</summary>
-    internal sealed record RowShift(TimelineRowModel Row, TimelineBar Bar, TimeSpan Delta);
+    public sealed record RowShift(TimelineRowModel Row, TimelineBar Bar, TimeSpan Delta);
 
-    internal enum LegendSwatch
+    public enum LegendSwatch
     {
         Solid,
         Striped,
@@ -186,9 +186,9 @@ namespace DBADashGUI.AgentJobs
     }
 
     /// <summary>An entry for a legend the chart's host supplies, in place of the run status counts</summary>
-    internal sealed record LegendEntry(Color Color, string Text, LegendSwatch Swatch = LegendSwatch.Solid);
+    public sealed record LegendEntry(Color Color, string Text, LegendSwatch Swatch = LegendSwatch.Solid);
 
-    internal enum TimelineRowKind
+    public enum TimelineRowKind
     {
         Job,
         Step,
@@ -201,7 +201,7 @@ namespace DBADashGUI.AgentJobs
     /// A row of the timeline: a job, or with steps included, a job (its outcome) with a child row per step.  On the
     /// multi-instance timeline the top level rows are instances, with their jobs beneath.
     /// </summary>
-    internal sealed class TimelineRowModel
+    public sealed class TimelineRowModel
     {
         public TimelineRowKind Kind { get; init; } = TimelineRowKind.Job;
         public string Label { get; set; }
@@ -316,7 +316,7 @@ namespace DBADashGUI.AgentJobs
     /// The rows and bars of the job timeline, built from dbo.JobTimeline_Get - or, across instances, from
     /// dbo.JobTimelineSummary_Get with each instance's jobs added when it's expanded.
     /// </summary>
-    internal sealed class JobTimelineModel
+    public sealed class JobTimelineModel
     {
         public List<TimelineRowModel> Roots { get; } = new();
         public List<TimelineBar> Bars { get; } = new();
@@ -481,7 +481,7 @@ namespace DBADashGUI.AgentJobs
         }
 
         /// <summary>The run counts by status of a merged row, indexed by <see cref="RunStatus"/>.</summary>
-        internal static readonly (RunStatus Status, string Column)[] StatusRunColumns =
+        public static readonly (RunStatus Status, string Column)[] StatusRunColumns =
         {
             (RunStatus.Failed, "FailedRuns"),
             (RunStatus.Succeeded, "SucceededRuns"),

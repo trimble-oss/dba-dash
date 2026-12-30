@@ -1,4 +1,5 @@
-﻿using DBADashGUI.Performance;
+using DBADash.Timeline;
+using DBADashGUI.Performance;
 using Microsoft.Data.SqlClient;
 using System;
 using System.Collections.Generic;
@@ -10,7 +11,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using static DBADashGUI.AgentJobs.TimelineRow;
 
 namespace DBADashGUI.AgentJobs
 {
@@ -155,9 +155,6 @@ namespace DBADashGUI.AgentJobs
         /// </summary>
         private const int AutoDateGrouping = -1;
 
-        /// <summary>More bars than this and the fetch is repeated with a wider merge gap.</summary>
-        private const int MaxBars = 50_000;
-
         private bool AutoDetail => DateGrouping == AutoDateGrouping;
 
         // The full period, at the level of detail that suits it
@@ -167,7 +164,7 @@ namespace DBADashGUI.AgentJobs
         private bool baseCapped;
         private readonly Dictionary<int, DataTable> childBase = new();
 
-        /// <summary>Instances whose jobs were fetched with a wider gap than asked, to keep under <see cref="MaxBars"/>.</summary>
+        /// <summary>Instances whose jobs were fetched with a wider gap than asked, to keep under <see cref="TimelineData.MaxBars"/>.</summary>
         private readonly HashSet<int> cappedChildren = new();
 
         // Zoomed in: the time in view (and as much again either side) at a finer level of detail
@@ -425,22 +422,7 @@ namespace DBADashGUI.AgentJobs
             var dt = new DataTable();
             da.Fill(dt);
 
-            var peaks = new int[(int)Math.Ceiling((to - from).TotalSeconds / sliceSec)];
-            var rows = dt.AsEnumerable().ToDictionary(r => (int)r["Bucket"], r => ((int)r["PeakRunning"], (int)r["EndRunning"]));
-            var running = 0; // carried through slices where nothing starts or finishes
-            for (var i = 0; i < peaks.Length; i++)
-            {
-                if (rows.TryGetValue(i, out var slice))
-                {
-                    peaks[i] = slice.Item1; // the proc counts those running as the slice began only if they were still running in it
-                    running = slice.Item2;
-                }
-                else
-                {
-                    peaks[i] = running;
-                }
-            }
-            return peaks;
+            return TimelineData.Peaks(dt, from, to, sliceSec);
         }
 
         /// <summary>The filters on what's fetched, taken together when a fetch starts so it can't mix old and new.</summary>
@@ -471,23 +453,8 @@ namespace DBADashGUI.AgentJobs
         /// callback, taking the app down.  An edge there is taken as the moment the clocks change: the first time after the
         /// gap.  (Moving it a whole hour on could take it past the other edge.)
         /// </summary>
-        private bool ViewToUtc(out DateTime fromUtc, out DateTime toUtc)
-        {
-            toUtc = default;
-            return EdgeToUtc(chart.ViewFrom, out fromUtc) && EdgeToUtc(chart.ViewTo, out toUtc) && toUtc > fromUtc;
-
-            static bool EdgeToUtc(DateTime t, out DateTime utc)
-            {
-                // A gap is an hour, or a couple at most - look a minute at a time for the end of it
-                var edge = new DateTime(t.Ticks - t.Ticks % TimeSpan.TicksPerMinute);
-                for (var i = 0; i <= 180; i++, edge = edge.AddMinutes(1))
-                {
-                    if ((i == 0 ? t : edge).TryAppTimeZoneToUtc(out utc)) return true;
-                }
-                utc = default;
-                return false;
-            }
-        }
+        private bool ViewToUtc(out DateTime fromUtc, out DateTime toUtc) =>
+            TimelineData.TryViewToUtc(chart.ViewFrom, chart.ViewTo, DateHelper.TryAppTimeZoneToUtc, out fromUtc, out toUtc);
 
         /// <summary>
         /// Fetch the concurrency band for the time in view (and as much again either side, like the detail), in slices of
@@ -499,7 +466,7 @@ namespace DBADashGUI.AgentJobs
             if (context == null || !chart.ShowConcurrency || chart.ViewTo <= chart.ViewFrom || to <= from) return;
             if (!ViewToUtc(out var viewFrom, out var viewTo)) return;
             var span = viewTo - viewFrom;
-            var slice = Math.Max(1, (int)(span.TotalSeconds / Math.Max(200, chart.TimeAxisWidth)));
+            var slice = TimelineData.SliceFor(span, chart.TimeAxisWidth);
             if (!force && bandFromUtc <= viewFrom && bandToUtc >= viewTo && bandSliceSec <= slice * 2 && bandSliceSec * 2 >= slice) return;
 
             var windowFrom = viewFrom - span < from ? from : viewFrom - span;
@@ -513,14 +480,7 @@ namespace DBADashGUI.AgentJobs
                 var peaks = await Task.Run(() => GetConcurrencyData(instanceIds, windowFrom, windowTo, filters, slice));
                 if (generation != loadGeneration || band != bandGeneration) return;
                 (bandFromUtc, bandToUtc, bandSliceSec) = (windowFrom, windowTo, slice);
-                // Each slice edge converted on its own, so the band stays level with the job bars across a change of the clocks
-                var edges = new DateTime[peaks.Length + 1];
-                for (var i = 0; i < edges.Length; i++)
-                {
-                    var edge = windowFrom.AddSeconds((double)i * slice);
-                    edges[i] = (edge > windowTo ? windowTo : edge).ToAppTimeZone();
-                }
-                chart.SetConcurrency(edges, peaks);
+                chart.SetConcurrency(TimelineData.SliceEdges(windowFrom, windowTo, slice, peaks.Length, DateHelper.ToAppTimeZone), peaks);
             }
             catch (Exception ex)
             {
@@ -618,7 +578,7 @@ namespace DBADashGUI.AgentJobs
             }
             else
             {
-                if (minDurationSec > 0) parts.Add("≥ " + JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(minDurationSec.Value)));
+                if (minDurationSec > 0) parts.Add("≥ " + TimelineView.FormatDuration(TimeSpan.FromSeconds(minDurationSec.Value)));
                 if (problemsOnly) parts.Add("problems");
             }
             tsRuns.Text = parts.Count == 0 ? planFiltering ? "All jobs" : "All runs" : string.Join(", ", parts);
@@ -788,26 +748,16 @@ namespace DBADashGUI.AgentJobs
 
         private bool DetailActive => detailFromUtc.HasValue;
 
-        /// <summary>
-        /// How close runs can be and still be merged: the time covered by the narrowest bar the chart draws (3 pixels), so
-        /// runs are only merged where their bars would have run into each other anyway.  Less than a second means nothing
-        /// is merged.
-        /// </summary>
-        private int GapFor(TimeSpan span) => (int)(span.TotalSeconds * MinBarPixels / Math.Max(200, chart.TimeAxisWidth));
-
-        private const int MinBarPixels = 3;
+        private int GapFor(TimeSpan span) => TimelineData.GapFor(span, chart.TimeAxisWidth);
 
         /// <summary>
-        /// Fetch, and if that returns more than <see cref="MaxBars"/>, fetch once more with a gap wide enough to bring it
+        /// Fetch, and if that returns more than <see cref="TimelineData.MaxBars"/>, fetch once more with a gap wide enough to bring it
         /// under - a busy estate over a long period could otherwise be hundreds of thousands of bars.
         /// </summary>
         private static (T Data, int Gap, bool Capped) FetchCapped<T>(Func<int, T> fetch, Func<T, int> count, int gap)
         {
             var data = fetch(gap);
-            var bars = count(data);
-            if (bars <= MaxBars) return (data, gap, false);
-            var wider = (int)Math.Max(Math.Max(gap, 1) * 2L, Math.Ceiling(Math.Max(gap, 1) * (double)bars / MaxBars * 1.5));
-            return (fetch(wider), wider, true);
+            return TimelineData.WiderGap(count(data), gap) is { } wider ? (fetch(wider), wider, true) : (data, gap, false);
         }
 
         /// <summary>
@@ -887,7 +837,7 @@ namespace DBADashGUI.AgentJobs
                 {
                     ds = baseSummary.Clone();
                     ds.Tables[0].Merge(detailSummary.Tables[0].Rows.Count >= baseSummary.Tables[0].Rows.Count ? detailSummary.Tables[0] : baseSummary.Tables[0]);
-                    ds.Tables[1].Merge(Combine(baseSummary.Tables[1], detailSummary.Tables[1], windowFrom.Value, windowTo.Value));
+                    ds.Tables[1].Merge(TimelineData.Combine(baseSummary.Tables[1], detailSummary.Tables[1], windowFrom.Value, windowTo.Value));
                     ds.Tables[2].Merge(baseSummary.Tables[2]); // the legend counts the whole period
                 }
                 dt = null;
@@ -898,76 +848,11 @@ namespace DBADashGUI.AgentJobs
             else
             {
                 if (baseData == null) return;
-                dt = detailData == null ? baseData : Combine(baseData, detailData, windowFrom.Value, windowTo.Value);
+                dt = detailData == null ? baseData : TimelineData.Combine(baseData, detailData, windowFrom.Value, windowTo.Value);
                 html = null;
                 DrawTimeline();
             }
             chart.Banner = BannerText();
-        }
-
-        /// <summary>
-        /// The full period rows outside the detail window, and the detail rows.  Inside the window the detail has the runs
-        /// themselves.  A merged full period row that reaches into the window is trimmed back to the window's edges, so a
-        /// job merged into one long bar still shows either side of it.  A single run reaching in is left to the detail,
-        /// which has it whole - unless it doesn't: the procs only look back a day before the window for runs that have
-        /// finished, so a run that started longer ago than that is kept from the full period load.
-        /// </summary>
-        private static DataTable Combine(DataTable full, DataTable detail, DateTime windowFrom, DateTime windowTo)
-        {
-            // The wider schema: a fetch with nothing to merge has no runs-by-status columns
-            var combined = full.Columns.Count >= detail.Columns.Count ? full.Clone() : detail.Clone();
-            var detailBars = detail.AsEnumerable()
-                .GroupBy(BarGroup)
-                .ToDictionary(g => g.Key, g => g.Select(d => (Start: (DateTime)d["RunDateTime"], Finish: (DateTime)d["FinishDateTime"])).ToList());
-            foreach (DataRow r in full.Rows)
-            {
-                var start = (DateTime)r["RunDateTime"];
-                var finish = (DateTime)r["FinishDateTime"];
-                if (finish < windowFrom || start > windowTo)
-                {
-                    combined.ImportRow(r);
-                    continue;
-                }
-                if (!r.Table.Columns.Contains("Executions") || (int)r["Executions"] <= 1)
-                {
-                    var covered = detailBars.TryGetValue(BarGroup(r), out var bars) && bars.Any(b => b.Start <= start && b.Finish >= finish);
-                    if (!covered) combined.ImportRow(r);
-                    continue;
-                }
-                if (start < windowFrom) AddTrimmed(combined, r, start, windowFrom);
-                if (finish > windowTo) AddTrimmed(combined, r, windowTo, finish);
-            }
-            foreach (DataRow r in detail.Rows) combined.ImportRow(r);
-            return combined;
-        }
-
-        /// <summary>The row a bar is drawn on: a job (and step) on the job timeline, an instance for the summary spans.</summary>
-        private static string BarGroup(DataRow r) => r.Table.Columns.Contains("name")
-            ? $"{r["name"]}|{r["step_id"]}"
-            : Convert.ToString(r["InstanceID"]);
-
-        private static void AddTrimmed(DataTable table, DataRow source, DateTime start, DateTime finish)
-        {
-            table.ImportRow(source);
-            var row = table.Rows[^1];
-            // The piece's share of the runs, by time - which runs fell where isn't known
-            var whole = ((DateTime)source["FinishDateTime"] - (DateTime)source["RunDateTime"]).TotalSeconds;
-            var share = whole <= 0 ? 1 : (finish - start).TotalSeconds / whole;
-            var executions = 0;
-            foreach (var (_, column) in JobTimelineModel.StatusRunColumns)
-            {
-                if (!table.Columns.Contains(column) || row[column] == DBNull.Value) continue;
-                var runs = (int)Math.Round(Convert.ToInt32(row[column]) * share);
-                row[column] = runs;
-                executions += runs;
-            }
-            row["Executions"] = Math.Max(1, executions > 0 ? executions : (int)Math.Round((int)source["Executions"] * share));
-            row["RunDateTime"] = start;
-            row["FinishDateTime"] = finish;
-            // A merged job bar's duration is the average of its runs, which trimming doesn't change - only an instance span's
-            // is its length
-            if (!table.Columns.Contains("step_id")) row["RunDurationSec"] = (int)Math.Max(1, (finish - start).TotalSeconds);
-            if (table.Columns.Contains("instance_id")) row["instance_id"] = DBNull.Value;
         }
 
         /// <summary>Say when runs are being merged, so a merged bar isn't mistaken for one long run.</summary>
@@ -975,16 +860,11 @@ namespace DBADashGUI.AgentJobs
         {
             if (!AutoDetail) return null;
             var gap = DetailActive ? detailGap : baseGap;
-            var within = JobTimelineChart.FormatDuration(TimeSpan.FromSeconds(gap));
-            if ((DetailActive ? detailCapped : baseCapped) || cappedChildren.Count > 0)
-            {
-                return $"Too many runs to show individually - runs within {within} of each other are combined.  Zoom in or filter for detail.";
-            }
             // The instance spans are merged by design, so only job rows count
             // Zoomed in, only the detail for the window is at this zoom's level - the rest is off screen
             var shown = DetailActive ? detailData : baseData;
             var merged = MultiInstance ? childBase.Count > 0 && gap > 0 : gap > 0 && shown != null && shown.AsEnumerable().Any(r => (int)r["Executions"] > 1);
-            return merged ? $"Runs within {within} of each other are combined at this zoom.  Zoom in to see each run." : null;
+            return TimelineData.MergedText(gap, (DetailActive ? detailCapped : baseCapped) || cappedChildren.Count > 0, merged);
         }
 
         /// <summary>
@@ -1023,7 +903,7 @@ namespace DBADashGUI.AgentJobs
                     {
                         var (detail, _, detailWasCapped) = await Task.Run(() => FetchCapped(g => GetJobTimelineData(row.InstanceId, windowFrom.Value, windowTo.Value, filters, Guid.Empty, false, true, 0, g), d => d.Rows.Count, windowGap));
                         if (detailWasCapped) cappedChildren.Add(row.InstanceId);
-                        data = Combine(full, detail, windowFrom.Value.ToAppTimeZone(), windowTo.Value.ToAppTimeZone());
+                        data = TimelineData.Combine(full, detail, windowFrom.Value.ToAppTimeZone(), windowTo.Value.ToAppTimeZone());
                     }
                     // Building the model can take a moment for a busy instance - not on the UI thread
                     jobs = await Task.Run(() => JobTimelineModel.Build(data, singleJob: false, includeSteps: false, row.InstanceId));
