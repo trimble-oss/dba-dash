@@ -178,6 +178,25 @@ public sealed class Repository(UserSession session, RepositoryConnections connec
         return found.Rows.Count == 0 ? null : new Definition(Unzip(found.Rows[0]["DDL"]), (DateTime)found.Rows[0]["LastValidated"]);
     }
 
+    /// <summary>When an object was created, changed and dropped, the latest first.  DDLID and DDLIDOld are the definitions after and before</summary>
+    public Task<DataTable> GetObjectChangesAsync(long objectID, CancellationToken token = default) => QueryAsync("dbo.DDLHistoryForObject_Get", ObjectChanges(objectID), token);
+
+    private static SqlParameter[] ObjectChanges(long objectID) => [new("@ObjectID", objectID), new("@PageSize", 200), new("@PageNumber", 1)];
+
+    /// <summary>Definitions that an object has had, by their ID.  Definitions are kept once for all of the instances, so one that it hasn't had is left out</summary>
+    public async Task<Dictionary<long, string>> GetObjectDefinitionsAsync(long objectID, IEnumerable<long> ids, CancellationToken token = default)
+    {
+        var access = await CheckAsync("dbo.DDLHistoryForObject_Get", ObjectChanges(objectID), token);
+        const string definition = "SELECT D.DDL FROM dbo.DDL D WHERE D.DDLID = @DDLID AND EXISTS(SELECT 1 FROM dbo.DDLHistory H WHERE H.ObjectID = @ObjectID AND H.DDLID = D.DDLID)";
+        var definitions = new Dictionary<long, string>();
+        foreach (var id in ids.Distinct())
+        {
+            var found = await RunAsync(access, definition, CommandType.Text, [new SqlParameter("@DDLID", id), new SqlParameter("@ObjectID", objectID)], token);
+            if (found.Rows.Count > 0) definitions[id] = Unzip(found.Rows[0][0]) ?? string.Empty;
+        }
+        return definitions;
+    }
+
     /// <summary>
     /// The plan of a query in a running queries snapshot, or null if there isn't one.  Plans are kept once for all of the instances, so someone who
     /// can't see them all has to have the instance the query ran on, and it has to have been in the snapshot.

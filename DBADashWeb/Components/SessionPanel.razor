@@ -1,0 +1,224 @@
+@using DBADashWeb.Reports
+@using DBADashWeb.Tree
+@using System.Data
+@implements IDisposable
+@inject Repository Repository
+@inject ReportRunner Runner
+@inject ReportCatalogue Catalogue
+@inject PageScript Script
+@inject PageErrors Errors
+@* More about the session that a running queries snapshot is opened for: the same tabs as the Windows app's session window. *@
+
+@if (session is { } shown)
+{
+    <section class="session" aria-busy="@(loading ? "true" : "false")">
+        <div class="tabs" role="tablist">
+            @foreach (var item in tabs)
+            {
+                <button type="button" role="tab" aria-selected="@(item == tab ? "true" : "false")" @onclick="() => SelectAsync(item)">@RunningSession.NameOf(item)</button>
+            }
+        </div>
+        @if (error != null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        else if (loading)
+        {
+            <p class="loading">Loading…</p>
+        }
+        else
+        {
+            @switch (tab)
+            {
+                case SessionTab.Overview:
+                    <SessionDetailList Sections="shown.Overview" />
+                    break;
+                case SessionTab.SlowQueryCapture when completed is { } query:
+                    <div class="completed">
+                        <pre tabindex="0" aria-label="What was run">@query.Text</pre>
+                        <ReportGrid Result="query.Details" Wrap="true" />
+                    </div>
+                    break;
+                case SessionTab.SlowQueryCapture:
+                    <div class="note">
+                        <p>No completed batch or procedure call was found for session @shown.SessionID that was running then.  It could be that:</p>
+                        <ul>
+                            <li>It is still running, or hasn't been collected yet.</li>
+                            <li>Slow query capture isn't set up for the instance.</li>
+                            <li>It took less time than slow query capture is set to keep.</li>
+                            <li>The event was lost, or is no longer kept.</li>
+                        </ul>
+                        <button type="button" @onclick="() => LoadAsync()">Look again</button>
+                    </div>
+                    break;
+                case SessionTab.BatchText or SessionTab.Text:
+                    var text = tab == SessionTab.BatchText ? shown.BatchText : shown.Text;
+                    if (text.Length == 0)
+                    {
+                        <p class="empty">The text wasn't collected.</p>
+                    }
+                    else
+                    {
+                        <pre tabindex="0" aria-label="@RunningSession.NameOf(tab)">@text</pre>
+                    }
+                    break;
+                case SessionTab.SessionHistory or SessionTab.BlockedSessions or SessionTab.BlockingChain when lists.TryGetValue(tab, out var list):
+                    var rows = list.Results[0];
+                    <ReportGrid @key="(shownRun, tab)" Result="rows" Request="list.Request" BusyText="(column, row) => BusyText?.Invoke(list, rows, column, row)" OnLink="link => OnLink.InvokeAsync((list, link.Column, link.Row))" />
+                    break;
+                case SessionTab.Waits when waits != null:
+                    <p class="note">@shown.Waiting  Below is what the session had waited for since it connected.</p>
+                    <ReportGrid Result="waits" EmptyText="There are no waits for this session in this snapshot.  Session waits have to be turned on for the instance." />
+                    break;
+                case SessionTab.WaitResource:
+                    <WaitResource @key="shownRun" InstanceID="shown.InstanceID" Instance="instance" Resource="@(shown.WaitResource!)" Details="shown.WaitDetails" />
+                    break;
+                case SessionTab.SchemaHistory:
+                    <SchemaHistory @key="shownRun" ObjectID="shown.Object!.Value.ObjectID" Zone="shownRun!.Scope.Zone" />
+                    break;
+                case SessionTab.ObjectExecution or SessionTab.QueryStats or SessionTab.QueryStore when scope != null:
+                    if (isMoved)
+                    {
+                        <p class="note">This is for the hour before and after the snapshot, which isn't in the dates chosen at the top of the page.</p>
+                    }
+                    <ReportView @key="(shownRun, tab)" Name="@Name(tab.ToString())" Request="RequestFor(tab)" Scope="scope" Dark="Dark" History="History" Entry="@Entry" OnNavigate="OnNavigate" OnDates="OnDates" />
+                    break;
+            }
+        }
+    </section>
+}
+
+@code {
+    /// <summary>The report that shows the session</summary>
+    [Parameter, EditorRequired] public ReportRun Run { get; set; } = null!;
+    [Parameter, EditorRequired] public PageHistory History { get; set; } = null!;
+    [Parameter, EditorRequired] public string Entry { get; set; } = null!;
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public EventCallback<LinkTarget.Node> OnNavigate { get; set; }
+    [Parameter] public EventCallback<(DateTime FromUtc, DateTime ToUtc)> OnDates { get; set; }
+
+    /// <summary>A link in one of its lists of sessions</summary>
+    [Parameter] public EventCallback<(ReportRun Run, string Column, DataRow Row)> OnLink { get; set; }
+
+    /// <summary>What to show instead of a link that can't be used for now, or null if it can</summary>
+    [Parameter] public Func<ReportRun, RunResult, string, DataRow, (string Text, bool IsRunning)?>? BusyText { get; set; }
+
+    private readonly CancellationTokenSource closed = new();
+    private ReportRun? shownRun;
+    private string? shownEntry;
+    private RunningSession? session;
+    private InstanceRow? instance;
+    private ReportScope? scope;
+    private bool isMoved;
+    private IReadOnlyList<SessionTab> tabs = [];
+
+    /// <summary>What is worth opening it for: the overview is much of what is above the tabs</summary>
+    private SessionTab tab = SessionTab.SlowQueryCapture;
+    private CompletedQuery? completed;
+    private RunResult? waits;
+    private readonly Dictionary<SessionTab, ReportRun> lists = [];
+    private readonly Dictionary<SessionTab, ReportRequest> requests = [];
+    private bool loading;
+    private string? error;
+
+    /// <summary>The tabs that have been loaded, so that going back to one doesn't load it again</summary>
+    private readonly HashSet<SessionTab> loaded = [];
+
+    /// <summary>What the page's history has something of this session by</summary>
+    private string Name(string part) => $"Session {session!.InstanceID} {session.SessionID} {session.SnapshotUtc.Ticks} {part}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var isNew = !ReferenceEquals(Run, shownRun);
+        if (!isNew && Entry == shownEntry) return;
+        (shownRun, shownEntry) = (Run, Entry);
+        if (isNew)
+        {
+            // Another snapshot, or the same again.  The tab stays, if it has it
+            session = RunningSession.Of(Run);
+            (completed, waits, scope, error, loading) = (null, null, null, null, false);
+            loaded.Clear();
+            lists.Clear();
+            requests.Clear();
+            if (session == null) return;
+            instance = Run.Scope.Find(session.InstanceID);
+            if (instance != null) scope = session.ScopeFor(Run.Scope, instance, out isMoved);
+            tabs = session.Tabs(instance, Catalogue).ToList();
+        }
+        if (session == null) return;
+        // Going back shows the tab that something was opened from
+        var wanted = Enum.TryParse<SessionTab>(History.For(Name("tab"))?.Tab, out var chosen) ? chosen : tab;
+        if (!tabs.Contains(wanted)) wanted = SessionTab.SlowQueryCapture;
+        if (isNew || wanted != tab) await ShowAsync(wanted);
+    }
+
+    private Task SelectAsync(SessionTab name)
+    {
+        History.Replace(Name("tab"), new ReportStep(null) { Tab = name.ToString() });
+        return ShowAsync(name);
+    }
+
+    private Task ShowAsync(SessionTab name)
+    {
+        (tab, error, loading) = (name, null, false);
+        return loaded.Contains(name) ? Task.CompletedTask : LoadAsync();
+    }
+
+    /// <summary>The same one each time, as another would be loaded again</summary>
+    private ReportRequest RequestFor(SessionTab name) => requests.TryGetValue(name, out var request) ? request : requests[name] = session!.RequestFor(name)!;
+
+    private async Task LoadAsync()
+    {
+        if (session is not { } wanted) return;
+        var (wantedTab, wantedRun) = (tab, Run);
+        Func<Task<Action>>? load = wantedTab switch
+        {
+            SessionTab.SlowQueryCapture => async () =>
+            {
+                var query = await wanted.GetCompletedAsync(Repository, wantedRun.Scope.Zone, closed.Token);
+                return () => completed = query;
+            },
+            SessionTab.SessionHistory or SessionTab.BlockedSessions or SessionTab.BlockingChain => async () =>
+            {
+                var run = await Runner.RunAsync(RequestFor(wantedTab), wantedRun.Scope, closed.Token);
+                await Script.AddColorsAsync(CellColors.In(run.Results));
+                return () => lists[wantedTab] = run;
+            },
+            SessionTab.Waits => async () =>
+            {
+                var result = await wanted.GetWaitsAsync(Repository, closed.Token);
+                return () => waits = result;
+            },
+            _ => null // Has nothing to load, or does it itself
+        };
+        if (load == null) return;
+        bool IsWanted() => ReferenceEquals(wantedRun, shownRun);
+        (loading, error) = (true, null);
+        try
+        {
+            var keep = await load();
+            if (IsWanted())
+            {
+                keep();
+                loaded.Add(wantedTab);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The page was closed
+        }
+        catch (Exception ex)
+        {
+            var message = Errors.Describe(ex);
+            if (IsWanted() && wantedTab == tab) error = message;
+        }
+        // Another tab could have been chosen in the meantime, which has its own to wait for
+        if (IsWanted() && wantedTab == tab) loading = false;
+    }
+
+    public void Dispose()
+    {
+        closed.Cancel();
+        closed.Dispose();
+    }
+}

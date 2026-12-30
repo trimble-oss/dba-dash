@@ -4,7 +4,11 @@ namespace DBADashWeb.Reports;
 
 /// <param name="Request">Null for a timeline with no execution open</param>
 /// <param name="Viewer">What is open over it: a text, plan or deadlock, or a job execution over a timeline</param>
-public sealed record ReportStep(ReportRequest? Request, object? Viewer = null);
+public sealed record ReportStep(ReportRequest? Request, object? Viewer = null)
+{
+    /// <summary>The tab chosen, for something with tabs of its own</summary>
+    public string? Tab { get; init; }
+}
 
 /// <summary>
 /// What the reports of a page show at each entry of the browser's history, so its back and forward buttons go through what was opened from them.
