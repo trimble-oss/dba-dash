@@ -622,6 +622,7 @@ EXEC Alert.WaitAlert_Upd", "Alert");
 DECLARE @Type VARCHAR(50)='Counter', @CounterID INT
 INSERT INTO dbo.Counters(object_name,counter_name,instance_name,CounterType) VALUES(N'SQLServer:General Statistics',N'User Connections',N'',1)
 SET @CounterID = SCOPE_IDENTITY()
+INSERT INTO dbo.InstanceCounters(InstanceID,CounterID) VALUES(@Alert,@CounterID),(@OK,@CounterID)
 INSERT INTO dbo.PerformanceCounters(InstanceID,CounterID,SnapshotDate,Value)
 SELECT I.InstanceID, @CounterID, CAST(DATEADD(mi,-M.Mins,SYSUTCDATETIME()) AS DATETIME2(2)), I.Value
 FROM (VALUES(@Alert,500),(@OK,10)) I(InstanceID,Value)
@@ -644,6 +645,7 @@ INSERT INTO dbo.Counters(object_name,counter_name,instance_name,CounterType) VAL
 SET @CounterID = SCOPE_IDENTITY()
 INSERT INTO dbo.Counters(object_name,counter_name,instance_name,CounterType) VALUES(N'SQLServer:General Statistics',N'Logins/sec',N'',1)
 SET @ShortCounterID = SCOPE_IDENTITY()
+INSERT INTO dbo.InstanceCounters(InstanceID,CounterID) VALUES(@Alert,@CounterID),(@OK,@CounterID),(@Alert,@ShortCounterID),(@OK,@ShortCounterID)
 INSERT INTO dbo.PerformanceCounters(InstanceID,CounterID,SnapshotDate,Value)
 SELECT I.InstanceID, C.CounterID, CAST(DATEADD(mi,-I.Mins-M.Mins,SYSUTCDATETIME()) AS DATETIME2(2)), 500
 FROM (VALUES(@Alert,120),(@OK,1500)) I(InstanceID,Mins)
@@ -656,6 +658,47 @@ CROSS JOIN (VALUES(1),(2),(3)) M(Mins)
 EXEC Alert.CounterAlert_Upd", "Alert");
             Assert.AreEqual(@"SQLServer:General Statistics\User Connections", alerts[0].AlertKey);
             StringAssert.Contains(alerts[0].Message, "over 1440mins");
+        }
+
+        /// <summary>
+        /// A rule for all elastic pools.  Each pool has its own counter, registered to the instance the pool belongs to by
+        /// dbo.AzureDBCounters_Upd.  Both instances have a pool called Shared, but only Alert's is over the threshold.
+        /// </summary>
+        [TestMethod]
+        public void CounterAlertForAllElasticPools()
+        {
+            var alerts = AssertAlerted(TwoInstances + @"
+DECLARE @Type VARCHAR(50)='Counter'
+INSERT INTO dbo.AzureDBElasticPool(InstanceID,elastic_pool_name) VALUES(@Alert,N'Shared'),(@OK,N'Shared'),(@OK,N'Quiet')
+INSERT INTO dbo.AzureDBElasticPoolResourceStats(PoolID,start_time,end_time,avg_cpu_percent)
+SELECT PoolID, DATEADD(mi,-3,SYSUTCDATETIME()), DATEADD(mi,-2,SYSUTCDATETIME()), CASE WHEN InstanceID = @Alert THEN 95 ELSE 5 END
+FROM dbo.AzureDBElasticPool
+WHERE InstanceID IN(@Alert,@OK)
+EXEC dbo.AzureDBCounters_Upd
+" + Rule("Counter", "Pool CPU", threshold: 90, evaluationPeriodMins: 5,
+                details: @"{""ComparisonSymbol"":"">="",""Aggregation"":""Max"",""Counter"":{""ObjectName"":""sys.elastic_pool_resource_stats"",""CounterName"":""avg_cpu_percent"",""InstanceName"":"""",""ApplyToAllInstances"":true}}") + @"
+EXEC Alert.CounterAlert_Upd", "Alert");
+            Assert.AreEqual("Pool CPU{Shared}", alerts[0].AlertKey);
+        }
+
+        /// <summary>
+        /// Rules are only evaluated for the counters in dbo.InstanceCounters, which keeps a rule for all elastic pools from being evaluated for every pool on every instance.
+        /// Imports register each counter they have data for, so OK having data without being registered isn't expected - it's how the test can tell that it was left out.
+        /// </summary>
+        [TestMethod]
+        public void CounterAlertOnlyEvaluatesInstanceCounters()
+        {
+            AssertAlerted(TwoInstances + @"
+DECLARE @Type VARCHAR(50)='Counter', @CounterID INT
+INSERT INTO dbo.Counters(object_name,counter_name,instance_name,CounterType) VALUES(N'SQLServer:General Statistics',N'User Connections',N'',1)
+SET @CounterID = SCOPE_IDENTITY()
+INSERT INTO dbo.InstanceCounters(InstanceID,CounterID) VALUES(@Alert,@CounterID)
+INSERT INTO dbo.PerformanceCounters(InstanceID,CounterID,SnapshotDate,Value)
+SELECT I.InstanceID, @CounterID, CAST(DATEADD(mi,-2,SYSUTCDATETIME()) AS DATETIME2(2)), 500
+FROM (VALUES(@Alert),(@OK)) I(InstanceID)
+" + Rule("Counter", "User Connections", threshold: 100, evaluationPeriodMins: 5,
+                details: @"{""ComparisonSymbol"":"">="",""Aggregation"":""Avg"",""Counter"":{""ObjectName"":""SQLServer:General Statistics"",""CounterName"":""User Connections"",""InstanceName"":"""",""ApplyToAllInstances"":false}}") + @"
+EXEC Alert.CounterAlert_Upd", "Alert");
         }
 
         private const string Databases = @"
