@@ -23,7 +23,7 @@ namespace DBADashGUI.Charts
         private Dictionary<string, DataRow> byCategory;
 
         /// <summary>
-        /// Null if the point isn't of a single row: several series drawn together as Other, a slice that adds up a column, or an overlay
+        /// Null if the point isn't of a single row: several series drawn together as Other, a slice that adds up several rows, or an overlay
         /// when there are none here.
         /// </summary>
         public DataRow Find(ISeries series, double x, double y)
@@ -60,15 +60,23 @@ namespace DBADashGUI.Charts
 
         private static Source Closer(Source a, Source b, double y) => Math.Abs(a.Y - y) < Math.Abs(b.Y - y) ? a : b;
 
-        /// <summary>Each slice is a series named for its category.  A pie of MetricColumns has no category and so no row to find</summary>
+        /// <summary>
+        /// Each slice is a series named for its category.  Rows without a value aren't in it, as in <see cref="BuildPie"/>.  A pie of MetricColumns
+        /// adds up every row, so there is none to find.
+        /// </summary>
         private DataRow FindSlice(PieChartConfiguration pie, string name)
         {
-            if (string.IsNullOrEmpty(name) || string.IsNullOrWhiteSpace(pie.CategoryColumn) || !table.Columns.Contains(pie.CategoryColumn)) return null;
+            if (string.IsNullOrEmpty(name) || pie.MetricColumns is { Length: > 0 } || string.IsNullOrWhiteSpace(pie.CategoryColumn) || !table.Columns.Contains(pie.CategoryColumn)) return null;
             if (byCategory == null)
             {
                 var nullLabel = string.IsNullOrWhiteSpace(pie.NullCategoryLabel) ? "(null)" : pie.NullCategoryLabel;
                 byCategory = new Dictionary<string, DataRow>(StringComparer.Ordinal);
-                foreach (DataRow row in table.Rows) byCategory.TryAdd(row[pie.CategoryColumn] is DBNull ? nullLabel : row[pie.CategoryColumn].ToString(), row);
+                foreach (DataRow row in table.Rows)
+                {
+                    if (!pie.CountRows && !TryConvertToDouble(row[pie.ValueColumn], out _)) continue;
+                    var category = row[pie.CategoryColumn] is DBNull ? nullLabel : row[pie.CategoryColumn].ToString();
+                    if (!byCategory.TryAdd(category, row)) byCategory[category] = null; // Of several rows
+                }
             }
             return byCategory.GetValueOrDefault(name);
         }

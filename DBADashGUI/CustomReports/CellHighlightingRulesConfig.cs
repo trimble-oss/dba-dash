@@ -274,7 +274,7 @@ namespace DBADashGUI.CustomReports
                         break;
 
                     case "SetFont":
-                        var font = CellHighlightingExtensions.ParseFont(e.Value as string);
+                        var font = CellHighlightingRules.Value.Rules[e.RowIndex].GetFont(); // Kept with the rule, as this runs each time the cell is drawn
                         e.Value = readOnly ? string.Empty : font == null ? "{Default}" : font.GetDescription();
                         break;
                 }
