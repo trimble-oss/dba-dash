@@ -171,6 +171,28 @@ public class OpenIdConnectTests
         Assert.IsTrue(SetCookies(refused).Any(c => c.StartsWith("__Host-DBADashWeb=;")), "Signed out, so that they get their groups again once they have been given access");
     }
 
+    /// <summary>So that whoever looks after it can tell if the provider sends groups, and what it calls them</summary>
+    [TestMethod]
+    public async Task NoAccess_LogsTheGroups()
+    {
+        var log = new LogLines();
+        await using var logged = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, access, provider, log: log);
+        await logged.StartAsync();
+        var site = logged.Urls.Single();
+
+        async Task<string> RefusedAsync(params string[] groups)
+        {
+            var before = log.Lines.Count;
+            var (response, _) = await SignInAsync(nonce => Sign(Claims(nonce, groups)), site);
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await GetAsync(site + "/", SetCookies(response).Where(c => c.StartsWith("__Host-DBADashWeb=")))).StatusCode);
+            return log.Lines.Skip(before).Single(l => l.Contains("has no access"));
+        }
+
+        StringAssert.EndsWith(await RefusedAsync(), "has no access.  The sign-in had no groups (groups or roles)");
+        StringAssert.EndsWith(await RefusedAsync("DBADash-Other", "Another"), "Its groups (groups or roles): Another, DBADash-Other");
+        StringAssert.EndsWith(await RefusedAsync(Enumerable.Range(10, 50).Select(i => "g" + i).ToArray()), "g28, g29 and 30 more");
+    }
+
     [TestMethod]
     [DataRow("key")]
     [DataRow("audience")]

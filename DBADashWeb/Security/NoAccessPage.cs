@@ -31,10 +31,25 @@ public sealed class NoAccessPage(IOptions<SignInOptions> signIn, ILogger<NoAcces
             await PlainPage.WriteAsync(context, StatusCodes.Status403Forbidden, "Kerberos is needed", "Your browser signed in with NTLM, which DBA Dash doesn't accept.  Use the address you were given for it, on a computer in the domain and not on the server itself.  If you did, ask whoever looks after DBA Dash to check that the address is set up for Kerberos.");
             return;
         }
-        logger.LogWarning("{UserName} signed in from {Address} but has no access", name, context.Connection.RemoteIpAddress);
+        if (signIn.Value.IsOidc) logger.LogWarning("{UserName} signed in from {Address} but has no access.  {Groups}", name, context.Connection.RemoteIpAddress, DescribeGroups((context.User.Identity as AccessIdentity)?.Person));
+        else logger.LogWarning("{UserName} signed in from {Address} but has no access", name, context.Connection.RemoteIpAddress);
         // So that they get their groups again the next time, once they have been given access
         if (signIn.Value.IsOidc) await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         await PlainPage.WriteAsync(context, StatusCodes.Status403Forbidden, "No access", $"You are signed in as {name}, but don't have access to DBA Dash.  Ask whoever looks after it to give you access.");
+    }
+
+    /// <summary>
+    /// What the provider sent, as that can't be seen anywhere else: whether it sends groups at all, and if their values are the ones in the
+    /// access profiles.
+    /// </summary>
+    private string DescribeGroups(Person? person)
+    {
+        const int most = 20;
+        if (person == null) return "The sign-in had no user name";
+        var claims = string.Join(" or ", signIn.Value.OpenIdConnect.GroupClaimsOrDefault);
+        if (person.GroupIds.Count == 0) return $"The sign-in had no groups ({claims})";
+        var groups = person.GroupIds.Order(StringComparer.OrdinalIgnoreCase).Take(most).Select(g => g.Length > 100 ? g[..100] + "…" : g);
+        return $"Its groups ({claims}): {string.Join(", ", groups)}{(person.GroupIds.Count > most ? $" and {person.GroupIds.Count - most} more" : null)}";
     }
 
     /// <summary>

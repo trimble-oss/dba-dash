@@ -42,9 +42,7 @@
         busy = true;
         try
         {
-            var member = await Find(name, isGroup, label);
-            if (!Values.Any(v => v.IsGroup == member.IsGroup && IsSame(v, member))) Values.Add(member);
-            (name, label) = (string.Empty, null);
+            await AddNameAsync();
             await OnChanged.InvokeAsync();
         }
         catch (Exception ex)
@@ -56,6 +54,17 @@
             busy = false;
         }
     }
+
+    private async Task AddNameAsync()
+    {
+        var member = await Find(name, isGroup, label);
+        if (!Values.Any(v => v.IsGroup == member.IsGroup && IsSame(v, member))) Values.Add(member);
+        (name, label) = (string.Empty, null);
+    }
+
+    /// <summary>Adds what is in the boxes, if anything.  For before the values are used, as it is easy to miss that it has to be added.</summary>
+    /// <exception cref="AccessChangeException">There is no such group or user</exception>
+    public Task AddEnteredAsync() => string.IsNullOrWhiteSpace(name) ? Task.CompletedTask : AddNameAsync();
 
     /// <summary>With Windows by name too, as setup has some that haven't been looked up.  With OpenID Connect the name is only a label.</summary>
     private bool IsSame(AccessMember one, AccessMember other) =>

@@ -28,8 +28,9 @@ internal static class TestHost
     public static HttpClientHandler Handler() => new() { AllowAutoRedirect = false, UseCookies = false, ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
 
     /// <param name="access">The access profiles.  A group called admins has the administrators.</param>
-    public static WebApplication Build(string connectionString, int port, IAccessStore access, HttpMessageHandler? provider = null, IEnumerable<KeyValuePair<string, string?>>? settings = null) => WebHost.Build([], builder =>
+    public static WebApplication Build(string connectionString, int port, IAccessStore access, HttpMessageHandler? provider = null, IEnumerable<KeyValuePair<string, string?>>? settings = null, ILoggerProvider? log = null) => WebHost.Build([], builder =>
     {
+        if (log != null) builder.Logging.AddProvider(log);
         builder.Services.AddSingleton(access);
         builder.Configuration.AddInMemoryCollection((settings ?? []).Concat(new Dictionary<string, string?>
         {

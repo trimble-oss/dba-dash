@@ -191,10 +191,10 @@
                     {
                         <p class="hint">@Server.UserName is you. Remove yourself if someone else will look after the web app.</p>
                     }
-                    <Members Values="Answers.Administrators" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
+                    <Members @ref="administrators" Values="Answers.Administrators" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
                     <h3>Other people (optional)</h3>
                     <p>To start with, these can see all instances, but not the custom or security reports. Change that, or add others, on the Access page.</p>
-                    <Members Values="Answers.FirstAccess" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
+                    <Members @ref="firstAccess" Values="Answers.FirstAccess" IsWindows="Answers.IsWindows" Find="FindAsync" OnChanged="() => message = null" OnError="ShowError" />
                 }
                 <div class="actions">
                     @if (State.Page < 5)
@@ -232,6 +232,8 @@
     private bool canSkipTest;
     private bool busy;
     private bool closed;
+    private Members? administrators;
+    private Members? firstAccess;
 
     private SetupAnswers Answers => State.Answers;
     private string Host => Answers.AddressProblem() == null ? Hosting.ReadAddress(Answers.Address).IdnHost : "that address";
@@ -363,6 +365,8 @@
 
     private async Task<string?> CheckAdministratorsAsync()
     {
+        if (administrators != null) await administrators.AddEnteredAsync();
+        if (firstAccess != null) await firstAccess.AddEnteredAsync();
         if (Answers.AdministratorsProblem() is { } problem) return problem;
         if (!Answers.IsWindows) return null;
         // Ones from the settings haven't been looked up yet
