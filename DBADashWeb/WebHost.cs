@@ -171,6 +171,7 @@ public static class WebHost
                 options.MapInboundClaims = false;
                 foreach (var scope in signIn.OpenIdConnect.ExtraScopeList.Except(options.Scope).ToList()) options.Scope.Add(scope);
                 options.Events.OnTokenValidated = context => KeepNeededClaims(context, signIn);
+                options.Events.OnRemoteFailure = NoAccessPage.SignInFailedAsync;
             });
         builder.Services.AddSingleton<SignInSessions>();
         builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme).Configure<SignInSessions>((options, sessions) => options.SessionStore = sessions);

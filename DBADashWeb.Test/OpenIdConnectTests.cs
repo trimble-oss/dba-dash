@@ -187,6 +187,32 @@ public class OpenIdConnectTests
         });
 
         Assert.IsFalse(SetCookies(response).Any(c => c.StartsWith("__Host-DBADashWeb=")));
-        Assert.AreEqual(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ProviderRefusesSomeone_SaysSo()
+    {
+        var challenge = await GetAsync("/");
+        var state = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+
+        var response = await GetAsync($"/signin-oidc?error=access_denied&error_description=%3Cscript%3E&state={Uri.EscapeDataString(state)}", SetCookies(challenge));
+
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, html);
+        StringAssert.Contains(html, "Sign-in refused");
+        Assert.IsFalse(html.Contains("script"), "What the provider sent isn't shown");
+        Assert.IsTrue(response.Headers.Contains("Content-Security-Policy"));
+    }
+
+    /// <summary>As when someone leaves the provider's page open for too long, or comes back to an old one</summary>
+    [TestMethod]
+    public async Task SignInThatWasNotStarted_OffersToTryAgain()
+    {
+        var response = await GetAsync("/signin-oidc?code=code&state=old");
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "Try again");
+        Assert.IsFalse(SetCookies(response).Any(c => c.StartsWith("__Host-DBADashWeb=")));
     }
 }

@@ -14,9 +14,9 @@
     else
     {
         <label>Kind
-            <select @bind="isGroup">
-                <option value="true">Group</option>
-                <option value="false">User</option>
+            <select value="@(isGroup ? "group" : "user")" @onchange="@(e => isGroup = e.Value as string != "user")">
+                <option value="group">Group</option>
+                <option value="user">User</option>
             </select>
         </label>
         <label>@(isGroup ? "Group's value in the sign-in" : "User name") <input maxlength="256" placeholder="@(isGroup ? "Object ID or app role" : "name@example.com")" @bind="name" /></label>
