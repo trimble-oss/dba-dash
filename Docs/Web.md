@@ -288,7 +288,7 @@ The web app keeps who has signed in, and their groups, in memory. When it restar
 
 1. In the Okta Admin Console, create an app integration with OIDC as the sign-in method and Web Application as the type.
 2. Set the sign-in redirect URI to `https://<your address>/signin-oidc`, and assign the groups that can sign in.
-3. On the app's Sign On tab, edit OpenID Connect ID Token. Under Group claims filter, name the claim `groups`, and choose which groups it has. Only send the ones you use for DBA Dash, such as those that start with `DBADash`.
+3. On the app's Sign On tab, find Token claims and choose Show legacy configuration. Under Group Claims, edit it: set the type to Filter, the claim name to `groups`, and the filter to Matches regex `DBADash-.*`. This sends only the groups whose names start with `DBADash-`. Okta doesn't let the newer Add expression have a claim called `groups`. On older screens, the filter is under OpenID Connect ID Token.
 4. In setup, choose OpenID Connect. Enter `https://<your org>.okta.com` as the authority, the app's client ID and secret, and `groups` in Extra scopes.
 5. Add an administrator group by its name in Okta, such as `DBADash-Admins`.
 
@@ -309,7 +309,7 @@ With a custom authorization server, the authority is its issuer address, such as
 
 If someone sees "Sign-in refused", Okta didn't let them in: check that they, or one of their groups, are assigned to the app integration.
 
-If someone can sign in but has no access when a group should give it, check that they are in the group, that the claim's filter includes it, and that its name is the same in the access profile.
+If someone can sign in but has no access when a group should give it, look in the web app's log. It says which groups were in the sign-in, or that there were none. With none, check that they are in the group, and that the claim's filter includes it. Otherwise, check that its name is the same in the access profile.
 
 ### Behind a reverse proxy
 
