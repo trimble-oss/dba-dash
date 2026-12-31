@@ -350,7 +350,9 @@ namespace DBADash.QueryPlan
         /// </summary>
         private static string XmlForOperation(XElement cursor, int operationIndex)
         {
-            var copy = new XElement(cursor);
+            // Not new XElement(cursor), which calls itself for each level and can run out of stack
+            using var reader = cursor.CreateReader();
+            var copy = XElement.Load(reader, LoadOptions.PreserveWhitespace);
 
             var operations = ChildElements(copy, "CursorPlan")
                 .SelectMany(plan => ChildElements(plan, "Operation"))
