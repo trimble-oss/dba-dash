@@ -150,6 +150,42 @@ namespace DBADash.Test
             Assert.AreEqual("Number=-, GB=-", Opens(table, new PieChartConfiguration { MetricColumns = new[] { "GB", "Number" } }), "A total of every row");
         }
 
+        /// <summary>A slice of several rows is of none of them in particular, and one with no value for it isn't in it</summary>
+        [TestMethod]
+        public void Slices_OpenTheOneRowTheyAreOf()
+        {
+            var table = Table(("ID", typeof(int)), ("Name", typeof(string)), ("GB", typeof(double)));
+            table.Rows.Add(1, "A", DBNull.Value);
+            table.Rows.Add(2, "A", 50);
+            table.Rows.Add(3, "B", 20);
+            table.Rows.Add(4, "B", 10);
+            table.Rows.Add(5, "C", 5);
+
+            Assert.AreEqual("A=2, B=-, C=5", Opens(table, new PieChartConfiguration { CategoryColumn = "Name", ValueColumn = "GB" }));
+            Assert.AreEqual("A=-, B=-, C=5", Opens(table, new PieChartConfiguration { CategoryColumn = "Name", CountRows = true }), "Every row is counted");
+        }
+
+        /// <summary>A procedure can return a message in place of its results</summary>
+        [TestMethod]
+        public void Layout_HasThePiesThatTheResultIsFor()
+        {
+            var results = Table(("Name", typeof(string)), ("Data", typeof(double)), ("Log", typeof(double)));
+            var message = Table(("Message", typeof(string)));
+            var layout = new ReportLayout
+            {
+                Charts =
+                [
+                    new ReportChartLayout { Title = "Columns", Pie = new PieChartConfiguration { MetricColumns = new[] { "Data", "Log" } } },
+                    new ReportChartLayout { Title = "One column", Pie = new PieChartConfiguration { MetricColumns = new[] { "Data", "Another" } } },
+                    new ReportChartLayout { Title = "Categories", Pie = new PieChartConfiguration { CategoryColumn = "Name", ValueColumn = "Data" } }
+                ]
+            };
+            string Charts(DataTable table) => string.Join(", ", ReportChart.FromLayout(layout, new[] { table }, new ScheduledReportOptions(), From, From.AddDays(1)).Select(c => c.Title));
+
+            Assert.AreEqual("Columns, One column, Categories", Charts(results));
+            Assert.AreEqual("", Charts(message));
+        }
+
         [TestMethod]
         public void Email_DoesNotNeedPoints()
         {

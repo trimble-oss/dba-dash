@@ -61,8 +61,13 @@ namespace DBADash.Reports
         /// Whether the table is what the chart is of.  A procedure can return a message in place of its results, such as that the collection isn't
         /// enabled, which is shown as a table.
         /// </summary>
-        private static bool IsFor(ReportChartLayout chart, DataTable table) =>
-            table != null && (chart.Cartesian?.XColumn ?? chart.Pie?.CategoryColumn) is { } column && table.Columns.Contains(column);
+        private static bool IsFor(ReportChartLayout chart, DataTable table)
+        {
+            if (table == null) return false;
+            // A slice for each of the columns there are, rather than for each category
+            if (chart.Cartesian == null && chart.Pie?.MetricColumns is { Length: > 0 } columns) return columns.Any(table.Columns.Contains);
+            return (chart.Cartesian?.XColumn ?? chart.Pie?.CategoryColumn) is { } column && table.Columns.Contains(column);
+        }
 
         /// <summary>Draws the chart over the report's period.  The first point can be before it, as a group of dates has the time it starts</summary>
         private static ChartConfiguration BindXAxis(ChartConfiguration config, DataTable table, DateTime from, DateTime to)
