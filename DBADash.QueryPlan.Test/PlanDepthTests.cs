@@ -66,6 +66,25 @@ namespace DBADash.QueryPlan.Test
         public void OperatorsPastTheLimit_AreRefused(int depth) =>
             Assert.ThrowsExactly<PlanParseException>(() => OnSmallStack(() => InlinePlan.Parse(Operators(depth))));
 
+        /// <summary>Each plan of a cursor has XML of its own, which is made from the cursor's</summary>
+        private static string Cursor(string root) =>
+            $"""<ShowPlanXML><BatchSequence><Batch><Statements><StmtCursor StatementId="1" StatementText="c"><CursorPlan><Operation OperationType="PopulateQuery"><QueryPlan>{root}</QueryPlan></Operation><Operation OperationType="FetchQuery"><QueryPlan>{InlinePlan.Op(9, "Table Scan", "Table Scan", string.Empty)}</QueryPlan></Operation></CursorPlan></StmtCursor></Statements></Batch></BatchSequence></ShowPlanXML>""";
+
+        [TestMethod]
+        public void DeepExpressionInACursor_IsRead()
+        {
+            var statements = OnSmallStack(() => PlanParser.Parse(Cursor(Filter(5_000)))).Statements;
+
+            CollectionAssert.AreEqual(new[] { "PopulateQuery", "FetchQuery" }, statements.Select(s => s.StatementType).ToList());
+            Assert.AreEqual("arithmetic", statements[0].RootOperator!.ColumnUses.Single(u => u.Column.Column == "a").WrappedIn);
+            Assert.IsFalse(statements[0].Xml!.Contains("FetchQuery"), "Only its own operation");
+            Assert.IsFalse(statements[1].Xml!.Contains("PopulateQuery"), "Only its own operation");
+        }
+
+        [TestMethod]
+        public void OperatorsPastTheLimitInACursor_AreRefused() =>
+            Assert.ThrowsExactly<PlanParseException>(() => OnSmallStack(() => PlanParser.Parse(Cursor(Operators(5_000)))));
+
         [TestMethod]
         public void StatementsPastTheLimit_AreRefused()
         {
