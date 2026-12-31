@@ -307,6 +307,8 @@ Then add access profiles for your other groups on the Access page, by their name
 
 With a custom authorization server, the authority is its issuer address, such as `https://<your org>.okta.com/oauth2/default`. Add the `groups` claim to that server instead, under Security > API > Claims, in the ID token and always included. Leave Extra scopes blank, unless you limit the claim to a scope.
 
+If someone sees "Sign-in refused", Okta didn't let them in: check that they, or one of their groups, are assigned to the app integration.
+
 If someone can sign in but has no access when a group should give it, check that they are in the group, that the claim's filter includes it, and that its name is the same in the access profile.
 
 ### Behind a reverse proxy

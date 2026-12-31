@@ -36,6 +36,23 @@ public sealed class NoAccessPage(IOptions<SignInOptions> signIn, ILogger<NoAcces
         if (signIn.Value.IsOidc) await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         await PlainPage.WriteAsync(context, StatusCodes.Status403Forbidden, "No access", $"You are signed in as {name}, but don't have access to DBA Dash.  Ask whoever looks after it to give you access.");
     }
+
+    /// <summary>
+    /// When the identity provider refuses someone, such as when they aren't assigned to the app, or what it sent back can't be used.  They choose
+    /// when to try again, as going back by itself could go round in circles.
+    /// </summary>
+    public static async Task SignInFailedAsync(RemoteFailureContext context)
+    {
+        context.HandleResponse();
+        var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<NoAccessPage>>();
+        logger.LogWarning(context.Failure, "A sign-in from {Address} failed", context.HttpContext.Connection.RemoteIpAddress);
+        if (context.Request.Query["error"] == "access_denied")
+        {
+            await PlainPage.WriteAsync(context.HttpContext, StatusCodes.Status403Forbidden, "Sign-in refused", "Your organization's sign-in didn't let you in to DBA Dash.  You might not be assigned to it.  Ask whoever looks after it to give you access.", "/", "Try again");
+            return;
+        }
+        await PlainPage.WriteAsync(context.HttpContext, StatusCodes.Status400BadRequest, "Couldn't sign you in", "The sign-in might have taken too long.  If it happens again, ask whoever looks after DBA Dash to look in the web app's log.", "/", "Try again");
+    }
 }
 
 /// <summary>A page of text, for before there is an app to show.</summary>
@@ -50,10 +67,10 @@ public static class PlainPage
 
     public static IResult Result(string title, string text, string link, string linkText) => Results.Content(Html(title, text, link, linkText), "text/html; charset=utf-8");
 
-    public static Task WriteAsync(HttpContext context, int status, string title, string text)
+    public static Task WriteAsync(HttpContext context, int status, string title, string text, string? link = null, string? linkText = null)
     {
         context.Response.StatusCode = status;
         context.Response.ContentType = "text/html; charset=utf-8";
-        return context.Response.WriteAsync(Html(title, text));
+        return context.Response.WriteAsync(Html(title, text, link, linkText));
     }
 }
