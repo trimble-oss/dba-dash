@@ -11,7 +11,15 @@ namespace DBADashWeb.Security;
 /// </summary>
 public sealed class SignInSessions(TimeProvider time) : ITicketStore, IDisposable
 {
+    /// <summary>The longest that anyone can be signed in for: see <see cref="SignInOptions.SessionHours"/></summary>
+    private static readonly TimeSpan Longest = TimeSpan.FromHours(24);
+
     private readonly MemoryCache sessions = new(new MemoryCacheOptions());
+
+    /// <summary>The ones that were signed out of, for the pages that are still open</summary>
+    private readonly MemoryCache ended = new(new MemoryCacheOptions());
+
+    public bool HasEnded(string sessionId) => ended.TryGetValue(sessionId, out _);
 
     public Task<string> StoreAsync(AuthenticationTicket ticket)
     {
@@ -30,6 +38,7 @@ public sealed class SignInSessions(TimeProvider time) : ITicketStore, IDisposabl
 
     public Task RemoveAsync(string key)
     {
+        if (sessions.Get<AuthenticationTicket>(key)?.Principal.FindFirst(AccessResolver.SessionClaim)?.Value is { } id) ended.Set(id, true, Longest);
         sessions.Remove(key);
         return Task.CompletedTask;
     }
@@ -37,9 +46,13 @@ public sealed class SignInSessions(TimeProvider time) : ITicketStore, IDisposabl
     /// <summary>No longer than the sign-in is good for</summary>
     private void Keep(string key, AuthenticationTicket ticket)
     {
-        var left = (ticket.Properties.ExpiresUtc ?? time.GetUtcNow().AddHours(24)) - time.GetUtcNow();
+        var left = (ticket.Properties.ExpiresUtc ?? time.GetUtcNow() + Longest) - time.GetUtcNow();
         if (left > TimeSpan.Zero) sessions.Set(key, ticket, left);
     }
 
-    public void Dispose() => sessions.Dispose();
+    public void Dispose()
+    {
+        sessions.Dispose();
+        ended.Dispose();
+    }
 }

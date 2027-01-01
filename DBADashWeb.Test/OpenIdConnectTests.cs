@@ -1,11 +1,17 @@
+using DBADashWeb.Data;
 using DBADashWeb.Security;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -121,6 +127,43 @@ public class OpenIdConnectTests
         var changed = session.Replace("__Host-DBADashWeb=CfDJ", "__Host-DBADashWeb=CfDK");
         Assert.AreNotEqual(session, changed);
         Assert.AreEqual(HttpStatusCode.Redirect, (await GetAsync("/", [changed])).StatusCode, "A cookie that was changed is no sign-in");
+    }
+
+    /// <summary>Other tabs are still connected, with who was signed in when they opened</summary>
+    [TestMethod]
+    public async Task SignOut_EndsThePagesThatAreOpen()
+    {
+        static DefaultHttpContext Request(AsyncServiceScope scope, string cookie)
+        {
+            var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Headers.Cookie = cookie.Split(';')[0];
+            return context;
+        }
+        async Task<(string Cookie, ClaimsPrincipal Person)> SignInAsPersonAsync()
+        {
+            var (response, _) = await SignInAsync(nonce => Sign(new Dictionary<string, object>(Claims(nonce, "dba")) { [AccessResolver.SessionClaim] = "theirs" }));
+            var cookie = SetCookies(response).Single(c => c.StartsWith("__Host-DBADashWeb="));
+            await using var opening = app.Services.CreateAsyncScope();
+            var signedIn = (await Request(opening, cookie).AuthenticateAsync()).Principal!;
+            Assert.AreNotEqual("theirs", ((AccessIdentity)signedIn.Identity!).Person!.SessionId, "What the provider sent");
+            return (cookie, signedIn);
+        }
+        // The services of a page, as when someone opens it
+        async Task<UserAccess> AccessAsync(ClaimsPrincipal person)
+        {
+            await using var page = app.Services.CreateAsyncScope();
+            ((IHostEnvironmentAuthenticationStateProvider)page.ServiceProvider.GetRequiredService<AuthenticationStateProvider>()).SetAuthenticationState(Task.FromResult(new AuthenticationState(person)));
+            return await page.ServiceProvider.GetRequiredService<UserSession>().GetAccessAsync();
+        }
+        var (cookie, person) = await SignInAsPersonAsync();
+        var (_, elsewhere) = await SignInAsPersonAsync();
+        Assert.IsNotNull(await AccessAsync(person));
+
+        await using var leaving = app.Services.CreateAsyncScope();
+        await Request(leaving, cookie).SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+
+        await Assert.ThrowsAsync<SessionEndedException>(() => AccessAsync(person));
+        Assert.IsNotNull(await AccessAsync(elsewhere), "Signed in on another computer");
     }
 
     /// <summary>Without signing in again: the group wasn't in any profile when they did</summary>

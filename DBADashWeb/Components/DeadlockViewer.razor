@@ -45,7 +45,7 @@
             }
         </div>
         <div class="graph-tab" hidden="@(tab != GraphTab)">
-            <GraphView @ref="graph" Graph="shown" Dark="Dark" FitAll="true" Label="@($"Deadlock graph: {shown.Summary}.  The {ProcessesTab} and {ResourcesTab} tabs have the same as lists.")" OnClick="ClickAsync" OnError="Fail">
+            <GraphView @ref="graph" Graph="shown" Dark="Dark" FitAll="true" Label="@($"Deadlock graph: {shown.Summary}.  The {ProcessesTab} and {ResourcesTab} tabs have the same as lists.")" OnClick="ClickAsync" OnReplaced="DisposeReplaced" OnError="Fail">
                 <Before>
                     @if (graphs.Count > 1)
                     {
@@ -123,7 +123,10 @@
     [Parameter] public EventCallback OnClose { get; set; }
 
     private readonly CancellationTokenSource closed = new();
+
+    /// <summary>The ones before, until they can't be being drawn</summary>
     private readonly List<DeadlockView> replaced = [];
+
     private GraphView? graph;
     private string? xml;
     private List<DeadlockGraph> graphs = [];
@@ -174,8 +177,7 @@
         {
             var next = await Queue.RunAsync(() => new DeadlockView(shown, style), closed.Token);
             await Script.AddColorsAsync(CellColors.In([next.Findings, next.Processes, next.Resources]));
-            // The one before isn't disposed until it can't be being drawn
-            if (view != null) replaced.Add(view);
+            if (view != null) replaced.Add(view); // It could be being drawn
             view = next;
         }
         catch (OperationCanceledException)
@@ -193,6 +195,7 @@
         if (graph == null || view is not { } clicked) return;
         await graph.UpdateAsync(() =>
         {
+            if (!ReferenceEquals(clicked, view)) return null;
             text = clicked.Click(at.X, at.Y);
             return null;
         });
@@ -201,7 +204,7 @@
     private async Task GoToAsync(Func<DeadlockView, double[]?> select)
     {
         tab = GraphTab;
-        if (graph != null && view is { } selecting) await graph.UpdateAsync(() => select(selecting));
+        if (graph != null && view is { } selecting) await graph.UpdateAsync(() => ReferenceEquals(selecting, view) ? select(selecting) : null);
     }
 
     private Task FollowProcessAsync(DeadlockView shown, string column, DataRow row)
@@ -229,6 +232,15 @@
     {
         closed.Cancel();
         _ = DisposeViewsAsync();
+    }
+
+    private void DisposeReplaced(IGraph current)
+    {
+        foreach (var old in replaced.Where(v => !ReferenceEquals(v, current)).ToList())
+        {
+            replaced.Remove(old);
+            old.Dispose();
+        }
     }
 
     private async Task DisposeViewsAsync()

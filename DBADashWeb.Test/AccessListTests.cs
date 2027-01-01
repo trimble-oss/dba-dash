@@ -32,9 +32,9 @@ public class AccessListTests
 
     private Person InGroups(params string[] groups) => new("a@example.com", Person.Set(["a@example.com"]), Person.Set(groups), clock.Now);
 
-    private AccessAdmin Admin(Person person, bool allowChanges = true, bool isWindows = false)
+    private AccessAdmin Admin(Person person, bool allowChanges = true, bool isWindows = false, bool isCaseSensitive = false)
     {
-        var signIn = new SignInOptions { Mode = isWindows ? "Windows" : "OpenIdConnect", OpenIdConnect = { UserNameClaim = "preferred_username" } };
+        var signIn = new SignInOptions { Mode = isWindows ? "Windows" : "OpenIdConnect", OpenIdConnect = { UserNameClaim = "preferred_username", CaseSensitive = isCaseSensitive } };
         var list = new AccessList(store, clock, NullLogger<AccessList>.Instance);
         var resolver = TestAccess.Resolver(list, clock, signIn);
         var connections = new RepositoryConnections(new ConfigurationBuilder().AddInMemoryCollection([new("ConnectionStrings:Repository", "Server=127.0.0.1,1;Database=None;Connect Timeout=1")]).Build(), NullLogger<RepositoryConnections>.Instance);
@@ -179,6 +179,10 @@ public class AccessListTests
         CollectionAssert.AreEqual(new[] { ("Web", true), ("App", false), ("Named", true) }, check.Matches.Select(m => (m.Profile.Name, m.IsUsed)).ToList());
         Assert.AreEqual("b@example.com", check.Matches[2].Because);
         Assert.IsNull((await Admin(InGroups("admins")).CheckPersonAsync("c@example.com", [])).Access);
+
+        var exact = Admin(InGroups("admins"), isCaseSensitive: true);
+        Assert.IsNull((await exact.CheckPersonAsync("B@example.com", ["WEB", "ADMINS"])).Access, "As when they sign in");
+        Assert.IsNotNull((await exact.CheckPersonAsync("b@example.com", [])).Access);
     }
 
     [TestMethod]

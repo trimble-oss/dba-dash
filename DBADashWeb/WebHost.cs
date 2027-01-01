@@ -184,9 +184,10 @@ public static class WebHost
     {
         var kept = context.Principal!.Claims
             .Where(c => c.Type == signIn.OpenIdConnect.UserNameClaim || signIn.OpenIdConnect.GroupClaimsOrDefault.Contains(c.Type))
-            .Where(c => c.Type != AccessResolver.SignedInClaim)
+            .Where(c => c.Type is not (AccessResolver.SignedInClaim or AccessResolver.SessionClaim))
             .Select(c => new System.Security.Claims.Claim(c.Type, c.Value))
-            .Append(new System.Security.Claims.Claim(AccessResolver.SignedInClaim, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            .Append(new System.Security.Claims.Claim(AccessResolver.SignedInClaim, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            .Append(new System.Security.Claims.Claim(AccessResolver.SessionClaim, Guid.NewGuid().ToString()));
         context.Principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(kept, SignInOptions.Oidc, signIn.OpenIdConnect.UserNameClaim, null));
         return Task.CompletedTask;
     }

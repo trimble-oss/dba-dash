@@ -32,6 +32,9 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
         if (added.Length > 0) await (await Module).InvokeVoidAsync("addColors", (object)added);
     }
 
+    /// <summary>Opens a dialog, so that nothing behind it can be used.  Call close on what it returns when it has been taken off the page</summary>
+    public async Task<IJSObjectReference> OpenDialogAsync(ElementReference dialog) => await (await Module).InvokeAsync<IJSObjectReference>("openDialog", dialog);
+
     /// <summary>Starts a graph: its zooming, scrolling and tooltips.  See graph in app.js</summary>
     public async Task<IJSObjectReference> StartGraphAsync(ElementReference element, DotNetObjectReference<GraphView> view) =>
         await (await Module).InvokeAsync<IJSObjectReference>("graph", element, view);

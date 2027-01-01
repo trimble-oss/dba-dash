@@ -51,6 +51,9 @@
 
     [Parameter] public EventCallback<Exception> OnError { get; set; }
 
+    /// <summary>It has changed to another graph, and is finished with the ones before</summary>
+    [Parameter] public Action<IGraph>? OnReplaced { get; set; }
+
     // The graph is drawn away from the page's thread, and can't be used for anything else while it is
     private readonly SemaphoreSlim inUse = new(1);
     private readonly CancellationTokenSource closed = new();
@@ -94,6 +97,7 @@
             try
             {
                 var graph = Graph;
+                if (isNew) OnReplaced?.Invoke(graph);
                 var place = change?.Invoke();
                 var dark = Dark;
                 var image = await Queue.RunAsync(() => graph.Draw(dark), closed.Token);

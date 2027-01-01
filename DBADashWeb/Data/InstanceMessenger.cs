@@ -165,12 +165,9 @@ public sealed class InstanceMessenger(UserSession session, Repository repository
     /// <param name="cancels">Whether the service should stop if the person stops waiting</param>
     private async Task<ResponseMessage> AskAsync(InstanceAction action, int instanceID, string? database, Func<MessageTarget, MessageBase> create, Func<MessageBase, UserAccess, Task>? starting, bool cancels, Action<string>? progress, CancellationToken token)
     {
-        var access = await session.GetAccessAsync();
-        if (!await scopes.CanAsync(access, action, instanceID))
-        {
-            logger.LogWarning("{UserName} was refused {Action} on instance {InstanceID}, which their access doesn't include", access.UserName, action.Id, instanceID);
-            throw new InstanceAccessException("You don't have access to do this on this instance.");
-        }
+        using var turn = await limits.StartMessageAsync((await CheckAsync()).UserName, token);
+        // That can take minutes, and their access or the instance can have changed
+        var access = await CheckAsync();
         if (!await available.IncludesAsync(action)) throw new MessageException("The web app isn't allowed to send this to the DBA Dash service.  An administrator can see why on the Access page.");
         var target = await repository.GetMessageTargetAsync(instanceID, database, token) ?? throw new MessageException("This instance isn't in DBA Dash any more, or doesn't have this database.");
         if (!target.IsEnabled) throw new MessageException("Messaging isn't enabled in the DBA Dash service for this instance.");
@@ -181,13 +178,20 @@ public sealed class InstanceMessenger(UserSession session, Repository repository
         message.ImportAgent = target.ImportAgent;
         message.Id = Guid.NewGuid();
 
-        using var turn = await limits.StartMessageAsync(access.UserName, token);
         if (starting != null) await starting(message, access);
         logger.LogInformation("{UserName} sent {MessageType} for {ConnectionID}, database {Database}", access.UserName, message.GetType().Name, target.ConnectionID, target.DatabaseName);
         // Away from the page's thread, as what comes back can be large
         var reply = await Task.Run(() => service.AskAsync(action.DatabaseUser, target.ImportAgentID, message, cancels, progress, token), token);
         logger.LogInformation("{MessageType} {MessageId} for {UserName}: {Result} {Reply}", message.GetType().Name, message.Id, access.UserName, reply.Type, reply.Message);
         return reply.Type is ResponseMessage.ResponseTypes.Success or ResponseMessage.ResponseTypes.Warning ? reply : throw new MessageException(string.IsNullOrWhiteSpace(reply.Message) ? "The DBA Dash service couldn't do this." : reply.Message);
+
+        async Task<UserAccess> CheckAsync()
+        {
+            var now = await session.GetAccessAsync();
+            if (await scopes.CanAsync(now, action, instanceID)) return now;
+            logger.LogWarning("{UserName} was refused {Action} on instance {InstanceID}, which their access doesn't include", now.UserName, action.Id, instanceID);
+            throw new InstanceAccessException("You don't have access to do this on this instance.");
+        }
     }
 }
 

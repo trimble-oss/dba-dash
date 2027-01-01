@@ -24,6 +24,9 @@ public sealed class SignInOptions
 
     public bool IsWindows => string.Equals(Mode, Windows, StringComparison.OrdinalIgnoreCase);
     public bool IsOidc => string.Equals(Mode, Oidc, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether access is only for the exact names of groups and users.  Never with Windows, which can't have two that only differ by case</summary>
+    public bool IsCaseSensitive => IsOidc && OpenIdConnect.CaseSensitive;
 }
 
 public sealed class OidcOptions
@@ -38,6 +41,9 @@ public sealed class OidcOptions
 
     /// <summary>Scopes to ask for as well as openid and profile, separated by spaces.  Okta needs groups to send the groups someone is in.  Others can refuse a scope they don't know.</summary>
     public string ExtraScopes { get; set; } = string.Empty;
+
+    /// <summary>Whether upper and lower case matter in the names of groups and users.  For a provider that can have two that only differ by case</summary>
+    public bool CaseSensitive { get; set; }
 
     public IReadOnlyList<string> ExtraScopeList => ExtraScopes.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -61,7 +67,8 @@ public sealed class SignInOptionsValidator : IValidateOptions<SignInOptions>
             {
                 errors.Add("Authentication:OpenIdConnect:Authority must be an https address.");
             }
-            else if (authority.Segments.Any(s => AnyTenant.Contains(s.Trim('/'), StringComparer.OrdinalIgnoreCase)))
+            // Entra has the tenant first.  Further on it can be the name of something else, such as a realm in Keycloak
+            else if (authority.Segments.ElementAtOrDefault(1) is { } tenant && AnyTenant.Contains(tenant.Trim('/'), StringComparer.OrdinalIgnoreCase))
             {
                 errors.Add("Authentication:OpenIdConnect:Authority must be for your own tenant, not one that accepts sign-ins from any tenant.");
             }

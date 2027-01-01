@@ -29,6 +29,19 @@ export function start() {
     });
 }
 
+// The browser keeps the focus in a modal dialog, and puts it back where it was when that is closed.  Not if it was taken off the page first
+export function openDialog(dialog) {
+    const from = document.activeElement;
+    dialog.addEventListener('cancel', e => e.preventDefault()); // Escape: the page takes it off
+    dialog.showModal();
+    return {
+        close: () => {
+            if (dialog.isConnected) dialog.close();
+            else if (from?.isConnected && document.activeElement === document.body) from.focus();
+        }
+    };
+}
+
 // What to call for each report on the page
 const reports = new WeakMap();
 
