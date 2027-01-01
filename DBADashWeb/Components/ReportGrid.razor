@@ -5,6 +5,7 @@
 @implements IDisposable
 @inject PageScript Script
 @inject PageErrors Errors
+@inject GridLayouts Layouts
 @* A result as a table: sorted by its headings, filtered by its columns, and a page at a time so a long one doesn't slow the browser. *@
 
 <div class="grid" hidden="@IsHidden" @ref="grid">
@@ -47,7 +48,7 @@ var hidden = Result.Result.Columns.Except(columns).ToList();
         }
         @if (hidden.Count > 0 && !IsGroups)
         {
-            <span class="chip" title="@string.Join(", ", hidden.Select(c => c.Header))">@(hidden.Count > 3 ? $"{hidden.Count:N0} columns hidden" : $"Hidden: {string.Join(", ", hidden.Select(c => c.Header))}") <button type="button" title="Show again" aria-label="Show the hidden columns" @onclick="() => SetAsync(Current.Toggle(hidden.Select(c => c.Column.ColumnName)))">×</button></span>
+            <span class="chip" title="@string.Join(", ", hidden.Select(c => c.Header))">@(hidden.Count > 3 ? $"{hidden.Count:N0} columns hidden" : $"Hidden: {string.Join(", ", hidden.Select(c => c.Header))}") <button type="button" title="Show again" aria-label="Show the hidden columns" @onclick="() => SetAsync(Current.Show(hidden.Select(c => c.Column.ColumnName)))">×</button></span>
         }
     </div>
 }
@@ -60,7 +61,7 @@ else if (!IsGroups)
 <div class="table @(Wrap ? "wrap" : null)">
     <table>
         <thead>
-            <tr>
+            <tr data-view="@loads">
                 @for (var i = 0; i < columns.Count; i++)
                 {
                     var column = columns[i];
@@ -75,6 +76,7 @@ else if (!IsGroups)
                                     <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 1h10L6 5.500V10L4 8.500v-3z" /></svg>
                                 </button>
                             }
+                            <span class="resize" title="Drag to change the width, or double-click to reset it" aria-hidden="true"></span>
                         </div>
                     </th>
                 }
@@ -135,7 +137,7 @@ else if (!IsGroups)
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page = pages - 1">Last</button>
     }
     <span>@rows.Count.ToString("N0")@(rows.Count < Result.Rows.Count ? $" of {Result.Rows.Count:N0}" : null) @RowWord(Result.Rows.Count)@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read{(rows.Count < Result.Rows.Count ? ", so a filter doesn't find the rest" : null)}." : null)</span>
-    <button type="button" id="@($"{id}-columns")" class="@(Current.Toggled.Count > 0 ? "changed" : null)" aria-haspopup="dialog" @onclick="() => Open(Tool.Columns)">Columns</button>
+    <button type="button" id="@($"{id}-columns")" class="@(!Current.Layout.IsDefault || Current.Empty.Count > 0 ? "changed" : null)" aria-haspopup="dialog" @onclick="() => Open(Tool.Columns)">Columns</button>
     @if (CanGroup)
     {
         <button type="button" id="@($"{id}-group")" aria-haspopup="dialog" @onclick="@(() => Open(Tool.Group, "group"))">Group by</button>
@@ -146,8 +148,8 @@ else if (!IsGroups)
 }
 @if (menu is { } open)
 {
-    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" State="Current" CanGroup="CanGroup" Under="@open.Under" X="open.X" Y="open.Y"
-                      OnApply="SetFiltersAsync" OnAction="action => DoAsync(open, action)" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
+    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" State="Current" CanGroup="CanGroup" IsFirst="columns.Count > 0 && open.Column == columns[0]" IsLast="columns.Count > 0 && open.Column == columns[^1]" IsFrozenTo="Result.Frozen(Current) is > 0 and var frozen && open.Column == columns[frozen - 1]" Under="@open.Under" X="open.X" Y="open.Y"
+                      OnApply="SetFiltersAsync" OnAction="action => DoAsync(open, action)" OnResize="width => ResizeAsync(open, width)" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
 }
 @switch (tool)
 {
@@ -182,6 +184,9 @@ else if (!IsGroups)
     /// <summary>Its filters and columns, where something else keeps them.  Otherwise the grid does, for as long as it is there</summary>
     [Parameter] public GridState? State { get; set; }
     [Parameter] public EventCallback<GridState> StateChanged { get; set; }
+
+    /// <summary>What to keep its layout under in the browser, for next time.  Null not to</summary>
+    [Parameter] public string? LayoutName { get; set; }
 
     /// <summary>What to call a file of it</summary>
     [Parameter] public string? Name { get; set; }
@@ -231,11 +236,14 @@ else if (!IsGroups)
     /// <summary>Which of the buttons for grouping was used</summary>
     private string? under;
     private GridGroups? groups;
-    private (RunResult, string?, IReadOnlyList<ColumnFilter>, IReadOnlySet<string>, GridGrouping?)? groupsOf;
+    private (RunResult, string?, IReadOnlyList<ColumnFilter>, IReadOnlySet<string>, IReadOnlySet<string>, IReadOnlySet<string>, GridGrouping?)? groupsOf;
 
     /// <summary>What came of copying or saving</summary>
     private string? said;
     private int loads;
+
+    /// <summary>Which load the browser was last given the layout for</summary>
+    private int laidOut;
     private RunResult? shown;
     private string? shownFilter;
     private GridState? shownState;
@@ -248,7 +256,7 @@ else if (!IsGroups)
 
     private int pages => (rows.Count + PageSize - 1) / PageSize;
 
-    private GridState Current => StateChanged.HasDelegate ? State ?? GridState.Default : own;
+    private GridState Current => (StateChanged.HasDelegate ? State ?? GridState.Default : own) is var state && LayoutName != null ? state with { Layout = Layouts.Of(LayoutName) } : state;
 
     private string FileName => !string.IsNullOrEmpty(Name) ? Name : !string.IsNullOrEmpty(Result.Result.Name) ? Result.Result.Name : "Table";
 
@@ -264,10 +272,14 @@ else if (!IsGroups)
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
         try
         {
-            await Script.WatchCellsAsync(grid, self = DotNetObjectReference.Create(this));
+            if (firstRender) await Script.WatchCellsAsync(grid, self = DotNetObjectReference.Create(this));
+            var layout = Current.Layout;
+            // There is nothing to undo on a grid that has never had a layout
+            if (laidOut == loads || laidOut == 0 && layout.Widths.Count == 0 && layout.FrozenTo == null) return;
+            laidOut = loads;
+            await Script.LayOutAsync(grid, [.. columns.Select(c => layout.Widths.TryGetValue(c.Column.ColumnName, out var width) ? width : (int?)null)], Result.Frozen(Current));
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
         {
@@ -282,6 +294,32 @@ else if (!IsGroups)
         if (view != View || row < 0 || column < 0 || column >= columns.Count || row >= PageSize || page * PageSize + row >= rows.Count || !ColumnFilter.CanFilter(Result, columns[column])) return;
         menu = new Menu(columns[column], rows[page * PageSize + row], null, x, y);
         StateHasChanged();
+    }
+
+    /// <summary>The edge of a heading was dragged</summary>
+    /// <param name="width">0 for as wide as it needs to be</param>
+    [JSInvokable]
+    public async Task ResizeColumn(string view, int column, int width)
+    {
+        if (view != loads.ToString(CultureInfo.InvariantCulture) || column < 0 || column >= columns.Count) return;
+        await SetAsync(Current with { Layout = Current.Layout.Resize(columns[column].Column.ColumnName, width <= 0 ? null : width) });
+        StateHasChanged();
+    }
+
+    /// <summary>A heading was dragged to where another one is</summary>
+    [JSInvokable]
+    public async Task MoveColumn(string view, int from, int to)
+    {
+        if (view != loads.ToString(CultureInfo.InvariantCulture)) return;
+        await MoveAsync(from, to);
+        StateHasChanged();
+    }
+
+    private Task MoveAsync(int from, int to)
+    {
+        // By the last that is shown, in case the one it was frozen to is hidden
+        var layout = Result.Frozen(Current) is > 0 and var frozen ? Current.Layout with { FrozenTo = columns[frozen - 1].Column.ColumnName } : Current.Layout;
+        return SetAsync(Current with { Layout = layout.Move(columns.Select(c => c.Column.ColumnName).ToList(), from, to) });
     }
 
     private void Close(Menu closed)
@@ -315,6 +353,7 @@ else if (!IsGroups)
     private async Task SetAsync(GridState state)
     {
         said = null;
+        if (LayoutName != null && !ReferenceEquals(state.Layout, Current.Layout)) await Layouts.SetAsync(LayoutName, state.Layout);
         if (StateChanged.HasDelegate)
         {
             await StateChanged.InvokeAsync(state);
@@ -325,21 +364,34 @@ else if (!IsGroups)
         Load(shownPage);
     }
 
+    private bool IsBlank(ReportColumn column) => rows.All(r => string.IsNullOrWhiteSpace(Result.Text(column, r)));
+
     private Task HideEmptyAsync() =>
-        rows.Count == 0 ? Task.CompletedTask : SetAsync(Current.Toggle(columns.Where(c => rows.All(r => string.IsNullOrWhiteSpace(Result.Text(c, r)))).Select(c => c.Column.ColumnName)));
+        rows.Count == 0 ? Task.CompletedTask : SetAsync(Current with { Empty = Current.Empty.Union(columns.Where(IsBlank).Select(c => c.Column.ColumnName)).ToHashSet() });
 
     /// <summary>Something was chosen in the menu of a column or cell</summary>
     private Task DoAsync(Menu from, ColumnFilterMenu.ColumnAction action)
     {
         menu = null;
+        var (layout, name, at) = (Current.Layout, from.Column.Column.ColumnName, columns.ToList().IndexOf(from.Column));
         return action switch
         {
-            ColumnFilterMenu.ColumnAction.Hide => columns.Count > 1 ? SetAsync(Current.Toggle(from.Column.Column.ColumnName)) : Task.CompletedTask,
-            ColumnFilterMenu.ColumnAction.Group => GroupAsync(new GridGrouping([from.Column.Column.ColumnName], [])),
+            ColumnFilterMenu.ColumnAction.MoveLeft => MoveAsync(at, at - 1),
+            ColumnFilterMenu.ColumnAction.MoveRight => MoveAsync(at, at + 1),
+            ColumnFilterMenu.ColumnAction.Freeze => SetAsync(Current with { Layout = layout with { FrozenTo = name } }),
+            ColumnFilterMenu.ColumnAction.Unfreeze => SetAsync(Current with { Layout = layout with { FrozenTo = null } }),
+            ColumnFilterMenu.ColumnAction.Hide => columns.Count > 1 ? SetAsync(Current.Hide(name)) : Task.CompletedTask,
+            ColumnFilterMenu.ColumnAction.Group => GroupAsync(new GridGrouping([name], [])),
             ColumnFilterMenu.ColumnAction.CopyCell => CopyAsync(() => Result.Text(from.Column, from.Row!), "the cell"),
             ColumnFilterMenu.ColumnAction.CopyRow => CopyAsync(() => GridExport.Row(Result.Exported(Current), from.Row!), "the row"),
             _ => CopyAsync(() => GridExport.Column(from.Column, rows), $"{rows.Count:N0} {(rows.Count == 1 ? "value" : "values")}")
         };
+    }
+
+    private Task ResizeAsync(Menu from, int? width)
+    {
+        menu = null;
+        return SetAsync(Current with { Layout = Current.Layout.Resize(from.Column.Column.ColumnName, width) });
     }
 
     private async Task ExportAsync(GridFormat format, bool isCopy)
@@ -380,10 +432,11 @@ else if (!IsGroups)
 
     public void Dispose() => self?.Dispose();
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         if (shown == Result && shownFilter == Filter && ReferenceEquals(shownState, State)) return;
-        if (shown != Result)
+        var isNew = shown != Result;
+        if (isNew)
         {
             (menu, said) = (null, null); // It is of rows that have gone
             // The same order after a refresh
@@ -393,6 +446,10 @@ else if (!IsGroups)
         var shownPage = isSame && shownFilter == Filter && (shownState ?? GridState.Default).HasSameRows(State ?? GridState.Default) ? page : 0;
         (shown, shownFilter, shownState, shownRequest) = (Result, Filter, State, Request);
         Load(shownPage);
+        if (!isNew || Current.Empty.Count == 0) return;
+        // There can be something now in a column that was hidden for having nothing
+        var filled = Result.Result.Columns.Concat(Result.Result.HiddenColumns).Where(c => Current.Empty.Contains(c.Column.ColumnName) && !IsBlank(c)).Select(c => c.Column.ColumnName).ToList();
+        if (filled.Count > 0) await SetAsync(Current with { Empty = Current.Empty.Except(filled).ToHashSet() });
     }
 
     /// <param name="toPage">As near as there is to it</param>
@@ -401,7 +458,7 @@ else if (!IsGroups)
         loads++;
         columns = Result.Shown(Current);
         // The filter looks in the columns that are shown
-        var of = (Result, Filter, Current.Filters, Current.Toggled, Current.Grouping);
+        var of = (Result, Filter, Current.Filters, Current.Layout.Hidden, Current.Layout.Added, Current.Empty, Current.Grouping);
         if (groupsOf != of) (groups, groupsOf) = (Result.Rows.Count == 0 ? null : GridGroups.Create(Result, Filter, Current), of);
         var matching = Result.Matching(Filter, Current);
         if (sort is { } by)

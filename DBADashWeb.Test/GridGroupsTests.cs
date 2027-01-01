@@ -151,7 +151,7 @@ public class GridGroupsTests
     [TestMethod]
     public void Excel_HasTheGroups_OrTheRowsOfTheOneThatIsOpen()
     {
-        var state = By(["Instance"], ("Size", GridTotal.Sum)) with { Groups = new GridState { Filters = [ColumnFilter.Only("Key:Instance", ["A"])] }.Toggle("Count") };
+        var state = By(["Instance"], ("Size", GridTotal.Sum)) with { Groups = new GridState { Filters = [ColumnFilter.Only("Key:Instance", ["A"])] }.Hide("Count") };
         var groups = Result().ForExcel(null, null, state);
         CollectionAssert.AreEqual(new[] { "Instance", "Size (MB) sum" }, groups.Columns.Select(c => c.Header).ToList());
         Assert.AreEqual("A", groups.Table.Rows.Cast<DataRow>().Single()["Key:Instance"]);

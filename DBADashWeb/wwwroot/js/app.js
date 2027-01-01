@@ -61,6 +61,7 @@ export const closePopup = popup => { if (popup?.matches(':popover-open')) popup.
 
 // Right-click filters by a cell.  The browser's own menu is still there with Shift, or for text that is selected
 export function watchCells(element, grid) {
+    watchHeadings(element, grid);
     element.addEventListener('contextmenu', e => {
         const cell = e.target.closest('tbody[data-view] > tr > td');
         if (!cell || e.shiftKey || !getSelection().isCollapsed) return;
@@ -69,6 +70,144 @@ export function watchCells(element, grid) {
         e.preventDefault();
         grid.invokeMethodAsync('OpenCellMenu', row.parentElement.dataset.view, row.sectionRowIndex, cell.cellIndex, e.clientX, e.clientY).catch(() => { /* It was closed */ });
     });
+}
+
+// The widths of a grid's columns and which are frozen.  They are rules in a style sheet, so that they are right for rows that are added later
+const gridSheets = new WeakMap();
+let gridCount = 0;
+
+export function layOut(element, widths, frozen) {
+    if (!element?.isConnected) return;
+    let grid = gridSheets.get(element);
+    if (!grid) {
+        gridSheets.set(element, grid = { id: `g${++gridCount}`, sheet: new CSSStyleSheet(), observer: new ResizeObserver(() => { if (element.isConnected) draw(element); }) });
+        element.dataset.grid = grid.id;
+    }
+    grid.widths = widths;
+    grid.frozen = frozen;
+    draw(element);
+    // What is frozen starts where the ones before it end, and that depends on what is in them
+    grid.observer.disconnect();
+    const headings = frozen > 0 ? element.querySelectorAll(':scope > .table > table > thead > tr > th') : [];
+    for (let i = 0; i < frozen && i < headings.length; i++) grid.observer.observe(headings[i]);
+    const box = element.querySelector(':scope > .table');
+    if (box && frozen > 0) grid.observer.observe(box);
+}
+
+function draw(element) {
+    const { id, sheet, widths, frozen } = gridSheets.get(element);
+    // Only while it is on the page
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter(s => s !== sheet && !(s.owner && !s.owner.deref()?.isConnected)), sheet];
+    sheet.owner = new WeakRef(element);
+    const table = `.grid[data-grid=${id}] > .table > table`;
+    const cells = i => `${table} > * > tr > :nth-child(${i + 1})`;
+    const rules = widths.flatMap((w, i) => w ? [`${cells(i)} { box-sizing: border-box; width: ${w}px; min-width: ${w}px; max-width: ${w}px; }`] : []);
+    sheet.replaceSync(rules.join('\n'));
+    const box = element.querySelector(':scope > .table');
+    const headings = box ? [...box.querySelectorAll(':scope > table > thead > tr > th')].slice(0, frozen) : [];
+    const sizes = headings.map(h => h.getBoundingClientRect().width);
+    // There has to be room left to see the others
+    if (sizes.reduce((a, b) => a + b, 0) > box?.clientWidth * .75) return;
+    let left = 0;
+    sizes.forEach((size, i) => {
+        rules.push(`${cells(i)} { position: sticky; left: ${left}px; z-index: 1; }`, `${table} > thead > tr > :nth-child(${i + 1}) { z-index: 3; }`,
+            // Under the colour of a cell that has one
+            `:where(${cells(i)}) { background-color: var(--grid-back); }`);
+        left += size;
+    });
+    if (sizes.length) rules.push(`${cells(sizes.length - 1)} { border-right: 2px solid var(--fore); }`);
+    sheet.replaceSync(rules.join('\n'));
+}
+
+// Dragging the edge of a heading makes its column wider or narrower, and dragging the heading moves it
+function watchHeadings(element, grid) {
+    const call = (...args) => grid.invokeMethodAsync(...args).catch(() => { /* It was closed */ });
+    const headingOf = e => {
+        const th = e.target.closest('thead > tr[data-view] > th');
+        return th?.closest('.grid') === element ? th : null;
+    };
+    const widthsOf = th => gridSheets.get(element)?.widths ?? Array(th.parentElement.cells.length).fill(null);
+
+    element.addEventListener('dblclick', e => {
+        const th = headingOf(e);
+        if (th && e.target.closest('.resize')) call('ResizeColumn', th.parentElement.dataset.view, th.cellIndex, 0);
+    });
+
+    element.addEventListener('pointerdown', e => {
+        const th = headingOf(e);
+        if (!th || e.button !== 0) return;
+        const handle = e.target.closest('.resize');
+        const sort = e.target.closest('.sort');
+        if (handle) {
+            e.preventDefault();
+            const view = th.parentElement.dataset.view;
+            const column = th.cellIndex;
+            const before = widthsOf(th);
+            const start = th.getBoundingClientRect().width;
+            let width = 0;
+            follow(handle, e, m => {
+                width = Math.round(Math.min(Math.max(start + m.clientX - e.clientX, 30), 2000));
+                layOut(element, before.map((w, i) => i === column ? width : w), gridSheets.get(element)?.frozen ?? 0);
+            }, done => {
+                if (!width) return;
+                if (done) call('ResizeColumn', view, column, width);
+                else layOut(element, before, gridSheets.get(element).frozen);
+            });
+        } else if (sort && e.pointerType !== 'touch') { // A touch scrolls the grid
+            const row = th.parentElement;
+            const view = row.dataset.view;
+            const from = th.cellIndex;
+            let over = null;
+            let isDragging = false;
+            const mark = to => {
+                over?.classList.remove('drop-before', 'drop-after');
+                over = to;
+                over?.classList.add(over.cellIndex < from ? 'drop-before' : 'drop-after');
+            };
+            follow(sort, e, m => {
+                if (!isDragging && Math.abs(m.clientX - e.clientX) < 8) return;
+                isDragging = true;
+                th.classList.add('dragging');
+                const to = [...row.cells].find(c => { const box = c.getBoundingClientRect(); return m.clientX >= box.left && m.clientX < box.right; });
+                mark(to && to !== th ? to : null);
+            }, done => {
+                const to = over?.cellIndex;
+                mark(null);
+                th.classList.remove('dragging');
+                if (!isDragging) return;
+                // It isn't a click on the heading, which would sort by it
+                const stop = c => { c.stopPropagation(); c.preventDefault(); };
+                const allow = () => window.removeEventListener('click', stop, { capture: true });
+                window.addEventListener('click', stop, { capture: true, once: true });
+                if (done) setTimeout(allow);
+                else {
+                    // With Escape the button is still down, and the click comes when it is let go
+                    window.addEventListener('pointerup', () => setTimeout(allow), { capture: true, once: true });
+                    window.addEventListener('pointerdown', allow, { capture: true, once: true });
+                }
+                if (done && to !== undefined) call('MoveColumn', view, from, to);
+            });
+        }
+    });
+}
+
+// Calls move until the button is let go, and then end: with false if it was cancelled, or with Escape
+function follow(element, from, move, end) {
+    element.setPointerCapture(from.pointerId);
+    const finish = done => {
+        element.removeEventListener('pointermove', move);
+        element.removeEventListener('pointerup', up);
+        element.removeEventListener('pointercancel', cancel);
+        document.removeEventListener('keydown', key, true);
+        end(done);
+    };
+    const up = () => finish(true);
+    const cancel = () => finish(false);
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); finish(false); } };
+    element.addEventListener('pointermove', move);
+    element.addEventListener('pointerup', up);
+    element.addEventListener('pointercancel', cancel);
+    document.addEventListener('keydown', key, true);
 }
 
 // What to call for each report on the page
@@ -114,6 +253,25 @@ export function recall(name) {
         const value = JSON.parse(localStorage.getItem(name));
         return Array.isArray(value) && value.every(Number.isInteger) ? value : null;
     } catch { return null; }
+}
+
+// The layouts of grids, with the one that was changed last at the end.  They are together so that the oldest can go
+const layouts = 'grid-layouts';
+const maxLayouts = 200;
+const readLayouts = () => {
+    try {
+        const all = JSON.parse(localStorage.getItem(layouts));
+        return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+    } catch { return {}; }
+};
+export const recallLayouts = () => new TextEncoder().encode(JSON.stringify(readLayouts()));
+export function rememberLayout(name, layout) {
+    const all = readLayouts();
+    delete all[name];
+    if (layout) all[name] = JSON.parse(layout);
+    let kept = Object.entries(all).slice(-maxLayouts);
+    while (kept.length > 1 && JSON.stringify(kept).length > 500000) kept = kept.slice(1);
+    try { localStorage.setItem(layouts, JSON.stringify(Object.fromEntries(kept))); } catch { /* Only for now, then */ }
 }
 
 export const back = () => { history.back(); };

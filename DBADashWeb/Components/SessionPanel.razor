@@ -64,7 +64,7 @@
                     break;
                 case SessionTab.SessionHistory or SessionTab.BlockedSessions or SessionTab.BlockingChain when lists.TryGetValue(tab, out var list):
                     var rows = list.Results[0];
-                    <ReportGrid @key="(shownRun, tab)" Result="rows" Request="list.Request" BusyText="(column, row) => BusyText?.Invoke(list, rows, column, row)" OnLink="link => OnLink.InvokeAsync((list, link.Column, link.Row))" />
+                    <ReportGrid @key="(shownRun, tab)" Result="rows" Request="list.Request" LayoutName="@GridLayouts.NameOf(list.Request, rows)" BusyText="(column, row) => BusyText?.Invoke(list, rows, column, row)" OnLink="link => OnLink.InvokeAsync((list, link.Column, link.Row))" />
                     break;
                 case SessionTab.Waits when waits != null:
                     <p class="note">@shown.Waiting  Below is what the session had waited for since it connected.</p>

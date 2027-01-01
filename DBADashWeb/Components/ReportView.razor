@@ -17,6 +17,7 @@
 @inject ChangeRuns Changes
 @inject TimeProvider Time
 @inject PageScript Script
+@inject GridLayouts Layouts
 @inject PageErrors Errors
 @inject DrawingQueue Queue
 @inject NavigationManager Navigation
@@ -204,7 +205,7 @@
                 {
                     <h3>@result.Result.Name</h3>
                 }
-                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@grids.Text" State="grids.Of(result.Index)" StateChanged="state => SetGrids(grids.With(result.Index, state))" Name="@(run.Results.Count > 1 ? $"{current.Name} - {result.Result.Name}" : current.Name)" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
+                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@grids.Text" State="grids.Of(result.Index)" StateChanged="state => SetGrids(grids.With(result.Index, state))" LayoutName="@GridLayouts.NameOf(run.Request, result)" Name="@(run.Results.Count > 1 ? $"{current.Name} - {result.Result.Name}" : current.Name)" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
             }
         }
         @if (RunningQueriesBehaviour.IsOneSession(run.Request))
@@ -744,7 +745,7 @@
         SetGrids(grids with { Text = typedFilter });
         try
         {
-            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), grids.Text, grids.Of(r.Index))).ToList();
+            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), grids.Text, grids.Of(r.Index) with { Layout = Layouts.Of(GridLayouts.NameOf(run.Request, r)) })).ToList();
             var bytes = await Task.Run(() => ReportWorkbook.Create(results));
             await Script.DownloadAsync(current.Report.ReportName + ".xlsx", bytes);
         }

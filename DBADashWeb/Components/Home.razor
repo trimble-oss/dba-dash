@@ -4,6 +4,7 @@
 @inject InstanceMessenger Messenger
 @inject RepositoryConnections Connections
 @inject PageScript Script
+@inject GridLayouts Layouts
 @inject NavigationManager Navigation
 @inject PageErrors Errors
 @inject ReportCatalogue Catalogue
@@ -202,6 +203,7 @@
         await RunAsync(async () =>
         {
             await Script.StartAsync();
+            await Layouts.LoadAsync();
             user = await Repository.GetUserAsync();
             canChangeAccess = await Access.IsAvailableAsync();
             theme = Themes.FirstOrDefault(t => string.Equals(t, user.Theme, StringComparison.OrdinalIgnoreCase)) ?? Themes[0];

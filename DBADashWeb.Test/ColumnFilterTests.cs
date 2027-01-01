@@ -213,7 +213,7 @@ public class ColumnFilterTests
         }
     }
 
-    private static Task<TestPage> OpenAsync(Browser? browser = null) => TestPage.OpenAsync<GridPage>(services => services.AddSingleton<PageScript>().AddSingleton<PageErrors>().AddSingleton(browser ?? new Browser()).AddSingleton<IJSRuntime>(p => p.GetRequiredService<Browser>()));
+    private static Task<TestPage> OpenAsync(Browser? browser = null) => TestPage.OpenAsync<GridPage>(services => services.AddSingleton<PageScript>().AddSingleton<GridLayouts>().AddSingleton<PageErrors>().AddSingleton(browser ?? new Browser()).AddSingleton<IJSRuntime>(p => p.GetRequiredService<Browser>()));
 
     private static List<string> Names(TestPage page) => page.Elements().Where(e => e.Name == "td").Chunk(5).Select(r => r[0].Text.Trim()).ToList();
 
@@ -245,13 +245,13 @@ public class ColumnFilterTests
     {
         var page = await OpenAsync();
         await OpenMenuAsync(page, "Size");
-        var box = page.Elements().Single(e => e.Attributes.GetValueOrDefault("type") as string == "number");
-        await page.SendAsync(page.Single("form"), "onsubmit", EventArgs.Empty);
+        var box = page.Elements().Single(e => e.Attributes.GetValueOrDefault("aria-label") as string == "Value");
+        await page.SendAsync(page.Elements().First(e => e.Name == "form"), "onsubmit", EventArgs.Empty);
         Assert.AreEqual("Enter a number.", page.Single("p", "Enter a number.").Text);
 
-        box = page.Elements().Single(e => e.Attributes.GetValueOrDefault("type") as string == "number");
+        box = page.Elements().Single(e => e.Attributes.GetValueOrDefault("aria-label") as string == "Value");
         await page.SendAsync(box, "oninput", new ChangeEventArgs { Value = "99999" });
-        await page.SendAsync(page.Single("form"), "onsubmit", EventArgs.Empty);
+        await page.SendAsync(page.Elements().First(e => e.Name == "form"), "onsubmit", EventArgs.Empty);
 
         Assert.IsEmpty(Names(page));
         Assert.HasCount(5, page.Elements().Where(e => e.Name == "th").ToList());
@@ -324,13 +324,13 @@ public class ColumnFilterTests
     public void TheLastColumn_CannotBeHidden()
     {
         var result = Result();
-        Assert.HasCount(5, result.Shown(GridState.Default.Toggle(result.Result.Columns.Select(c => c.Column.ColumnName))));
+        Assert.HasCount(5, result.Shown(GridState.Default.Hide(result.Result.Columns.Select(c => c.Column.ColumnName))));
     }
 
     [TestMethod]
     public void Excel_HasTheColumnsThatAreShown()
     {
-        var excel = Result().ForExcel(new ReportResultLayout { Columns = new() { ["Hidden"] = new ReportColumnLayout { Visible = false } } }, null, GridState.Default.Toggle("Size", "Date", "Hidden"));
+        var excel = Result().ForExcel(new ReportResultLayout { Columns = new() { ["Hidden"] = new ReportColumnLayout { Visible = false } } }, null, GridState.Default.Hide("Size", "Date").Show("Hidden"));
         CollectionAssert.AreEqual(new[] { "Name", "Used", "Online", "Hidden" }, excel.Columns.Select(c => c.Header).ToList());
     }
 
@@ -338,8 +338,8 @@ public class ColumnFilterTests
     public void TheFilterBox_LooksInTheColumnsThatAreShown()
     {
         var result = Result();
-        Assert.AreEqual(0, result.Matching("d", GridState.Default.Toggle("Name")).Count());
-        Assert.AreEqual(1, result.Matching("d", GridState.Default.Toggle("Name", "Hidden")).Count());
+        Assert.AreEqual(0, result.Matching("d", GridState.Default.Hide("Name")).Count());
+        Assert.AreEqual(1, result.Matching("d", GridState.Default.Hide("Name").Show("Hidden")).Count());
     }
 
     /// <summary>The cells of the table that is shown.  The ones in a menu have no class</summary>

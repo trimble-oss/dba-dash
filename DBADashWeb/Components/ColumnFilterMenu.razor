@@ -79,13 +79,28 @@
             {
                 <button type="button" @onclick="() => DoAsync(ColumnAction.Group)">Group by this</button>
             }
+            <button type="button" disabled="@IsFirst" @onclick="() => DoAsync(ColumnAction.MoveLeft)">Move left</button>
+            <button type="button" disabled="@IsLast" @onclick="() => DoAsync(ColumnAction.MoveRight)">Move right</button>
+            @if (!IsFrozenTo)
+            {
+                <button type="button" title="Keep the columns up to this one in view when the table is scrolled sideways" @onclick="() => DoAsync(ColumnAction.Freeze)">Freeze to here</button>
+            }
+            else
+            {
+                <button type="button" @onclick="() => DoAsync(ColumnAction.Unfreeze)">Unfreeze</button>
+            }
             <button type="button" @onclick="() => DoAsync(ColumnAction.Hide)">Hide column</button>
         </div>
+        <form class="filter-value" data-closes-itself @onsubmit="ResizeAsync">
+            <label for="@($"{Under}-width")">Width</label>
+            <input id="@($"{Under}-width")" type="number" min="@GridLayout.MinWidth" max="@GridLayout.MaxWidth" placeholder="Automatic" title="In pixels.  Leave it empty for as wide as it needs to be" @bind="width" @bind:event="oninput" />
+            <button type="submit">Set width</button>
+        </form>
     }
 </Popup>
 
 @code {
-    public enum ColumnAction { CopyCell, CopyRow, CopyColumn, Hide, Group }
+    public enum ColumnAction { CopyCell, CopyRow, CopyColumn, Hide, Group, MoveLeft, MoveRight, Freeze, Unfreeze }
 
     private const int MaxListed = 100;
 
@@ -106,9 +121,17 @@
 
     [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> OnApply { get; set; }
     [Parameter] public bool CanGroup { get; set; }
+    [Parameter] public bool IsFirst { get; set; }
+    [Parameter] public bool IsLast { get; set; }
+
+    /// <summary>Is it the last of the columns that stay in view?</summary>
+    [Parameter] public bool IsFrozenTo { get; set; }
 
     /// <summary>Something besides filtering was chosen</summary>
     [Parameter] public EventCallback<ColumnAction> OnAction { get; set; }
+
+    /// <summary>A width was typed, or null for as wide as it needs to be</summary>
+    [Parameter] public EventCallback<int?> OnResize { get; set; }
     [Parameter] public EventCallback OnMore { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
@@ -120,6 +143,7 @@
     private string? typed;
     private string? search;
     private string? problem;
+    private int? width;
 
     private IReadOnlyList<ColumnFilter> Filters => State.Filters;
     private string Name => Column.Column.ColumnName;
@@ -129,6 +153,7 @@
     protected override void OnInitialized()
     {
         if (Row != null) return;
+        width = State.Layout.Widths.TryGetValue(Name, out var chosen) ? chosen : null;
         operators = ColumnFilter.Operators(Column);
         op = operators.FirstOrDefault();
         // What could be picked instead of what is, as well
@@ -155,6 +180,12 @@
         // First, for the browser to put the focus back where it was
         await popup.CloseAsync();
         await OnApply.InvokeAsync(filters);
+    }
+
+    private async Task ResizeAsync()
+    {
+        await popup.CloseAsync();
+        await OnResize.InvokeAsync(width);
     }
 
     private async Task DoAsync(ColumnAction action)
