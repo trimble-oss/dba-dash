@@ -26,26 +26,43 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     /// <summary>The columns that the filter looks in, or null for all that are shown</summary>
     public IReadOnlySet<string>? FilterColumns { get; init; }
 
-    /// <summary>The rows with some text in one of the columns that the filter looks in, or all of them without any, that match the filters of the columns</summary>
-    /// <param name="columnFilters">Any for a column that isn't shown is left out, as nobody could see why rows are missing</param>
-    public IEnumerable<DataRow> Matching(string? filter, IReadOnlyList<ColumnFilter>? columnFilters = null)
+    /// <summary>The columns to show: the usual ones, less any that were hidden, and then any others that were chosen</summary>
+    public IReadOnlyList<ReportColumn> Shown(GridState state)
     {
-        IEnumerable<DataRow> rows = Rows;
-        foreach (var (column, columnFilter) in Applied(columnFilters)) rows = rows.Where(r => columnFilter.Matches(r[column.Column], Text(column, r)));
-        return string.IsNullOrWhiteSpace(filter) ? rows : rows.Where(r => Result.Columns.Any(c => FilterColumns?.Contains(c.Column.ColumnName) != false && c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+        bool IsToggled(ReportColumn column) => state.Toggled.Contains(column.Column.ColumnName);
+        List<ReportColumn> shown = [.. Result.Columns.Where(c => !IsToggled(c)), .. Result.HiddenColumns.Where(IsToggled)];
+        return shown.Count > 0 ? shown : Result.Columns;
     }
 
-    /// <summary>The filters that are for columns that are shown, with the column of each</summary>
-    public IReadOnlyList<(ReportColumn Column, ColumnFilter Filter)> Applied(IReadOnlyList<ColumnFilter>? columnFilters) =>
-        (columnFilters ?? []).Select(f => (Column: Result.Columns.Find(c => c.Column.ColumnName == f.Column)!, Filter: f)).Where(f => f.Column != null).ToList();
+    /// <summary>The columns to copy or save: those that are shown, without the ones that are only links</summary>
+    public IReadOnlyList<ReportColumn> Exported(GridState state) => Shown(state).Where(c => !Actions.Contains(c.Column.ColumnName) && !ReportResult.IsButton(c)).ToList();
 
-    /// <summary>What is shown with a filter, without the columns that are only links</summary>
-    public ReportResult ForExcel(ReportResultLayout? layout, string? filter, IReadOnlyList<ColumnFilter>? columnFilters = null)
+    /// <summary>The rows that match the filters of the columns, and have some text in one of the columns that the filter looks in</summary>
+    public IEnumerable<DataRow> Matching(string? filter, GridState state)
     {
-        var rows = Matching(filter, columnFilters).ToList();
+        IEnumerable<DataRow> rows = Rows;
+        foreach (var (column, columnFilter) in Applied(state.Filters)) rows = rows.Where(r => columnFilter.Matches(r[column.Column], Text(column, r)));
+        if (string.IsNullOrWhiteSpace(filter)) return rows;
+        var columns = FilterColumns == null ? Shown(state) : Result.Columns.Where(c => FilterColumns.Contains(c.Column.ColumnName)).ToList();
+        return rows.Where(r => columns.Any(c => c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>The filters that are for columns the result has, with the column of each.  It doesn't have to be shown, as the filter is</summary>
+    public IReadOnlyList<(ReportColumn Column, ColumnFilter Filter)> Applied(IReadOnlyList<ColumnFilter> filters) =>
+        filters.Select(f => (Column: Result.Columns.Concat(Result.HiddenColumns).FirstOrDefault(c => c.Column.ColumnName == f.Column)!, Filter: f)).Where(f => f.Column != null).ToList();
+
+    /// <summary>What is shown, without the columns that are only links</summary>
+    public ReportResult ForExcel(ReportResultLayout? layout, string? filter, GridState state)
+    {
+        var rows = Matching(filter, state).ToList();
         var table = Result.Table;
         if (rows.Count != table.Rows.Count) table = rows.Count == 0 ? table.Clone() : rows.CopyToDataTable();
-        return new ReportResult(table, layout, Result.Name);
+        var result = new ReportResult(table, layout, Result.Name);
+        var columns = result.Columns.Concat(result.HiddenColumns).ToDictionary(c => c.Column.ColumnName);
+        var shown = Shown(state).Select(c => columns.GetValueOrDefault(c.Column.ColumnName)).OfType<ReportColumn>().ToList();
+        result.Columns.Clear();
+        result.Columns.AddRange(shown);
+        return result;
     }
 }
 

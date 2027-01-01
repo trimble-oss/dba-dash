@@ -40,7 +40,7 @@ public class ColumnFilterTests
     private static ReportColumn Column(RunResult result, string name) => result.Result.Columns.Single(c => c.Column.ColumnName == name);
 
     /// <summary>The Hidden column of the rows that match, which says which they are</summary>
-    private static string Rows(RunResult result, params ColumnFilter?[] filters) => string.Concat(result.Matching(null, filters.Select(f => f!).ToList()).Select(r => r["Hidden"]));
+    private static string Rows(RunResult result, params ColumnFilter?[] filters) => string.Concat(result.Matching(null, new GridState { Filters = filters.Select(f => f!).ToList() }).Select(r => r["Hidden"]));
 
     private static string Typed(string column, FilterOperator op, string typed)
     {
@@ -84,10 +84,10 @@ public class ColumnFilterTests
     }
 
     [TestMethod]
-    public void AFilterOfAColumnThatIsNotShown_IsLeftOut()
+    public void AFilter_StaysWhenItsColumnIsHidden_ButNotWhenItIsGone()
     {
         var result = Result();
-        Assert.AreEqual("abcd", Rows(result, ColumnFilter.Only("Hidden", ["a"]), ColumnFilter.Only("Gone", ["a"])));
+        Assert.AreEqual("a", Rows(result, ColumnFilter.Only("Hidden", ["a"]), ColumnFilter.Only("Gone", ["a"])));
     }
 
     [TestMethod]
@@ -163,7 +163,7 @@ public class ColumnFilterTests
     [TestMethod]
     public void Excel_HasTheRowsThatMatchTheColumnFilters()
     {
-        var table = Result().ForExcel(null, "sales", [ColumnFilter.Except("Name", ["Sales"])]).Table;
+        var table = Result().ForExcel(null, "sales", new GridState { Filters = [ColumnFilter.Except("Name", ["Sales"])] }).Table;
         Assert.AreEqual("SalesArchive", table.Rows.Cast<DataRow>().Single()["Name"]);
     }
 
@@ -171,19 +171,32 @@ public class ColumnFilterTests
     public void History_KeepsTheFilters()
     {
         var history = new PageHistory();
-        var filters = new ReportFilters("text", ReportFilters.None.Columns).With(1, [ColumnFilter.Only("Name", ["Sales"])]);
-        history.Replace("A", new ReportStep(null) { Filters = filters });
+        var grids = (ReportGrids.Default with { Text = "text" }).With(1, new GridState { Filters = [ColumnFilter.Only("Name", ["Sales"])] });
+        history.Replace("A", new ReportStep(null) { Grids = grids });
         history.Open(history.Push("A", "Start", new ReportStep(null)));
-        Assert.AreSame(ReportFilters.None, history.For("A")!.Filters);
+        Assert.AreSame(ReportGrids.Default, history.For("A")!.Grids);
         history.Open(null);
-        Assert.AreSame(filters, history.For("A")!.Filters);
-        Assert.HasCount(1, history.For("A")!.Filters.Of(1));
-        Assert.IsEmpty(history.For("A")!.Filters.Of(0));
+        Assert.AreSame(grids, history.For("A")!.Grids);
+        Assert.HasCount(1, history.For("A")!.Grids.Of(1).Filters);
+        Assert.AreSame(GridState.Default, history.For("A")!.Grids.Of(0));
     }
 
     private sealed class Browser : IJSRuntime, IJSObjectReference
     {
-        public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args) => ValueTask.FromResult((T)(identifier == "import" ? this : (object?)null)!);
+        /// <summary>What was copied or saved last</summary>
+        public string? Content { get; private set; }
+        public string? FileName { get; private set; }
+
+        public async ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args)
+        {
+            if (identifier is not ("copy" or "download")) return (T)(identifier == "import" ? this : (object?)null)!;
+            var stream = ((DotNetStreamReference)args![^1]!).Stream;
+            using var reader = new StreamReader(stream);
+            Content = await reader.ReadToEndAsync();
+            FileName = identifier == "download" ? (string)args[0]! : null;
+            return identifier == "copy" ? (T)(object)true : default!;
+        }
+
         public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken token, object?[]? args) => InvokeAsync<T>(identifier, args);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -200,7 +213,7 @@ public class ColumnFilterTests
         }
     }
 
-    private static Task<TestPage> OpenAsync() => TestPage.OpenAsync<GridPage>(services => services.AddSingleton<PageScript>().AddSingleton<IJSRuntime>(new Browser()));
+    private static Task<TestPage> OpenAsync(Browser? browser = null) => TestPage.OpenAsync<GridPage>(services => services.AddSingleton<PageScript>().AddSingleton<PageErrors>().AddSingleton(browser ?? new Browser()).AddSingleton<IJSRuntime>(p => p.GetRequiredService<Browser>()));
 
     private static List<string> Names(TestPage page) => page.Elements().Where(e => e.Name == "td").Chunk(5).Select(r => r[0].Text.Trim()).ToList();
 
@@ -243,5 +256,89 @@ public class ColumnFilterTests
         Assert.IsEmpty(Names(page));
         Assert.HasCount(5, page.Elements().Where(e => e.Name == "th").ToList());
         StringAssert.Contains(page.Elements()[0].Text, "No rows match the filter.");
+    }
+
+    private static List<string> Headings(TestPage page) => page.Elements().Where(e => e.Name == "th").Select(e => e.Text.Trim()).ToList();
+
+    private static Task TickAsync(TestPage page, string label) =>
+        page.SendAsync(page.Elements().SkipWhile(e => e.Name != "label" || e.Text.Trim() != label).First(e => e.Name == "input"), "onchange", new ChangeEventArgs { Value = true });
+
+    [TestMethod]
+    public async Task Columns_AreHiddenAndShown()
+    {
+        var page = await OpenAsync();
+        await page.ClickAsync("Columns");
+        await TickAsync(page, "Size");
+        await TickAsync(page, "Hidden");
+        CollectionAssert.AreEqual(new[] { "Name", "Used", "Date", "Online", "Hidden" }, Headings(page), "One that isn't usually there is at the end");
+
+        await page.ClickAsync("Reset");
+        CollectionAssert.AreEqual(new[] { "Name", "Size", "Used", "Date", "Online" }, Headings(page));
+
+        await OpenMenuAsync(page, "Used");
+        await page.ClickAsync("Hide column");
+        CollectionAssert.AreEqual(new[] { "Name", "Size", "Date", "Online" }, Headings(page));
+
+        // Some grids don't have the Columns button, so this has to be enough to get it back
+        Assert.IsTrue(page.Elements().Any(e => e.Name == "span" && e.Text.StartsWith("Hidden: Used", StringComparison.Ordinal)));
+        await page.SendAsync(page.Elements().Single(e => e.Attributes.GetValueOrDefault("aria-label") as string == "Show the hidden columns"), "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        CollectionAssert.AreEqual(new[] { "Name", "Size", "Used", "Date", "Online" }, Headings(page));
+        Assert.IsFalse(page.Elements().Any(e => e.Text.StartsWith("Hidden:", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task HideEmpty_IsForTheRowsThatAreShown()
+    {
+        var page = await OpenAsync();
+        await OpenMenuAsync(page, "Name");
+        await TickAsync(page, "(blank) 1");
+        await page.ClickAsync("Show only these");
+        await page.ClickAsync("Columns");
+        await page.ClickAsync("Hide empty");
+        CollectionAssert.AreEqual(new[] { "Date" }, Headings(page));
+    }
+
+    [TestMethod]
+    public async Task Export_HasTheRowsAndColumnsThatAreShown()
+    {
+        var browser = new Browser();
+        var page = await OpenAsync(browser);
+        await OpenMenuAsync(page, "Name");
+        await TickAsync(page, "Payroll 1");
+        await page.ClickAsync("Show only these");
+        await page.ClickAsync("Columns");
+        foreach (var column in new[] { "Used", "Date" }) await TickAsync(page, column);
+
+        await page.ClickAsync("Copy or save");
+        await page.ClickAsync("To paste in a spreadsheet");
+        Assert.AreEqual("Name\tSize\tOnline\r\nPayroll\t1,500\tYes\r\n", browser.Content);
+        Assert.IsTrue(page.Elements().Any(e => e.Text == "Copied 1 row."));
+
+        await page.ClickAsync("Copy or save");
+        await page.ClickAsync("CSV file");
+        Assert.AreEqual("Name,Size,Online\r\nPayroll,1500,Yes\r\n", browser.Content);
+        Assert.AreEqual("Result1.csv", browser.FileName);
+    }
+
+    [TestMethod]
+    public void TheLastColumn_CannotBeHidden()
+    {
+        var result = Result();
+        Assert.HasCount(5, result.Shown(GridState.Default.Toggle(result.Result.Columns.Select(c => c.Column.ColumnName))));
+    }
+
+    [TestMethod]
+    public void Excel_HasTheColumnsThatAreShown()
+    {
+        var excel = Result().ForExcel(new ReportResultLayout { Columns = new() { ["Hidden"] = new ReportColumnLayout { Visible = false } } }, null, GridState.Default.Toggle("Size", "Date", "Hidden"));
+        CollectionAssert.AreEqual(new[] { "Name", "Used", "Online", "Hidden" }, excel.Columns.Select(c => c.Header).ToList());
+    }
+
+    [TestMethod]
+    public void TheFilterBox_LooksInTheColumnsThatAreShown()
+    {
+        var result = Result();
+        Assert.AreEqual(0, result.Matching("d", GridState.Default.Toggle("Name")).Count());
+        Assert.AreEqual(1, result.Matching("d", GridState.Default.Toggle("Name", "Hidden")).Count());
     }
 }

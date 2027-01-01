@@ -53,7 +53,7 @@ public partial class RepositorySqlTests
         Assert.AreEqual("Order_Total", Filtered("der_to"));
         Assert.AreEqual("Order_Total", Filtered("SALES"), "The schema, but not the database: that is Sales for both");
         Assert.AreEqual("Order_Get,Order_Total", Filtered("order"));
-        string Filtered(string filter) => string.Join(",", list.Results[0].Matching(filter).Select(r => r["ObjectName"]));
+        string Filtered(string filter) => string.Join(",", list.Results[0].Matching(filter, GridState.Default).Select(r => r["ObjectName"]));
 
         Assert.IsFalse(list.Results[0].Result.Columns.Any(c => c.Header.StartsWith("Baseline") || c.Header.StartsWith("Diff")));
 

@@ -1,0 +1,41 @@
+@implements IDisposable
+@inject PageScript Script
+@* A menu over the page.  The browser closes it when something else is clicked, or with Escape. *@
+
+<div class="menu-body popup" popover="auto" role="dialog" aria-label="@Label" @ref="popup">@ChildContent</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = null!;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The ID of what to show it under.  Otherwise it is at X and Y</summary>
+    [Parameter] public string? Under { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference popup;
+    private DotNetObjectReference<Popup>? self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await Script.OpenPopupAsync(popup, self = DotNetObjectReference.Create(this), Under, X, Y);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException)
+        {
+            // The page has gone
+        }
+    }
+
+    /// <summary>Call this before it is taken off the page, for the browser to put the focus back where it was</summary>
+    public Task CloseAsync() => Script.ClosePopupAsync(popup);
+
+    /// <summary>The browser closed it</summary>
+    [JSInvokable]
+    public Task ClosedAsync() => OnClose.InvokeAsync();
+
+    public void Dispose() => self?.Dispose();
+}

@@ -4,23 +4,29 @@
 @using System.Globalization
 @implements IDisposable
 @inject PageScript Script
+@inject PageErrors Errors
 @* A result as a table: sorted by its headings, filtered by its columns, and a page at a time so a long one doesn't slow the browser. *@
 
 <div class="grid" @ref="grid">
 @if (columns.Count > 0)
 {
-var applied = Result.Applied(Active);
-@if (applied.Count > 0)
+var applied = Result.Applied(Current.Filters);
+var hidden = Result.Result.Columns.Except(columns).ToList();
+@if (applied.Count > 0 || hidden.Count > 0)
 {
-    <div class="chips" role="group" aria-label="Column filters">
+    <div class="chips" role="group" aria-label="Filters and hidden columns">
         @foreach (var (column, filter) in applied)
         {
             var words = filter.Describe(column);
-            <span class="chip">@words <button type="button" title="Remove" aria-label="Remove the filter @words" @onclick="() => SetFiltersAsync(Active.Where(f => f != filter).ToList())">×</button></span>
+            <span class="chip">@words <button type="button" title="Remove" aria-label="Remove the filter @words" @onclick="() => SetFiltersAsync(Current.Filters.Where(f => f != filter).ToList())">×</button></span>
         }
         @if (applied.Count > 1)
         {
             <button type="button" @onclick="() => SetFiltersAsync([])">Clear all</button>
+        }
+        @if (hidden.Count > 0)
+        {
+            <span class="chip" title="@string.Join(", ", hidden.Select(c => c.Header))">@(hidden.Count > 3 ? $"{hidden.Count:N0} columns hidden" : $"Hidden: {string.Join(", ", hidden.Select(c => c.Header))}") <button type="button" title="Show again" aria-label="Show the hidden columns" @onclick="() => SetAsync(Current.Toggle(hidden.Select(c => c.Column.ColumnName)))">×</button></span>
         }
     </div>
 }
@@ -44,7 +50,7 @@ else
                             @if (ColumnFilter.CanFilter(Result, column))
                             {
                                 var isFiltered = applied.Any(f => f.Column == column);
-                                <button type="button" id="@buttonId" class="filter @(isFiltered ? "on" : null)" title="Filter" aria-label="@(isFiltered ? $"Filter {column.Header}, which has a filter" : $"Filter {column.Header}")" aria-haspopup="dialog" @onclick="() => menu = new Menu(column, null, buttonId, 0, 0)">
+                                <button type="button" id="@buttonId" class="filter @(isFiltered ? "on" : null)" title="Filter" aria-label="@(isFiltered ? $"Filter {column.Header}, which has a filter" : $"Filter {column.Header}")" aria-haspopup="dialog" @onclick="() => (menu, said) = (new Menu(column, null, buttonId, 0, 0), null)">
                                     <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 1h10L6 5.500V10L4 8.500v-3z" /></svg>
                                 </button>
                             }
@@ -98,7 +104,7 @@ else
 {
     <p class="empty">No rows match the filter.</p>
 }
-<div class="pages">
+<div class="pages @(pages > 1 ? "many" : null)">
     @if (pages > 1)
     {
         <button type="button" disabled="@(page == 0)" @onclick="() => page = 0">First</button>
@@ -108,12 +114,24 @@ else
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page = pages - 1">Last</button>
     }
     <span>@rows.Count.ToString("N0")@(rows.Count < Result.Rows.Count ? $" of {Result.Rows.Count:N0}" : null) @(Result.Rows.Count == 1 ? "row" : "rows")@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read{(rows.Count < Result.Rows.Count ? ", so a filter doesn't find the rest" : null)}." : null)</span>
+    <button type="button" id="@($"{id}-columns")" class="@(Current.Toggled.Count > 0 ? "changed" : null)" aria-haspopup="dialog" @onclick="() => Open(Tool.Columns)">Columns</button>
+    <button type="button" id="@($"{id}-export")" aria-haspopup="dialog" @onclick="() => Open(Tool.Export)">Copy or save</button>
+    <span role="status">@said</span>
 </div>
 }
 @if (menu is { } open)
 {
-    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" Filters="Active" Under="@open.Under" X="open.X" Y="open.Y"
-                      OnApply="SetFiltersAsync" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
+    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" State="Current" Under="@open.Under" X="open.X" Y="open.Y"
+                      OnApply="SetFiltersAsync" OnAction="action => DoAsync(open, action)" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
+}
+@switch (tool)
+{
+    case Tool.Columns:
+        <ColumnsMenu Result="Result" State="Current" Under="@($"{id}-columns")" OnChange="SetAsync" OnHideEmpty="HideEmptyAsync" OnClose="() => CloseTool(Tool.Columns)" />
+        break;
+    case Tool.Export:
+        <ExportMenu Under="@($"{id}-export")" OnChoose="chosen => ExportAsync(chosen.Format, chosen.IsCopy)" OnClose="() => CloseTool(Tool.Export)" />
+        break;
 }
 }
 </div>
@@ -127,9 +145,12 @@ else
     /// <summary>Only the rows with this text in one of the columns shown</summary>
     [Parameter] public string? Filter { get; set; }
 
-    /// <summary>The filters of its columns, where something else keeps them.  Otherwise the grid does, for as long as it is there</summary>
-    [Parameter] public IReadOnlyList<ColumnFilter>? Filters { get; set; }
-    [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> FiltersChanged { get; set; }
+    /// <summary>Its filters and columns, where something else keeps them.  Otherwise the grid does, for as long as it is there</summary>
+    [Parameter] public GridState? State { get; set; }
+    [Parameter] public EventCallback<GridState> StateChanged { get; set; }
+
+    /// <summary>What to call a file of it</summary>
+    [Parameter] public string? Name { get; set; }
 
     [Parameter] public string EmptyText { get; set; } = "Nothing to show.";
 
@@ -158,15 +179,21 @@ else
         public double Y => y;
     }
 
-    private readonly string id = "filter-" + Guid.NewGuid().ToString("N");
+    private enum Tool { None, Columns, Export }
+
+    private readonly string id = "grid-" + Guid.NewGuid().ToString("N");
     private ElementReference grid;
     private DotNetObjectReference<ReportGrid>? self;
-    private IReadOnlyList<ColumnFilter> own = [];
+    private GridState own = GridState.Default;
     private Menu? menu;
+    private Tool tool;
+
+    /// <summary>What came of copying or saving</summary>
+    private string? said;
     private int loads;
     private RunResult? shown;
     private string? shownFilter;
-    private IReadOnlyList<ColumnFilter>? shownFilters;
+    private GridState? shownState;
     private ReportRequest? shownRequest;
     private IReadOnlyList<ReportColumn> columns = [];
     private List<DataRow> rows = [];
@@ -176,7 +203,7 @@ else
 
     private int pages => (rows.Count + PageSize - 1) / PageSize;
 
-    private IReadOnlyList<ColumnFilter> Active => FiltersChanged.HasDelegate ? Filters ?? [] : own;
+    private GridState Current => StateChanged.HasDelegate ? State ?? GridState.Default : own;
 
     /// <summary>Which rows are shown, so that a click on ones that have since been replaced isn't taken as one on these</summary>
     private string View => $"{loads}.{page}";
@@ -209,46 +236,112 @@ else
         if (menu == closed) menu = null;
     }
 
-    private async Task SetFiltersAsync(IReadOnlyList<ColumnFilter> filters)
+    private void Open(Tool opened) => (menu, tool, said) = (null, opened, null);
+
+    private void CloseTool(Tool closed)
+    {
+        if (tool == closed) tool = Tool.None;
+    }
+
+    private Task SetFiltersAsync(IReadOnlyList<ColumnFilter> filters)
     {
         menu = null;
-        if (FiltersChanged.HasDelegate)
+        return SetAsync(Current with { Filters = filters });
+    }
+
+    private async Task SetAsync(GridState state)
+    {
+        said = null;
+        if (StateChanged.HasDelegate)
         {
-            await FiltersChanged.InvokeAsync(filters);
+            await StateChanged.InvokeAsync(state);
             return;
         }
-        own = filters;
-        Load();
+        var shownPage = ReferenceEquals(own.Filters, state.Filters) ? page : 0;
+        own = state;
+        Load(shownPage);
+    }
+
+    private Task HideEmptyAsync() =>
+        rows.Count == 0 ? Task.CompletedTask : SetAsync(Current.Toggle(columns.Where(c => rows.All(r => string.IsNullOrWhiteSpace(Result.Text(c, r)))).Select(c => c.Column.ColumnName)));
+
+    /// <summary>Something was chosen in the menu of a column or cell</summary>
+    private Task DoAsync(Menu from, ColumnFilterMenu.ColumnAction action)
+    {
+        menu = null;
+        return action switch
+        {
+            ColumnFilterMenu.ColumnAction.Hide => columns.Count > 1 ? SetAsync(Current.Toggle(from.Column.Column.ColumnName)) : Task.CompletedTask,
+            ColumnFilterMenu.ColumnAction.CopyCell => CopyAsync(() => Result.Text(from.Column, from.Row!), "the cell"),
+            ColumnFilterMenu.ColumnAction.CopyRow => CopyAsync(() => GridExport.Row(Result.Exported(Current), from.Row!), "the row"),
+            _ => CopyAsync(() => GridExport.Column(from.Column, rows), $"{rows.Count:N0} {(rows.Count == 1 ? "value" : "values")}")
+        };
+    }
+
+    private async Task ExportAsync(GridFormat format, bool isCopy)
+    {
+        tool = Tool.None;
+        var (exported, from) = (Result.Exported(Current), rows);
+        string Text() => GridExport.Create(format, exported, from);
+        if (isCopy)
+        {
+            await CopyAsync(Text, $"{from.Count:N0} {(from.Count == 1 ? "row" : "rows")}");
+            return;
+        }
+        await TryAsync(async () =>
+        {
+            var extension = format switch { GridFormat.Csv => ".csv", GridFormat.Json => ".json", _ => ".md" };
+            // Excel needs the mark at the start to know that a CSV is UTF-8
+            var encoding = new System.Text.UTF8Encoding(format == GridFormat.Csv);
+            var bytes = await Task.Run(() => (byte[])[.. encoding.GetPreamble(), .. encoding.GetBytes(Text())]);
+            await Script.DownloadAsync((!string.IsNullOrEmpty(Name) ? Name : !string.IsNullOrEmpty(Result.Result.Name) ? Result.Result.Name : "Table") + extension, bytes);
+            said = null;
+        });
+    }
+
+    private Task CopyAsync(Func<string> text, string what) => TryAsync(async () =>
+        said = await Script.CopyAsync(await Task.Run(text)) ? $"Copied {what}." : "The browser didn't allow copying.  Save it as a file instead.");
+
+    private async Task TryAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is not JSDisconnectedException)
+        {
+            said = Errors.Describe(ex);
+        }
     }
 
     public void Dispose() => self?.Dispose();
 
     protected override void OnParametersSet()
     {
-        if (shown == Result && shownFilter == Filter && ReferenceEquals(shownFilters, Filters)) return;
+        if (shown == Result && shownFilter == Filter && ReferenceEquals(shownState, State)) return;
         if (shown != Result)
         {
-            menu = null; // It is of rows that have gone
-            columns = Result.Result.Columns;
+            (menu, said) = (null, null); // It is of rows that have gone
             // The same order after a refresh
-            sort = sort == null ? null : columns.FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
+            sort = sort == null ? null : Result.Result.Columns.Concat(Result.Result.HiddenColumns).FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
         }
-        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter && ReferenceEquals(shownFilters, Filters) ? page : 0;
-        (shown, shownFilter, shownFilters, shownRequest) = (Result, Filter, Filters, Request);
-        Load();
-        page = Math.Clamp(shownPage, 0, Math.Max(0, pages - 1));
+        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter && ReferenceEquals(shownState?.Filters, State?.Filters) ? page : 0;
+        (shown, shownFilter, shownState, shownRequest) = (Result, Filter, State, Request);
+        Load(shownPage);
     }
 
-    private void Load()
+    /// <param name="toPage">As near as there is to it</param>
+    private void Load(int toPage = 0)
     {
         loads++;
-        var matching = Result.Matching(Filter, Active);
+        columns = Result.Shown(Current);
+        var matching = Result.Matching(Filter, Current);
         if (sort is { } by)
         {
             matching = descending ? matching.OrderByDescending(r => r[by.Column], Values.Comparer) : matching.OrderBy(r => r[by.Column], Values.Comparer);
         }
         rows = matching.ToList();
-        page = 0;
+        page = Math.Clamp(toPage, 0, Math.Max(0, pages - 1));
     }
 
     private void Sort(ReportColumn column)

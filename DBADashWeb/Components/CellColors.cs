@@ -28,7 +28,7 @@ internal static class CellColors
         var colors = new HashSet<string>();
         foreach (var result in results)
         {
-            foreach (var column in result.Result.Columns)
+            foreach (var column in result.Result.Columns.Concat(result.Result.HiddenColumns))
             {
                 foreach (var row in result.Rows)
                 {

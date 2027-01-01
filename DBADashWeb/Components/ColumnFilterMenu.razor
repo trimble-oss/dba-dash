@@ -1,11 +1,9 @@
 @using DBADash.Reports
 @using DBADashWeb.Reports
 @using System.Data
-@implements IDisposable
-@inject PageScript Script
 @* What a grid can be filtered by: from a column's heading, or from a cell. *@
 
-<div class="menu-body filter-menu" popover="auto" role="dialog" aria-label="Filter @Column.Header" @ref="popup">
+<Popup @ref="popup" Label="@($"Filter {Column.Header}")" Under="@Under" X="X" Y="Y" OnClose="OnClose">
     <strong>@Column.Header</strong>
     @if (Row != null)
     {
@@ -17,6 +15,12 @@
             <button type="button" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, limit))">Show @ColumnFilter.Text(limit.Operator, ColumnFilter.IsDate(Column)) <b>@ColumnFilter.Short(text)</b></button>
         }
         <button type="button" @onclick="OnMore">More filters…</button>
+        <hr />
+        <div class="popup-buttons">
+            <button type="button" @onclick="() => DoAsync(ColumnAction.CopyCell)">Copy cell</button>
+            <button type="button" @onclick="() => DoAsync(ColumnAction.CopyRow)">Copy row</button>
+            <button type="button" @onclick="() => DoAsync(ColumnAction.Hide)">Hide column</button>
+        </div>
     }
     else
     {
@@ -46,7 +50,7 @@
         {
             <input type="search" placeholder="Find a value" aria-label="Find a value" maxlength="200" @bind="search" @bind:event="oninput" />
         }
-        <div class="filter-values">
+        <div class="popup-values">
             @foreach (var (text, count) in found.Take(MaxListed))
             {
                 <label @key="text"><input type="checkbox" checked="@picked.Contains(text)" @onchange="e => Pick(text, e.Value is true)" /> <span>@ColumnFilter.Short(text)</span> <span class="faint">@count.ToString("N0")</span></label>
@@ -60,7 +64,7 @@
                 <p class="faint">Nothing found.</p>
             }
         </div>
-        <div class="filter-buttons">
+        <div class="popup-buttons">
             <button type="button" disabled="@(picked.Count == 0)" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, ColumnFilter.Only(Name, picked)))">Show only these</button>
             <button type="button" disabled="@(picked.Count == 0)" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, ColumnFilter.Except(Name, picked)))">Hide these</button>
             @if (Filters.Any(f => f.Column == Name))
@@ -68,10 +72,17 @@
                 <button type="button" @onclick="() => ApplyAsync(Filters.Where(f => f.Column != Name).ToList())">Clear</button>
             }
         </div>
+        <hr />
+        <div class="popup-buttons">
+            <button type="button" @onclick="() => DoAsync(ColumnAction.CopyColumn)">Copy column</button>
+            <button type="button" @onclick="() => DoAsync(ColumnAction.Hide)">Hide column</button>
+        </div>
     }
-</div>
+</Popup>
 
 @code {
+    public enum ColumnAction { CopyCell, CopyRow, CopyColumn, Hide }
+
     private const int MaxListed = 100;
 
     [Parameter, EditorRequired] public RunResult Result { get; set; } = null!;
@@ -82,7 +93,7 @@
 
     /// <summary>The text that rows have to have in any column</summary>
     [Parameter] public string? Filter { get; set; }
-    [Parameter, EditorRequired] public IReadOnlyList<ColumnFilter> Filters { get; set; } = [];
+    [Parameter, EditorRequired] public GridState State { get; set; } = GridState.Default;
 
     /// <summary>The ID of what to show it under.  Otherwise it is at X and Y</summary>
     [Parameter] public string? Under { get; set; }
@@ -90,12 +101,13 @@
     [Parameter] public double Y { get; set; }
 
     [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> OnApply { get; set; }
+    /// <summary>Something besides filtering was chosen</summary>
+    [Parameter] public EventCallback<ColumnAction> OnAction { get; set; }
     [Parameter] public EventCallback OnMore { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
     private readonly HashSet<string> picked = new(StringComparer.Ordinal);
-    private ElementReference popup;
-    private DotNetObjectReference<ColumnFilterMenu>? self;
+    private Popup popup = null!;
     private IReadOnlyList<FilterOperator> operators = [];
     private List<(string Text, int Count)> values = [];
     private FilterOperator op;
@@ -103,6 +115,7 @@
     private string? search;
     private string? problem;
 
+    private IReadOnlyList<ColumnFilter> Filters => State.Filters;
     private string Name => Column.Column.ColumnName;
     private List<(string Text, int Count)> found => string.IsNullOrWhiteSpace(search) ? values : values.Where(v => v.Text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
     private IEnumerable<ColumnFilter> Limits => new[] { FilterOperator.AtLeast, FilterOperator.AtMost }.Select(o => ColumnFilter.FromCell(Column, o, Row![Column.Column])).OfType<ColumnFilter>();
@@ -113,27 +126,10 @@
         operators = ColumnFilter.Operators(Column);
         op = operators.FirstOrDefault();
         // What could be picked instead of what is, as well
-        values = Result.Matching(Filter, Filters.Where(f => f.Column != Name).ToList()).GroupBy(r => Result.Text(Column, r), StringComparer.Ordinal)
+        values = Result.Matching(Filter, State with { Filters = Filters.Where(f => f.Column != Name).ToList() }).GroupBy(r => Result.Text(Column, r), StringComparer.Ordinal)
             .OrderBy(g => g.First()[Column.Column], ReportGrid.Values.Comparer).Select(g => (g.Key, g.Count())).ToList();
         picked.UnionWith(Filters.FirstOrDefault(f => f.Column == Name && f.IsPicked)?.Picked ?? new HashSet<string>());
     }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!firstRender) return;
-        try
-        {
-            await Script.OpenPopupAsync(popup, self = DotNetObjectReference.Create(this), Under, X, Y);
-        }
-        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException)
-        {
-            // The page has gone
-        }
-    }
-
-    /// <summary>The browser closed it: something else was clicked, or Escape</summary>
-    [JSInvokable]
-    public Task ClosedAsync() => OnClose.InvokeAsync();
 
     private void Pick(string text, bool isPicked)
     {
@@ -151,9 +147,13 @@
     private async Task ApplyAsync(IReadOnlyList<ColumnFilter> filters)
     {
         // First, for the browser to put the focus back where it was
-        await Script.ClosePopupAsync(popup);
+        await popup.CloseAsync();
         await OnApply.InvokeAsync(filters);
     }
 
-    public void Dispose() => self?.Dispose();
+    private async Task DoAsync(ColumnAction action)
+    {
+        await popup.CloseAsync();
+        await OnAction.InvokeAsync(action);
+    }
 }
