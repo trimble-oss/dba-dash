@@ -41,6 +41,7 @@ public static class ViewerGrid
             };
         }
         var result = new ReportResult(table, layout, string.Empty, cells, keepButtons: true);
+        result.HiddenColumns.Clear(); // They are for the viewer
         return new RunResult(0, result, [.. table.Rows.Cast<DataRow>()], (links ?? []).Where(l => shown.Any(c => c.Name == l)).ToDictionary(l => l, _ => (LinkColumnInfo)ViewerLink.Instance),
             shown.Where(c => c.ToolTip != null).ToDictionary(c => c.Name, c => c.ToolTip!), new HashSet<string>());
     }

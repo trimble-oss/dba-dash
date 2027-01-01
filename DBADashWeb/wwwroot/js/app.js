@@ -51,7 +51,9 @@ export function openPopup(popup, menu, under, x, y) {
     const size = popup.getBoundingClientRect();
     const within = (at, length, space) => Math.max(4, Math.min(at, space - length - 4)) + 'px';
     popup.style.left = within(button ? button.left : x, size.width, window.innerWidth);
-    popup.style.top = within(button ? button.bottom : y, size.height, window.innerHeight);
+    // Above the button if there is only room there
+    const isAbove = button && button.bottom + size.height > window.innerHeight - 4 && button.top - size.height >= 4;
+    popup.style.top = within(isAbove ? button.top - size.height : button ? button.bottom : y, size.height, window.innerHeight);
     popup.querySelector('input:not([type=checkbox]), button')?.focus();
 }
 
@@ -117,6 +119,15 @@ export function recall(name) {
 export const back = () => { history.back(); };
 
 export const openLink = address => { window.open(address, '_blank', 'noopener,noreferrer'); };
+
+// Browsers allow it for a few seconds after a click
+export async function copy(stream) {
+    const text = new TextDecoder().decode(await stream.arrayBuffer());
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch { return false; }
+}
 
 export async function download(name, stream) {
     const url = URL.createObjectURL(new Blob([await stream.arrayBuffer()]));

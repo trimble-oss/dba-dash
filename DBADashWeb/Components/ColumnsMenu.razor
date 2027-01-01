@@ -1,0 +1,50 @@
+@using DBADash.Reports
+@using DBADashWeb.Reports
+@* Which columns a grid has. *@
+
+<Popup Label="Columns" Under="@Under" OnClose="OnClose">
+    <strong>Columns</strong>
+    @if (Result.Result.Columns.Count + Result.Result.HiddenColumns.Count > 15)
+    {
+        <input type="search" placeholder="Find a column" aria-label="Find a column" maxlength="200" @bind="search" @bind:event="oninput" />
+    }
+    <div class="popup-values">
+        @foreach (var column in Result.Result.Columns.Where(IsFound))
+        {
+            @Box(column)
+        }
+        @if (Result.Result.HiddenColumns.Any(IsFound))
+        {
+            <p class="faint">Not usually shown</p>
+            @foreach (var column in Result.Result.HiddenColumns.Where(IsFound))
+            {
+                @Box(column)
+            }
+        }
+    </div>
+    <div class="popup-buttons">
+        <button type="button" title="Hide the columns with nothing in them, in the rows that are shown" @onclick="OnHideEmpty">Hide empty</button>
+        <button type="button" disabled="@(State.Toggled.Count == 0)" @onclick="() => OnChange.InvokeAsync(State with { Toggled = GridState.Default.Toggled })">Reset</button>
+    </div>
+</Popup>
+
+@code {
+    [Parameter, EditorRequired] public RunResult Result { get; set; } = null!;
+    [Parameter, EditorRequired] public GridState State { get; set; } = null!;
+    [Parameter, EditorRequired] public string Under { get; set; } = null!;
+    [Parameter] public EventCallback<GridState> OnChange { get; set; }
+    [Parameter] public EventCallback OnHideEmpty { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string? search;
+
+    private bool IsFound(ReportColumn column) => string.IsNullOrWhiteSpace(search) || column.Header.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private RenderFragment Box(ReportColumn column)
+    {
+        var shown = Result.Shown(State);
+        var isShown = shown.Contains(column);
+        // There is always one
+        return @<label @key="column"><input type="checkbox" checked="@isShown" disabled="@(isShown && shown.Count == 1)" @onchange="() => OnChange.InvokeAsync(State.Toggle(column.Column.ColumnName))" /> <span>@column.Header</span></label>;
+    }
+}

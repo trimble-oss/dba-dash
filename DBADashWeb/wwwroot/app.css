@@ -96,9 +96,9 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .table .heading { display: flex; } .table .heading .filter { flex: none; width: auto; padding: 5px 7px 5px 3px; opacity: .55; } .table .heading .filter:is(:hover, :focus-visible, .on) { opacity: 1; }
 .heading .filter svg { display: block; width: 10px; height: 10px; fill: currentColor; } .heading .filter.on { color: #fbad26; }
 .grid > .chips { margin-bottom: 4px; }
-.filter-menu { position: fixed; inset: auto; margin: 0; width: 320px; } .filter-menu:not(:popover-open) { display: none; } .filter-menu > * { flex: none; } .filter-menu > button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filter-value { display: flex; align-items: center; gap: 4px; } .filter-value input { flex: 1; min-width: 0; } .filter-menu p { margin: 0; } .filter-menu hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
-.filter-values { max-height: 240px; overflow: auto; } .filter-values label { display: flex; align-items: center; gap: 6px; } .filter-values label span:not(.faint) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .filter-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.popup { position: fixed; inset: auto; margin: 0; width: 320px; } .popup:not(:popover-open) { display: none; } .popup > * { flex: none; } .popup > button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-value { display: flex; align-items: center; gap: 4px; } .filter-value input { flex: 1; min-width: 0; } .popup p { margin: 0; } .popup hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.popup-values { max-height: 240px; overflow: auto; } .popup-values label { display: flex; align-items: center; gap: 6px; } .popup-values label span:not(.faint) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .popup-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 .table th button { width: 100%; padding: 5px 8px; border: 0; border-radius: 0; text-align: left; white-space: nowrap; color: var(--tab-fore); background: none; font-weight: 600; }
 .table th[aria-sort=ascending] .sort::after { content: " ▲"; } .table th[aria-sort=descending] .sort::after { content: " ▼"; }
 .table td { position: relative; padding: 3px 8px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
@@ -158,7 +158,7 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .graph-viewer .tabs { padding: 4px 8px 0; }
 .graph-viewer .report-bar { margin: 0; padding: 6px 8px; }
 .graph-viewer pre { border: 1px solid var(--line); }
-.statements { padding: 4px 8px 0; } .statements .table { max-height: 24vh; } .statements .pages:not(:has(button)) { display: none; }
+.statements { padding: 4px 8px 0; } .statements .table { max-height: 24vh; } .statements .pages:not(.many) { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .table tr.current td:not([class*="b-"]) { color: var(--selected-fore); background: var(--selected-back); } .table tr.current .link { color: inherit; }
 .table.wrap td { white-space: pre-wrap; vertical-align: top; max-width: 640px; }

@@ -46,6 +46,6 @@ public class ReportResultTests
         CollectionAssert.AreEqual(new[] { "Sales", "Payroll" }, Names(null));
         Assert.IsEmpty(Names("nothing like this"));
 
-        List<string> Names(string? filter) => result.ForExcel(layout, filter).Table.Rows.Cast<DataRow>().Select(r => (string)r["Name"]).ToList();
+        List<string> Names(string? filter) => result.ForExcel(layout, filter, GridState.Default).Table.Rows.Cast<DataRow>().Select(r => (string)r["Name"]).ToList();
     }
 }

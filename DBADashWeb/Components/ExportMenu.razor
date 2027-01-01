@@ -1,0 +1,27 @@
+@using DBADashWeb.Reports
+@* Copying a grid, or saving it as a file. *@
+
+<Popup @ref="popup" Label="Copy or save" Under="@Under" OnClose="OnClose">
+    <strong>Copy</strong>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Table, true)">To paste in a spreadsheet</button>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Markdown, true)">As Markdown</button>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Json, true)">As JSON</button>
+    <strong>Save</strong>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Csv, false)">CSV file</button>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Markdown, false)">Markdown file</button>
+    <button type="button" @onclick="() => ChooseAsync(GridFormat.Json, false)">JSON file</button>
+</Popup>
+
+@code {
+    [Parameter, EditorRequired] public string Under { get; set; } = null!;
+    [Parameter] public EventCallback<(GridFormat Format, bool IsCopy)> OnChoose { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Popup popup = null!;
+
+    private async Task ChooseAsync(GridFormat format, bool isCopy)
+    {
+        await popup.CloseAsync();
+        await OnChoose.InvokeAsync((format, isCopy));
+    }
+}

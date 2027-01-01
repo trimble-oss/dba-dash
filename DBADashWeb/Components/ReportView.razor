@@ -204,7 +204,7 @@
                 {
                     <h3>@result.Result.Name</h3>
                 }
-                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@filters.Text" Filters="filters.Of(result.Index)" FiltersChanged="columns => SetFilters(filters.With(result.Index, columns))" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
+                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@grids.Text" State="grids.Of(result.Index)" StateChanged="state => SetGrids(grids.With(result.Index, state))" Name="@(run.Results.Count > 1 ? $"{current.Name} - {result.Result.Name}" : current.Name)" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
             }
         }
         @if (RunningQueriesBehaviour.IsOneSession(run.Request))
@@ -291,7 +291,7 @@
     private string? typedFilter;
 
     /// <summary>With what was typed, once there is a pause in it</summary>
-    private ReportFilters filters = ReportFilters.None;
+    private ReportGrids grids = ReportGrids.Default;
     private int selectedResult = -1;
     private object? viewer;
 
@@ -316,14 +316,14 @@
 
     private static (int Columns, int FirstSpan) ChartLayoutOf(ReportRun run) => ChartSpace.GetLayout(run.Layout, run.Charts.Count, run.Layout.Charts?.Count ?? 0);
 
-    private (ReportRequest Request, object? Viewer, ReportFilters Filters) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer, step.Filters) : (Request, null, ReportFilters.None);
+    private (ReportRequest Request, object? Viewer, ReportGrids Grids) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer, step.Grids) : (Request, null, ReportGrids.Default);
 
     /// <summary>Keeps what is shown now, for when this is gone back to</summary>
-    private void Keep() => History.Replace(name, new ReportStep(current, viewer) { Filters = filters });
+    private void Keep() => History.Replace(name, new ReportStep(current, viewer) { Grids = grids });
 
-    private void SetFilters(ReportFilters value)
+    private void SetGrids(ReportGrids value)
     {
-        filters = value;
+        grids = value;
         Keep();
     }
 
@@ -339,8 +339,8 @@
         if (shownScope == null)
         {
             name = Name ?? Request.Report.ReportName;
-            (current, viewer, filters) = Step();
-            typedFilter = filters.Text;
+            (current, viewer, grids) = Step();
+            typedFilter = grids.Text;
             Describe();
         }
         else
@@ -351,7 +351,7 @@
                 var step = Step();
                 // Where a viewer was opened or closed, the report under it is as it was
                 opened = !ReferenceEquals(step.Request, current);
-                if (opened) Open(step.Request, step.Filters);
+                if (opened) Open(step.Request, step.Grids);
                 (viewer, confirming) = (step.Viewer, null);
                 shownEntry = Entry;
             }
@@ -640,12 +640,12 @@
 
     private Task BackAsync() => Script.BackAsync(History);
 
-    private void Open(ReportRequest request, ReportFilters itsFilters)
+    private void Open(ReportRequest request, ReportGrids itsGrids)
     {
         current = request;
         (viewer, note) = (null, null);
         // The list stays as it is under the chart of something else in it
-        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, typedFilter, filters, selectedResult, showTables) = (null, [], [], ReportExtras.None, itsFilters.Text, itsFilters, -1, false);
+        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, typedFilter, grids, selectedResult, showTables) = (null, [], [], ReportExtras.None, itsGrids.Text, itsGrids, -1, false);
         else Keep();
         Describe();
     }
@@ -711,7 +711,7 @@
                 await ShowAsync(target.Request, true);
                 break;
             case LinkTarget.Text or LinkTarget.Plan or LinkTarget.Deadlock:
-                OpenStep(new ReportStep(current, opened) { Filters = filters });
+                OpenStep(new ReportStep(current, opened) { Grids = grids });
                 break;
             case LinkTarget.Collect target:
                 await CollectAsync(target);
@@ -736,15 +736,15 @@
         var typing = typedFilter;
         await Task.Delay(200);
         // Once it is closed, what is kept is for whatever was opened instead
-        if (typing == typedFilter && !closed.IsCancellationRequested) SetFilters(filters with { Text = typing });
+        if (typing == typedFilter && !closed.IsCancellationRequested) SetGrids(grids with { Text = typing });
     }
 
     private async Task ExcelAsync()
     {
-        SetFilters(filters with { Text = typedFilter });
+        SetGrids(grids with { Text = typedFilter });
         try
         {
-            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), filters.Text, filters.Of(r.Index))).ToList();
+            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), grids.Text, grids.Of(r.Index))).ToList();
             var bytes = await Task.Run(() => ReportWorkbook.Create(results));
             await Script.DownloadAsync(current.Report.ReportName + ".xlsx", bytes);
         }

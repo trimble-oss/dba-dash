@@ -36,7 +36,7 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
     public async Task WatchCellsAsync(ElementReference element, DotNetObjectReference<ReportGrid> grid) => await (await Module).InvokeVoidAsync("watchCells", element, grid);
 
     /// <summary>Opens a menu over the page, under something or at a place on it.  The menu is told when the browser closes it</summary>
-    public async Task OpenPopupAsync(ElementReference popup, DotNetObjectReference<ColumnFilterMenu> menu, string? under, double x, double y) =>
+    public async Task OpenPopupAsync(ElementReference popup, DotNetObjectReference<Popup> menu, string? under, double x, double y) =>
         await (await Module).InvokeVoidAsync("openPopup", popup, menu, under, x, y);
 
     public async Task ClosePopupAsync(ElementReference popup) => await (await Module).InvokeVoidAsync("closePopup", popup);
@@ -65,6 +65,13 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
     public async Task BackAsync(Reports.PageHistory history)
     {
         if (history.GoBack()) await (await Module).InvokeVoidAsync("back");
+    }
+
+    /// <returns>False if the browser doesn't allow it</returns>
+    public async Task<bool> CopyAsync(string text)
+    {
+        using var stream = new DotNetStreamReference(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
+        return await (await Module).InvokeAsync<bool>("copy", stream);
     }
 
     public async Task DownloadAsync(string fileName, byte[] content)

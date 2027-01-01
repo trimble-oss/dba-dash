@@ -15,6 +15,9 @@ namespace DBADash.Reports
         public DataTable Table { get; }
         public List<ReportColumn> Columns { get; }
 
+        /// <summary>The columns the grid has but doesn't show, for somewhere they can be chosen</summary>
+        public List<ReportColumn> HiddenColumns { get; }
+
         /// <summary>The <see cref="DataTable.ExtendedProperties"/> key set when the procedure returned more rows than were read</summary>
         public const string TruncatedProperty = "DBADash.Truncated";
 
@@ -37,6 +40,7 @@ namespace DBADash.Reports
                 columns.Remove(column);
                 columns.Insert(Math.Min(column.Layout.DisplayIndex, columns.Count), column);
             }
+            HiddenColumns = columns.Where(c => !c.Layout.Visible && c.Column.DataType != typeof(byte[])).ToList();
             Columns = columns.Where(c => c.Layout.Visible && (keepButtons || !IsButton(c))).ToList();
         }
 
@@ -63,7 +67,7 @@ namespace DBADash.Reports
         }
 
         /// <summary>A link to somewhere else in the app with no data of its own - "Files" on every row of the Files column</summary>
-        private static bool IsButton(ReportColumn column) =>
+        public static bool IsButton(ReportColumn column) =>
             column.Layout.IsLink && column.Column.Table!.Rows.Cast<DataRow>().All(r => r[column.Column] is DBNull || Equals(r[column.Column], column.Column.ColumnName));
     }
 
