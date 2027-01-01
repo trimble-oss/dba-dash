@@ -45,6 +45,16 @@ public partial class RepositorySqlTests
         var rows = list.Results[0].Rows;
         Assert.AreEqual("Order_Get,Order_Total", string.Join(",", rows.Select(r => r["ObjectName"])), "The most used first");
         Assert.AreEqual(0, list.Charts.Count);
+
+        // Names only: the type is Stored Procedure
+        Assert.AreEqual("Order_Get", rows[0]["ObjectName"]);
+        Assert.AreEqual("Stored Procedure", rows[0]["TypeDescription"]);
+        Assert.AreEqual(string.Empty, Filtered("proc"));
+        Assert.AreEqual("Order_Total", Filtered("der_to"));
+        Assert.AreEqual("Order_Total", Filtered("SALES"), "The schema, but not the database: that is Sales for both");
+        Assert.AreEqual("Order_Get,Order_Total", Filtered("order"));
+        string Filtered(string filter) => string.Join(",", list.Results[0].Matching(filter).Select(r => r["ObjectName"]));
+
         Assert.IsFalse(list.Results[0].Result.Columns.Any(c => c.Header.StartsWith("Baseline") || c.Header.StartsWith("Diff")));
 
         var clicked = Follow(page, list, "ObjectName", rows[1])!;

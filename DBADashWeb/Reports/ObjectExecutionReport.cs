@@ -38,7 +38,7 @@ public sealed class ObjectExecutionReport : ReportBehaviour
     {
         ReportName = "Object Execution", SchemaName = "dbo", ProcedureName = "ObjectExecutionStatsSummary_Get", QualifiedProcedureName = "dbo.ObjectExecutionStatsSummary_Get",
         Behaviour = new ObjectExecutionReport(),
-        HideParametersButton = true, // The names are for links, and have to be exact.  The filter finds part of one, as the search does in the Windows app
+        HideParametersButton = true, // The names are for links, and have to be exact.  The filter finds part of one
         ChartLayoutColumns = 1,
         Params = new Params
         {
@@ -143,6 +143,9 @@ public sealed class ObjectExecutionReport : ReportBehaviour
     public override IReadOnlySet<string> ChartOptions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Measures, BaselineLine, ChartInstance, ChartObject };
     public override bool Offers(ReportRequest request, ReportScope scope, string parameter) => parameter != BaselineLine || Baseline(request) != BaselinePeriods.None;
     public override string SortBy => "total_duration_sec";
+
+    /// <summary>As the search does in the Windows app.  In the type too, "proc" would find every stored procedure</summary>
+    public override IReadOnlySet<string> FilterColumns { get; } = new HashSet<string> { "SchemaName", "ObjectName" };
 
     private static string Baseline(ReportRequest request) => request.Values.GetValueOrDefault(Compare) as string ?? BaselinePeriods.None;
 

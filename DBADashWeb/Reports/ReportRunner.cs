@@ -23,9 +23,12 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     /// <summary>When it was in UTC, for the dates that are in the hour that is repeated when the clocks go back.  The rest can be worked out.</summary>
     public IReadOnlyDictionary<(DataRow, DataColumn), DateTime> RepeatedTimes { get; init; } = new Dictionary<(DataRow, DataColumn), DateTime>();
 
-    /// <summary>The rows with some text in one of the columns shown, or all of them without any</summary>
+    /// <summary>The columns that the filter looks in, or null for all that are shown</summary>
+    public IReadOnlySet<string>? FilterColumns { get; init; }
+
+    /// <summary>The rows with some text in one of the columns that the filter looks in, or all of them without any</summary>
     public IEnumerable<DataRow> Matching(string? filter) =>
-        string.IsNullOrWhiteSpace(filter) ? Rows : Rows.Where(r => Result.Columns.Any(c => c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+        string.IsNullOrWhiteSpace(filter) ? Rows : Rows.Where(r => Result.Columns.Any(c => FilterColumns?.Contains(c.Column.ColumnName) != false && c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>What is shown with a filter, without the columns that are only links</summary>
     public ReportResult ForExcel(ReportResultLayout? layout, string? filter)
@@ -192,7 +195,7 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
 
         IReadOnlyList<DataRow> rows = request.Filters?.GetValueOrDefault(index) is { Length: > 0 } filter ? table.Select(filter) : [.. table.Rows.Cast<DataRow>()];
         var descriptions = (definition?.Columns ?? []).Where(c => !string.IsNullOrEmpty(c.Value.Description)).ToDictionary(c => c.Key, c => c.Value.Description);
-        return new RunResult(index, result, rows, links, descriptions, actions) { RepeatedTimes = repeatedTimes };
+        return new RunResult(index, result, rows, links, descriptions, actions) { RepeatedTimes = repeatedTimes, FilterColumns = (request.Report as WebReport)?.Behaviour?.FilterColumns };
     }
 
     /// <summary>The UTC dates that are the same as another one in a time zone, as they can't be told apart once they are changed to it</summary>

@@ -29,6 +29,9 @@ public abstract class ReportBehaviour
     /// <summary>The column that the rows are in the order of, largest first.  Null for the procedure's own order</summary>
     public virtual string? SortBy => null;
 
+    /// <summary>The columns that the filter looks in, or null for all that are shown</summary>
+    public virtual IReadOnlySet<string>? FilterColumns => null;
+
     public virtual void AddParameters(List<SqlParameter> parameters, ReportRequest request, ReportScope scope)
     {
     }
