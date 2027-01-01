@@ -1,0 +1,159 @@
+@using DBADash.Reports
+@using DBADashWeb.Reports
+@using System.Data
+@implements IDisposable
+@inject PageScript Script
+@* What a grid can be filtered by: from a column's heading, or from a cell. *@
+
+<div class="menu-body filter-menu" popover="auto" role="dialog" aria-label="Filter @Column.Header" @ref="popup">
+    <strong>@Column.Header</strong>
+    @if (Row != null)
+    {
+        var text = Result.Text(Column, Row);
+        <button type="button" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, ColumnFilter.Only(Name, [text])))">Show only <b>@ColumnFilter.Short(text)</b></button>
+        <button type="button" @onclick="() => ApplyAsync(ColumnFilter.AddExcept(Filters, Name, text))">Hide <b>@ColumnFilter.Short(text)</b></button>
+        @foreach (var limit in Limits)
+        {
+            <button type="button" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, limit))">Show @ColumnFilter.Text(limit.Operator, ColumnFilter.IsDate(Column)) <b>@ColumnFilter.Short(text)</b></button>
+        }
+        <button type="button" @onclick="OnMore">More filters…</button>
+    }
+    else
+    {
+        @if (operators.Count > 0)
+        {
+            <form class="filter-value" data-closes-itself @onsubmit="ApplyTypedAsync">
+                <select aria-label="Comparison" value="@((int)op)" @onchange="e => op = (FilterOperator)int.Parse((string)e.Value!)">
+                    @foreach (var choice in operators)
+                    {
+                        <option value="@((int)choice)">@ColumnFilter.Text(choice, ColumnFilter.IsDate(Column))</option>
+                    }
+                </select>
+                <input aria-label="Value" type="@(Column.IsNumeric ? "number" : ColumnFilter.IsDate(Column) ? "datetime-local" : "text")" step="@(Column.IsNumeric ? "any" : ColumnFilter.IsDate(Column) ? "1" : null)" maxlength="200" @bind="typed" @bind:event="oninput" />
+                @if (ColumnFilter.IsPercent(Column))
+                {
+                    <span>%</span>
+                }
+                <button type="submit" class="primary">Apply</button>
+            </form>
+            @if (problem != null)
+            {
+                <p class="error" role="alert">@problem</p>
+            }
+            <hr />
+        }
+        @if (values.Count > MaxListed)
+        {
+            <input type="search" placeholder="Find a value" aria-label="Find a value" maxlength="200" @bind="search" @bind:event="oninput" />
+        }
+        <div class="filter-values">
+            @foreach (var (text, count) in found.Take(MaxListed))
+            {
+                <label @key="text"><input type="checkbox" checked="@picked.Contains(text)" @onchange="e => Pick(text, e.Value is true)" /> <span>@ColumnFilter.Short(text)</span> <span class="faint">@count.ToString("N0")</span></label>
+            }
+            @if (found.Count > MaxListed)
+            {
+                <p class="faint">@((found.Count - MaxListed).ToString("N0")) more.  Type some of a value to find it.</p>
+            }
+            else if (found.Count == 0)
+            {
+                <p class="faint">Nothing found.</p>
+            }
+        </div>
+        <div class="filter-buttons">
+            <button type="button" disabled="@(picked.Count == 0)" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, ColumnFilter.Only(Name, picked)))">Show only these</button>
+            <button type="button" disabled="@(picked.Count == 0)" @onclick="() => ApplyAsync(ColumnFilter.Add(Filters, ColumnFilter.Except(Name, picked)))">Hide these</button>
+            @if (Filters.Any(f => f.Column == Name))
+            {
+                <button type="button" @onclick="() => ApplyAsync(Filters.Where(f => f.Column != Name).ToList())">Clear</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const int MaxListed = 100;
+
+    [Parameter, EditorRequired] public RunResult Result { get; set; } = null!;
+    [Parameter, EditorRequired] public ReportColumn Column { get; set; } = null!;
+
+    /// <summary>The row of the cell it is for, or null for the column's own</summary>
+    [Parameter] public DataRow? Row { get; set; }
+
+    /// <summary>The text that rows have to have in any column</summary>
+    [Parameter] public string? Filter { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<ColumnFilter> Filters { get; set; } = [];
+
+    /// <summary>The ID of what to show it under.  Otherwise it is at X and Y</summary>
+    [Parameter] public string? Under { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+
+    [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> OnApply { get; set; }
+    [Parameter] public EventCallback OnMore { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly HashSet<string> picked = new(StringComparer.Ordinal);
+    private ElementReference popup;
+    private DotNetObjectReference<ColumnFilterMenu>? self;
+    private IReadOnlyList<FilterOperator> operators = [];
+    private List<(string Text, int Count)> values = [];
+    private FilterOperator op;
+    private string? typed;
+    private string? search;
+    private string? problem;
+
+    private string Name => Column.Column.ColumnName;
+    private List<(string Text, int Count)> found => string.IsNullOrWhiteSpace(search) ? values : values.Where(v => v.Text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+    private IEnumerable<ColumnFilter> Limits => new[] { FilterOperator.AtLeast, FilterOperator.AtMost }.Select(o => ColumnFilter.FromCell(Column, o, Row![Column.Column])).OfType<ColumnFilter>();
+
+    protected override void OnInitialized()
+    {
+        if (Row != null) return;
+        operators = ColumnFilter.Operators(Column);
+        op = operators.FirstOrDefault();
+        // What could be picked instead of what is, as well
+        values = Result.Matching(Filter, Filters.Where(f => f.Column != Name).ToList()).GroupBy(r => Result.Text(Column, r), StringComparer.Ordinal)
+            .OrderBy(g => g.First()[Column.Column], ReportGrid.Values.Comparer).Select(g => (g.Key, g.Count())).ToList();
+        picked.UnionWith(Filters.FirstOrDefault(f => f.Column == Name && f.IsPicked)?.Picked ?? new HashSet<string>());
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await Script.OpenPopupAsync(popup, self = DotNetObjectReference.Create(this), Under, X, Y);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException)
+        {
+            // The page has gone
+        }
+    }
+
+    /// <summary>The browser closed it: something else was clicked, or Escape</summary>
+    [JSInvokable]
+    public Task ClosedAsync() => OnClose.InvokeAsync();
+
+    private void Pick(string text, bool isPicked)
+    {
+        if (isPicked) picked.Add(text);
+        else picked.Remove(text);
+    }
+
+    private Task ApplyTypedAsync()
+    {
+        if (ColumnFilter.Parse(Column, op, typed) is { } filter) return ApplyAsync(ColumnFilter.Add(Filters, filter));
+        problem = Column.IsNumeric ? "Enter a number." : ColumnFilter.IsDate(Column) ? "Enter a date and time." : "Enter some text.";
+        return Task.CompletedTask;
+    }
+
+    private async Task ApplyAsync(IReadOnlyList<ColumnFilter> filters)
+    {
+        // First, for the browser to put the focus back where it was
+        await Script.ClosePopupAsync(popup);
+        await OnApply.InvokeAsync(filters);
+    }
+
+    public void Dispose() => self?.Dispose();
+}

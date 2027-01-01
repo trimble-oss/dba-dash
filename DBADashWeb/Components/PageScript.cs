@@ -32,6 +32,15 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
         if (added.Length > 0) await (await Module).InvokeVoidAsync("addColors", (object)added);
     }
 
+    /// <summary>Tells a grid when a cell is right-clicked.  See watchCells in app.js</summary>
+    public async Task WatchCellsAsync(ElementReference element, DotNetObjectReference<ReportGrid> grid) => await (await Module).InvokeVoidAsync("watchCells", element, grid);
+
+    /// <summary>Opens a menu over the page, under something or at a place on it.  The menu is told when the browser closes it</summary>
+    public async Task OpenPopupAsync(ElementReference popup, DotNetObjectReference<ColumnFilterMenu> menu, string? under, double x, double y) =>
+        await (await Module).InvokeVoidAsync("openPopup", popup, menu, under, x, y);
+
+    public async Task ClosePopupAsync(ElementReference popup) => await (await Module).InvokeVoidAsync("closePopup", popup);
+
     /// <summary>Opens a dialog, so that nothing behind it can be used.  Call close on what it returns when it has been taken off the page</summary>
     public async Task<IJSObjectReference> OpenDialogAsync(ElementReference dialog) => await (await Module).InvokeAsync<IJSObjectReference>("openDialog", dialog);
 

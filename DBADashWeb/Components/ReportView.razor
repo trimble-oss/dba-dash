@@ -204,7 +204,7 @@
                 {
                     <h3>@result.Result.Name</h3>
                 }
-                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@filter" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
+                <ReportGrid @key="result.Index" Result="result" Request="run.Request" BusyText="(column, row) => BusyText(run, result, column, row)" Filter="@filters.Text" Filters="filters.Of(result.Index)" FiltersChanged="columns => SetFilters(filters.With(result.Index, columns))" EmptyText="@EmptyText" IsCurrent="@(Behaviour is { } behaviour ? row => behaviour.IsCurrent(run.Request, row) : null)" OnLink="link => FollowAsync(run, result, link.Column, link.Row)" />
             }
         }
         @if (RunningQueriesBehaviour.IsOneSession(run.Request))
@@ -290,8 +290,8 @@
     private ReportRequest? collectingFrom;
     private string? typedFilter;
 
-    /// <summary>What was typed, once there is a pause in it</summary>
-    private string? filter;
+    /// <summary>With what was typed, once there is a pause in it</summary>
+    private ReportFilters filters = ReportFilters.None;
     private int selectedResult = -1;
     private object? viewer;
 
@@ -316,7 +316,16 @@
 
     private static (int Columns, int FirstSpan) ChartLayoutOf(ReportRun run) => ChartSpace.GetLayout(run.Layout, run.Charts.Count, run.Layout.Charts?.Count ?? 0);
 
-    private (ReportRequest Request, object? Viewer) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer) : (Request, null);
+    private (ReportRequest Request, object? Viewer, ReportFilters Filters) Step() => History.For(name) is { } step ? (step.Request ?? Request, step.Viewer, step.Filters) : (Request, null, ReportFilters.None);
+
+    /// <summary>Keeps what is shown now, for when this is gone back to</summary>
+    private void Keep() => History.Replace(name, new ReportStep(current, viewer) { Filters = filters });
+
+    private void SetFilters(ReportFilters value)
+    {
+        filters = value;
+        Keep();
+    }
 
     protected override void OnInitialized()
     {
@@ -330,7 +339,8 @@
         if (shownScope == null)
         {
             name = Name ?? Request.Report.ReportName;
-            (current, viewer) = Step();
+            (current, viewer, filters) = Step();
+            typedFilter = filters.Text;
             Describe();
         }
         else
@@ -341,7 +351,7 @@
                 var step = Step();
                 // Where a viewer was opened or closed, the report under it is as it was
                 opened = !ReferenceEquals(step.Request, current);
-                if (opened) Open(step.Request);
+                if (opened) Open(step.Request, step.Filters);
                 (viewer, confirming) = (step.Viewer, null);
                 shownEntry = Entry;
             }
@@ -434,7 +444,7 @@
         if (current.IsWaiting)
         {
             current = current with { IsAsked = true };
-            History.Replace(name, new ReportStep(current, viewer));
+            Keep();
         }
         return RenewDates?.Invoke() == true ? Task.CompletedTask : LoadAsync(again: true);
     }
@@ -616,7 +626,7 @@
             return;
         }
         current = request;
-        History.Replace(name, new ReportStep(request, viewer));
+        Keep();
         await LoadAsync();
     }
 
@@ -624,18 +634,19 @@
     {
         if (History.IsMoving) return;
         // What is gone back to is the same request, so it isn't loaded again if it is only under a viewer
-        History.Replace(name, new ReportStep(current, viewer));
+        Keep();
         History.Open(Navigation, name, current.Name, step);
     }
 
     private Task BackAsync() => Script.BackAsync(History);
 
-    private void Open(ReportRequest request)
+    private void Open(ReportRequest request, ReportFilters itsFilters)
     {
         current = request;
         (viewer, note) = (null, null);
         // The list stays as it is under the chart of something else in it
-        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, typedFilter, filter, selectedResult, showTables) = (null, [], [], ReportExtras.None, null, null, -1, false);
+        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, typedFilter, filters, selectedResult, showTables) = (null, [], [], ReportExtras.None, itsFilters.Text, itsFilters, -1, false);
+        else Keep();
         Describe();
     }
 
@@ -700,7 +711,7 @@
                 await ShowAsync(target.Request, true);
                 break;
             case LinkTarget.Text or LinkTarget.Plan or LinkTarget.Deadlock:
-                OpenStep(new ReportStep(current, opened));
+                OpenStep(new ReportStep(current, opened) { Filters = filters });
                 break;
             case LinkTarget.Collect target:
                 await CollectAsync(target);
@@ -724,15 +735,16 @@
     {
         var typing = typedFilter;
         await Task.Delay(200);
-        if (typing == typedFilter) filter = typing;
+        // Once it is closed, what is kept is for whatever was opened instead
+        if (typing == typedFilter && !closed.IsCancellationRequested) SetFilters(filters with { Text = typing });
     }
 
     private async Task ExcelAsync()
     {
-        filter = typedFilter;
+        SetFilters(filters with { Text = typedFilter });
         try
         {
-            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), filter)).ToList();
+            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), filters.Text, filters.Of(r.Index))).ToList();
             var bytes = await Task.Run(() => ReportWorkbook.Create(results));
             await Script.DownloadAsync(current.Report.ReportName + ".xlsx", bytes);
         }

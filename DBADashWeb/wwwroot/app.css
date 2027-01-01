@@ -92,8 +92,15 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .table { overflow: auto; max-height: 70vh; border: 1px solid var(--line); }
 .table table { border-collapse: separate; border-spacing: 0; min-width: 100%; background: var(--grid-back); }
 .table th { position: sticky; top: 0; z-index: 1; padding: 0; text-align: left; background: var(--tab-back); }
+.grid { display: contents; }
+.table .heading { display: flex; } .table .heading .filter { flex: none; width: auto; padding: 5px 7px 5px 3px; opacity: .55; } .table .heading .filter:is(:hover, :focus-visible, .on) { opacity: 1; }
+.heading .filter svg { display: block; width: 10px; height: 10px; fill: currentColor; } .heading .filter.on { color: #fbad26; }
+.grid > .chips { margin-bottom: 4px; }
+.filter-menu { position: fixed; inset: auto; margin: 0; width: 320px; } .filter-menu:not(:popover-open) { display: none; } .filter-menu > * { flex: none; } .filter-menu > button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-value { display: flex; align-items: center; gap: 4px; } .filter-value input { flex: 1; min-width: 0; } .filter-menu p { margin: 0; } .filter-menu hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.filter-values { max-height: 240px; overflow: auto; } .filter-values label { display: flex; align-items: center; gap: 6px; } .filter-values label span:not(.faint) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .filter-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 .table th button { width: 100%; padding: 5px 8px; border: 0; border-radius: 0; text-align: left; white-space: nowrap; color: var(--tab-fore); background: none; font-weight: 600; }
-.table th[aria-sort=ascending] button::after { content: " ▲"; } .table th[aria-sort=descending] button::after { content: " ▼"; }
+.table th[aria-sort=ascending] .sort::after { content: " ▲"; } .table th[aria-sort=descending] .sort::after { content: " ▼"; }
 .table td { position: relative; padding: 3px 8px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
 .table td.number { text-align: right; font-variant-numeric: tabular-nums; }
 .table td.bold { font-weight: 700; }
@@ -144,7 +151,7 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .details h3 { margin: 0; padding: 4px 8px; font-size: inherit; color: var(--tab-fore); background: var(--tab-back); }
 .details dl { display: grid; grid-template-columns: minmax(110px, 2fr) 3fr; margin: 0; } .details dt, .details dd { margin: 0; padding: 3px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .details dd { white-space: pre-wrap; } .details dd.large { color: var(--warning); font-weight: 700; }
 .history .table { max-height: 30vh; } .diff span { display: block; } .diff .added { background: #2e9e4a40; } .diff .removed { background: #d13b4240; } .diff .skipped { opacity: .7; font-style: italic; }
-.completed { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; } .completed > pre { flex: 2 1 420px; min-width: 0; } .completed > .table { flex: 1 1 320px; min-width: 0; } .completed > .pages { display: none; }
+.completed { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; } .completed > pre { flex: 2 1 420px; min-width: 0; } .completed > .grid > .table { flex: 1 1 320px; min-width: 0; } .completed > .grid > .pages { display: none; }
 .graph-viewer { inset: 2vh 1.5vw; }
 .graph-viewer .viewer-bar { gap: 8px; } .graph-viewer .summary { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-viewer > p { margin: 8px 12px; }
