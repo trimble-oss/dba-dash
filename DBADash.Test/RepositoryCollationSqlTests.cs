@@ -50,7 +50,7 @@ namespace DBADash.Test
             }
 
             // The repository database as DBA Dash deploys it - with the DACPAC's collation, whatever the server collation is
-            new DacpacUtility.DacpacService().ProcessDacPac(MasterConnectionString, Database, MessageAuthorizationSqlTests.FindDacpac(), DBValidations.DBVersionStatusEnum.CreateDB);
+            RepositoryTemplate.CreateDatabase(MasterConnectionString, Database);
 
             using var cn = Open();
             using var check = new SqlCommand("SELECT CAST(DATABASEPROPERTYEX(DB_NAME(),'Collation') AS NVARCHAR(128))", cn);

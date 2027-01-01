@@ -43,7 +43,7 @@ namespace DBADash.Test
                 Assert.Inconclusive($"LocalDB isn't available: {ex.Message}");
                 return;
             }
-            new DacpacUtility.DacpacService().ProcessDacPac(ConnectionStringFor("master"), Repository, MessageAuthorizationSqlTests.FindDacpac(), DBValidations.DBVersionStatusEnum.CreateDB);
+            RepositoryTemplate.CreateDatabase(ConnectionStringFor("master"), Repository);
 
             await AddCertificateAsync("Expired", -1);
             await AddCertificateAsync("Critical", 6);

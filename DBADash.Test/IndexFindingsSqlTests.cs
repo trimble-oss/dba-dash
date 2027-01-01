@@ -75,7 +75,7 @@ CREATE INDEX IX_Narrow_e ON dbo.Narrow(e);";
                 Assert.Inconclusive($"LocalDB isn't available: {ex.Message}");
                 return;
             }
-            new DacpacUtility.DacpacService().ProcessDacPac(ConnectionStringFor("master"), Repository, MessageAuthorizationSqlTests.FindDacpac(), DBValidations.DBVersionStatusEnum.CreateDB);
+            RepositoryTemplate.CreateDatabase(ConnectionStringFor("master"), Repository);
             using (var master = new SqlConnection(ConnectionStringFor("master")))
             {
                 master.Open();

@@ -61,7 +61,7 @@ namespace DBADash.Test
 
             // The repository database as DBA Dash deploys it, so the tests see every permission it grants - not only the
             // ones in the messaging objects.
-            new DacpacUtility.DacpacService().ProcessDacPac(MasterConnectionString, Database, FindDacpac(), DBValidations.DBVersionStatusEnum.CreateDB);
+            RepositoryTemplate.CreateDatabase(MasterConnectionString, Database);
             using var cn = Open();
 
             using (var cmd = new SqlCommand("INSERT INTO dbo.DBADashAgent(AgentHostName,AgentServiceName,AgentVersion,AgentPath) VALUES('Host','Service','1','Path'); SELECT CAST(SCOPE_IDENTITY() AS INT)", cn))
