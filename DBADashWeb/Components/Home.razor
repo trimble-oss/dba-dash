@@ -376,6 +376,7 @@
         if (!Themes.Contains(value)) return;
         theme = value!;
         await Repository.SaveUserAsync(user!.TimeZone, theme);
+        user = user with { Theme = theme };
     }
 
     private async Task SaveZoneAsync()

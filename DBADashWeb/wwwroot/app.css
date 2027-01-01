@@ -150,7 +150,7 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .graph-viewer .tabs { padding: 4px 8px 0; }
 .graph-viewer .report-bar { margin: 0; padding: 6px 8px; }
 .graph-viewer pre { border: 1px solid var(--line); }
-.statements { padding: 4px 8px 0; } .statements .table { max-height: 24vh; } .statements .pages { display: none; }
+.statements { padding: 4px 8px 0; } .statements .table { max-height: 24vh; } .statements .pages:not(:has(button)) { display: none; }
 .table tr.current td:not([class*="b-"]) { color: var(--selected-fore); background: var(--selected-back); } .table tr.current .link { color: inherit; }
 .table.wrap td { white-space: pre-wrap; vertical-align: top; max-width: 640px; }
 .graph-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; } .graph-tab[hidden] { display: none; }

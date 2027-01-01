@@ -21,10 +21,14 @@ public static class Hosting
         if (string.IsNullOrWhiteSpace(configuration["AllowedHosts"])) added["AllowedHosts"] = string.Join(';', AllowedHosts(address));
         configuration.AddInMemoryCollection(added);
 
-        if (!NeedsCertificate(configuration)) return;
+        var endpoints = WithoutCertificate(configuration);
+        if (endpoints.Count == 0) return;
         var certificate = new WebCertificate(address.AbsoluteUri, configuration["Certificate"], CertificateFolder(configuration["CertificateFolder"]), TimeProvider.System);
         builder.Services.AddSingleton(certificate);
-        builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(https => https.ServerCertificateSelector = (_, _) => certificate.Current));
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            foreach (var name in endpoints) k.ConfigurationLoader!.Endpoint(name, e => e.HttpsOptions.ServerCertificateSelector = (_, _) => certificate.Current);
+        });
     }
 
     /// <summary>Says in the log what is used, and what is likely to be a mistake</summary>
@@ -73,14 +77,14 @@ public static class Hosting
     internal static IEnumerable<string> AllowedHosts(Uri address) =>
         address.IsLoopback ? [address.Host] : HttpsCertificate.GetHostNames(address.AbsoluteUri).Distinct(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Kestrel is left to it where the settings have a certificate for it, as the app's own would be used instead</summary>
-    private static bool NeedsCertificate(IConfiguration configuration) =>
-        !configuration.GetSection("Kestrel:Certificates:Default").GetChildren().Any()
-        && HttpsEndpoints(configuration) is { Count: > 0 } endpoints
-        && !endpoints.Any(e => e.GetSection("Certificate").GetChildren().Any() || e.GetSection("Sni").GetChildren().Any());
-
-    private static List<IConfigurationSection> HttpsEndpoints(IConfiguration configuration) =>
-        configuration.GetSection(Endpoints).GetChildren().Where(e => e["Url"]?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true).ToList();
+    /// <summary>
+    /// The HTTPS endpoints that need the app's certificate.  Kestrel is left to it where the settings have one, for the endpoint or for all of
+    /// them, as the app's would be used instead.
+    /// </summary>
+    private static List<string> WithoutCertificate(IConfiguration configuration) =>
+        configuration.GetSection("Kestrel:Certificates:Default").GetChildren().Any() ? [] : configuration.GetSection(Endpoints).GetChildren()
+            .Where(e => e["Url"]?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true && !e.GetSection("Certificate").GetChildren().Any() && !e.GetSection("Sni").GetChildren().Any())
+            .Select(e => e.Key).ToList();
 
     private static bool HasHttpEndpoint(IConfiguration configuration) =>
         configuration.GetSection(Endpoints).GetChildren().Any(e => e["Url"]?.StartsWith("http://", StringComparison.OrdinalIgnoreCase) == true);

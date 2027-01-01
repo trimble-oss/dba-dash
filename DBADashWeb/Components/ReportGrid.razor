@@ -131,7 +131,7 @@
 
     private void Load()
     {
-        var matching = string.IsNullOrWhiteSpace(Filter) ? Result.Rows : Result.Rows.Where(r => columns.Any(c => c.GetText(r).Contains(Filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+        var matching = Result.Matching(Filter);
         if (sort is { } by)
         {
             matching = descending ? matching.OrderByDescending(r => r[by.Column], Values.Comparer) : matching.OrderBy(r => r[by.Column], Values.Comparer);

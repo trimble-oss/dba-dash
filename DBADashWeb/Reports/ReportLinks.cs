@@ -241,8 +241,9 @@ public static partial class ReportLinks
     /// <summary>A date as it came from the procedure, before it was changed to the person's time zone</summary>
     internal static DateTime ToUtc(DateTime date, string column, DataRow row, ReportRun run)
     {
-        var index = run.Results.FirstOrDefault(r => r.Result.Table == row.Table)?.Index ?? 0;
-        if (run.Layout.Results.GetValueOrDefault(index)?.Columns.GetValueOrDefault(column)?.ConvertToLocalTimeZone == false) return date;
+        var result = run.Results.FirstOrDefault(r => r.Result.Table == row.Table);
+        if (run.Layout.Results.GetValueOrDefault(result?.Index ?? 0)?.Columns.GetValueOrDefault(column)?.ConvertToLocalTimeZone == false) return date;
+        if (result != null && row.Table.Columns[column] is { } from && Equals(row[from], date) && result.RepeatedTimes.TryGetValue((row, from), out var utc)) return DateTime.SpecifyKind(utc, DateTimeKind.Utc);
         date = DateTime.SpecifyKind(date, DateTimeKind.Unspecified);
         return TimeZoneInfo.ConvertTimeToUtc(run.Scope.Zone.IsInvalidTime(date) ? date.AddHours(1) : date, run.Scope.Zone);
     }

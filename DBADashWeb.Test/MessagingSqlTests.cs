@@ -239,6 +239,57 @@ public partial class RepositorySqlTests
         static int Conversations() => (int)Query("SELECT COUNT(*) FROM sys.conversation_endpoints WHERE is_initiator = 1").Rows[0][0];
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public TimeSpan Ahead { get; set; }
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Ahead;
+    }
+
+    [TestMethod]
+    public async Task ClosedPages_OnlyUseAFewConnections()
+    {
+        // One that is stopped, so messages wait for it
+        Execute("""
+            INSERT INTO dbo.DBADashAgent(AgentHostName,AgentServiceName,AgentVersion,AgentPath,AgentIdentifier,MessagingEnabled) VALUES('NotRunning','NotRunning','1.0','','NotRunning',1);
+            DECLARE @ID INT = SCOPE_IDENTITY();
+            EXEC Messaging.Setup @DBADashAgentID = @ID;
+            """);
+        var stopped = (int)Query("SELECT DBADashAgentID FROM dbo.DBADashAgent WHERE AgentIdentifier = 'NotRunning'").Rows[0][0];
+        var clock = new Clock();
+        MessengerFor(true, null); // For the connections
+        var messages = new ServiceMessages(messagingConnections, clock, NullLogger<ServiceMessages>.Instance);
+        try
+        {
+            using var closed = new CancellationTokenSource();
+            var asking = Enumerable.Range(0, ServiceMessages.MaxFinishing * 2)
+                .Select(_ => messages.AskAsync(InstanceAction.Read.DatabaseUser, stopped, new QueryStoreForcedPlansMessage { ConnectionID = Monitored }, true, null, closed.Token)).ToList();
+            for (var i = 0; i < 100 && Waiting() < asking.Count; i++) await Task.Delay(100);
+            Assert.AreEqual(asking.Count, Waiting(), asking.FirstOrDefault(a => a.IsFaulted)?.Exception?.InnerException?.Message);
+
+            closed.Cancel();
+            foreach (var ask in asking) await Assert.ThrowsAsync<OperationCanceledException>(() => ask);
+
+            for (var i = 0; i < 100 && Waiting() != ServiceMessages.MaxFinishing; i++) await Task.Delay(100);
+            for (var i = 0; i < 20; i++)
+            {
+                Assert.IsTrue(Waiting() is > 0 and <= ServiceMessages.MaxFinishing, $"{Waiting()} are waiting");
+                await Task.Delay(100);
+            }
+        }
+        finally
+        {
+            clock.Ahead = TimeSpan.FromDays(1);
+            for (var i = 0; i < 100 && Waiting() > 0; i++) await Task.Delay(100);
+            Execute("""
+                DECLARE @SQL NVARCHAR(MAX) = N'';
+                SELECT @SQL += CONCAT('END CONVERSATION ''', conversation_handle, ''' WITH CLEANUP;') FROM sys.conversation_endpoints WHERE is_initiator = 1;
+                EXEC sp_executesql @SQL;
+                """);
+        }
+
+        static int Waiting() => (int)Query("SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.database_id = DB_ID() AND r.wait_type = 'BROKER_RECEIVE_WAITFOR' AND t.text LIKE '%FROM DBADashServiceInitiatorQueue%'").Rows[0][0];
+    }
+
     [TestMethod]
     public async Task Links_AreOnlyForRowsTheyCanBeDoneFor()
     {
