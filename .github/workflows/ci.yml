@@ -58,14 +58,27 @@ jobs:
       - name: Build DB
         run: msbuild dbadashdb -property:Configuration=CLI
 
+      # The tests that need a SQL instance (the SqlServer category) run in "Test against SQL" below
       - name: Test
-        run: dotnet test DBADash.Test/DBADash.Test.csproj --verbosity normal
+        run: dotnet test DBADash.Test/DBADash.Test.csproj --filter "TestCategory!=SqlServer" --verbosity normal
 
       - name: Test Web
-        run: dotnet test DBADashWeb.Test/DBADashWeb.Test.csproj --verbosity normal
+        run: dotnet test DBADashWeb.Test/DBADashWeb.Test.csproj --filter "TestCategory!=SqlServer" --verbosity normal
 
       - name: Test Viewers
         run: dotnet test DBADash.Viewers.GUI.Test/DBADash.Viewers.GUI.Test.csproj --verbosity normal
+
+      # The SQL tests on the runner's LocalDB, which has a case-insensitive collation (the matrix uses a binary one).  The result
+      # doesn't depend on the matrix version, so it runs in one job only.  With the connection string set the tests fail rather than
+      # being skipped if LocalDB isn't available.
+      - name: Test against LocalDB
+        if: matrix.sql-version == 2017
+        run: |
+          dotnet test DBADash.Test/DBADash.Test.csproj --filter "TestCategory=SqlServer" --verbosity normal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test DBADashWeb.Test/DBADashWeb.Test.csproj --filter "TestCategory=SqlServer" --verbosity normal
+        env:
+          DBADASH_TEST_SQL: 'Data Source=(localdb)\MSSQLLocalDB;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60'
 
       - name: Get Version
         id: GetVersion 
