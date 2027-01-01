@@ -75,13 +75,17 @@
         <hr />
         <div class="popup-buttons">
             <button type="button" @onclick="() => DoAsync(ColumnAction.CopyColumn)">Copy column</button>
+            @if (CanGroup)
+            {
+                <button type="button" @onclick="() => DoAsync(ColumnAction.Group)">Group by this</button>
+            }
             <button type="button" @onclick="() => DoAsync(ColumnAction.Hide)">Hide column</button>
         </div>
     }
 </Popup>
 
 @code {
-    public enum ColumnAction { CopyCell, CopyRow, CopyColumn, Hide }
+    public enum ColumnAction { CopyCell, CopyRow, CopyColumn, Hide, Group }
 
     private const int MaxListed = 100;
 
@@ -101,6 +105,8 @@
     [Parameter] public double Y { get; set; }
 
     [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> OnApply { get; set; }
+    [Parameter] public bool CanGroup { get; set; }
+
     /// <summary>Something besides filtering was chosen</summary>
     [Parameter] public EventCallback<ColumnAction> OnAction { get; set; }
     [Parameter] public EventCallback OnMore { get; set; }
@@ -127,7 +133,7 @@
         op = operators.FirstOrDefault();
         // What could be picked instead of what is, as well
         values = Result.Matching(Filter, State with { Filters = Filters.Where(f => f.Column != Name).ToList() }).GroupBy(r => Result.Text(Column, r), StringComparer.Ordinal)
-            .OrderBy(g => g.First()[Column.Column], ReportGrid.Values.Comparer).Select(g => (g.Key, g.Count())).ToList();
+            .OrderBy(g => g.First()[Column.Column], GridValues.Comparer).Select(g => (g.Key, g.Count())).ToList();
         picked.UnionWith(Filters.FirstOrDefault(f => f.Column == Name && f.IsPicked)?.Picked ?? new HashSet<string>());
     }
 

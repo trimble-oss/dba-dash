@@ -2,11 +2,13 @@
 @inject PageScript Script
 @* A menu over the page.  The browser closes it when something else is clicked, or with Escape. *@
 
-<div class="menu-body popup" popover="auto" role="dialog" aria-label="@Label" @ref="popup">@ChildContent</div>
+<div class="menu-body popup @(IsWide ? "wide" : null)" popover="auto" role="dialog" aria-label="@Label" @ref="popup">@ChildContent</div>
 
 @code {
     [Parameter, EditorRequired] public string Label { get; set; } = null!;
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public bool IsWide { get; set; }
 
     /// <summary>The ID of what to show it under.  Otherwise it is at X and Y</summary>
     [Parameter] public string? Under { get; set; }
