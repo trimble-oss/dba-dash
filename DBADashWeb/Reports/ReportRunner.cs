@@ -26,14 +26,23 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     /// <summary>The columns that the filter looks in, or null for all that are shown</summary>
     public IReadOnlySet<string>? FilterColumns { get; init; }
 
-    /// <summary>The rows with some text in one of the columns that the filter looks in, or all of them without any</summary>
-    public IEnumerable<DataRow> Matching(string? filter) =>
-        string.IsNullOrWhiteSpace(filter) ? Rows : Rows.Where(r => Result.Columns.Any(c => FilterColumns?.Contains(c.Column.ColumnName) != false && c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+    /// <summary>The rows with some text in one of the columns that the filter looks in, or all of them without any, that match the filters of the columns</summary>
+    /// <param name="columnFilters">Any for a column that isn't shown is left out, as nobody could see why rows are missing</param>
+    public IEnumerable<DataRow> Matching(string? filter, IReadOnlyList<ColumnFilter>? columnFilters = null)
+    {
+        IEnumerable<DataRow> rows = Rows;
+        foreach (var (column, columnFilter) in Applied(columnFilters)) rows = rows.Where(r => columnFilter.Matches(r[column.Column], Text(column, r)));
+        return string.IsNullOrWhiteSpace(filter) ? rows : rows.Where(r => Result.Columns.Any(c => FilterColumns?.Contains(c.Column.ColumnName) != false && c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>The filters that are for columns that are shown, with the column of each</summary>
+    public IReadOnlyList<(ReportColumn Column, ColumnFilter Filter)> Applied(IReadOnlyList<ColumnFilter>? columnFilters) =>
+        (columnFilters ?? []).Select(f => (Column: Result.Columns.Find(c => c.Column.ColumnName == f.Column)!, Filter: f)).Where(f => f.Column != null).ToList();
 
     /// <summary>What is shown with a filter, without the columns that are only links</summary>
-    public ReportResult ForExcel(ReportResultLayout? layout, string? filter)
+    public ReportResult ForExcel(ReportResultLayout? layout, string? filter, IReadOnlyList<ColumnFilter>? columnFilters = null)
     {
-        var rows = Matching(filter).ToList();
+        var rows = Matching(filter, columnFilters).ToList();
         var table = Result.Table;
         if (rows.Count != table.Rows.Count) table = rows.Count == 0 ? table.Clone() : rows.CopyToDataTable();
         return new ReportResult(table, layout, Result.Name);

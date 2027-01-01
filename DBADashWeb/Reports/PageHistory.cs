@@ -2,12 +2,26 @@ using Microsoft.AspNetCore.Components;
 
 namespace DBADashWeb.Reports;
 
+/// <param name="Text">What rows have to have in any column</param>
+/// <param name="Columns">The filters of the columns of each result, by its index</param>
+public sealed record ReportFilters(string? Text, IReadOnlyDictionary<int, IReadOnlyList<ColumnFilter>> Columns)
+{
+    public static readonly ReportFilters None = new(null, new Dictionary<int, IReadOnlyList<ColumnFilter>>());
+
+    public IReadOnlyList<ColumnFilter> Of(int result) => Columns.GetValueOrDefault(result) ?? [];
+
+    public ReportFilters With(int result, IReadOnlyList<ColumnFilter> filters) => this with { Columns = new Dictionary<int, IReadOnlyList<ColumnFilter>>(Columns) { [result] = filters } };
+}
+
 /// <param name="Request">Null for a timeline with no execution open</param>
 /// <param name="Viewer">What is open over it: a text, plan or deadlock, or a job execution over a timeline</param>
 public sealed record ReportStep(ReportRequest? Request, object? Viewer = null)
 {
     /// <summary>The tab chosen, for something with tabs of its own</summary>
     public string? Tab { get; init; }
+
+    /// <summary>What the rows were filtered by</summary>
+    public ReportFilters Filters { get; init; } = ReportFilters.None;
 }
 
 /// <summary>

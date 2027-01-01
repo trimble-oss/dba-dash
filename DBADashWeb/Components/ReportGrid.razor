@@ -2,30 +2,58 @@
 @using DBADashWeb.Reports
 @using System.Data
 @using System.Globalization
-@* A result as a table: sorted by its headings, and a page at a time so a long one doesn't slow the browser. *@
+@implements IDisposable
+@inject PageScript Script
+@* A result as a table: sorted by its headings, filtered by its columns, and a page at a time so a long one doesn't slow the browser. *@
 
-@if (columns.Count == 0)
+<div class="grid" @ref="grid">
+@if (columns.Count > 0)
 {
-    return;
-}
-@if (rows.Count == 0)
+var applied = Result.Applied(Active);
+@if (applied.Count > 0)
 {
-    <p class="empty">@(Result.Rows.Count == 0 ? EmptyText : "No rows match the filter.")</p>
-    return;
+    <div class="chips" role="group" aria-label="Column filters">
+        @foreach (var (column, filter) in applied)
+        {
+            var words = filter.Describe(column);
+            <span class="chip">@words <button type="button" title="Remove" aria-label="Remove the filter @words" @onclick="() => SetFiltersAsync(Active.Where(f => f != filter).ToList())">×</button></span>
+        }
+        @if (applied.Count > 1)
+        {
+            <button type="button" @onclick="() => SetFiltersAsync([])">Clear all</button>
+        }
+    </div>
 }
+@if (Result.Rows.Count == 0)
+{
+    <p class="empty">@EmptyText</p>
+}
+else
+{
 <div class="table @(Wrap ? "wrap" : null)">
     <table>
         <thead>
             <tr>
-                @foreach (var column in columns)
+                @for (var i = 0; i < columns.Count; i++)
                 {
+                    var column = columns[i];
+                    var buttonId = $"{id}-{i}";
                     <th scope="col" title="@Result.Descriptions.GetValueOrDefault(column.Column.ColumnName)" aria-sort="@(sort != column ? null : descending ? "descending" : "ascending")">
-                        <button type="button" @onclick="() => Sort(column)">@column.Header</button>
+                        <div class="heading">
+                            <button type="button" class="sort" @onclick="() => Sort(column)">@column.Header</button>
+                            @if (ColumnFilter.CanFilter(Result, column))
+                            {
+                                var isFiltered = applied.Any(f => f.Column == column);
+                                <button type="button" id="@buttonId" class="filter @(isFiltered ? "on" : null)" title="Filter" aria-label="@(isFiltered ? $"Filter {column.Header}, which has a filter" : $"Filter {column.Header}")" aria-haspopup="dialog" @onclick="() => menu = new Menu(column, null, buttonId, 0, 0)">
+                                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 1h10L6 5.500V10L4 8.500v-3z" /></svg>
+                                </button>
+                            }
+                        </div>
                     </th>
                 }
             </tr>
         </thead>
-        <tbody>
+        <tbody data-view="@View">
             @foreach (var row in rows.Skip(page * PageSize).Take(PageSize))
             {
                 <tr @key="row" class="@(IsCurrent?.Invoke(row) == true ? "current" : null)" aria-current="@(IsCurrent?.Invoke(row) == true ? "true" : null)">
@@ -66,6 +94,10 @@
         </tbody>
     </table>
 </div>
+@if (rows.Count == 0)
+{
+    <p class="empty">No rows match the filter.</p>
+}
 <div class="pages">
     @if (pages > 1)
     {
@@ -75,7 +107,15 @@
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page++">Next</button>
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page = pages - 1">Last</button>
     }
-    <span>@rows.Count.ToString("N0") @(rows.Count == 1 ? "row" : "rows")@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read." : null)</span>
+    <span>@rows.Count.ToString("N0")@(rows.Count < Result.Rows.Count ? $" of {Result.Rows.Count:N0}" : null) @(Result.Rows.Count == 1 ? "row" : "rows")@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read{(rows.Count < Result.Rows.Count ? ", so a filter doesn't find the rest" : null)}." : null)</span>
+</div>
+}
+@if (menu is { } open)
+{
+    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" Filters="Active" Under="@open.Under" X="open.X" Y="open.Y"
+                      OnApply="SetFiltersAsync" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
+}
+}
 </div>
 
 @code {
@@ -86,6 +126,10 @@
 
     /// <summary>Only the rows with this text in one of the columns shown</summary>
     [Parameter] public string? Filter { get; set; }
+
+    /// <summary>The filters of its columns, where something else keeps them.  Otherwise the grid does, for as long as it is there</summary>
+    [Parameter] public IReadOnlyList<ColumnFilter>? Filters { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<ColumnFilter>> FiltersChanged { get; set; }
 
     [Parameter] public string EmptyText { get; set; } = "Nothing to show.";
 
@@ -103,8 +147,26 @@
     /// <summary>The row that is chosen, where the grid is for choosing one</summary>
     [Parameter] public Func<DataRow, bool>? IsCurrent { get; set; }
 
+    /// <param name="Row">The row of the cell it is for, or null for the column's own</param>
+    /// <param name="Under">The ID of the button it is from, or null if it is at a place on the page</param>
+    private sealed class Menu(ReportColumn column, DataRow? row, string? under, double x, double y)
+    {
+        public ReportColumn Column => column;
+        public DataRow? Row => row;
+        public string? Under => under;
+        public double X => x;
+        public double Y => y;
+    }
+
+    private readonly string id = "filter-" + Guid.NewGuid().ToString("N");
+    private ElementReference grid;
+    private DotNetObjectReference<ReportGrid>? self;
+    private IReadOnlyList<ColumnFilter> own = [];
+    private Menu? menu;
+    private int loads;
     private RunResult? shown;
     private string? shownFilter;
+    private IReadOnlyList<ColumnFilter>? shownFilters;
     private ReportRequest? shownRequest;
     private IReadOnlyList<ReportColumn> columns = [];
     private List<DataRow> rows = [];
@@ -114,24 +176,73 @@
 
     private int pages => (rows.Count + PageSize - 1) / PageSize;
 
+    private IReadOnlyList<ColumnFilter> Active => FiltersChanged.HasDelegate ? Filters ?? [] : own;
+
+    /// <summary>Which rows are shown, so that a click on ones that have since been replaced isn't taken as one on these</summary>
+    private string View => $"{loads}.{page}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await Script.WatchCellsAsync(grid, self = DotNetObjectReference.Create(this));
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // The headings have the same filters
+        }
+    }
+
+    /// <summary>A cell was right-clicked</summary>
+    [JSInvokable]
+    public void OpenCellMenu(string view, int row, int column, double x, double y)
+    {
+        if (view != View || row < 0 || column < 0 || column >= columns.Count || row >= PageSize || page * PageSize + row >= rows.Count || !ColumnFilter.CanFilter(Result, columns[column])) return;
+        menu = new Menu(columns[column], rows[page * PageSize + row], null, x, y);
+        StateHasChanged();
+    }
+
+    private void Close(Menu closed)
+    {
+        // Not another one that was opened since
+        if (menu == closed) menu = null;
+    }
+
+    private async Task SetFiltersAsync(IReadOnlyList<ColumnFilter> filters)
+    {
+        menu = null;
+        if (FiltersChanged.HasDelegate)
+        {
+            await FiltersChanged.InvokeAsync(filters);
+            return;
+        }
+        own = filters;
+        Load();
+    }
+
+    public void Dispose() => self?.Dispose();
+
     protected override void OnParametersSet()
     {
-        if (shown == Result && shownFilter == Filter) return;
+        if (shown == Result && shownFilter == Filter && ReferenceEquals(shownFilters, Filters)) return;
         if (shown != Result)
         {
+            menu = null; // It is of rows that have gone
             columns = Result.Result.Columns;
             // The same order after a refresh
             sort = sort == null ? null : columns.FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
         }
-        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter ? page : 0;
-        (shown, shownFilter, shownRequest) = (Result, Filter, Request);
+        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter && ReferenceEquals(shownFilters, Filters) ? page : 0;
+        (shown, shownFilter, shownFilters, shownRequest) = (Result, Filter, Filters, Request);
         Load();
         page = Math.Clamp(shownPage, 0, Math.Max(0, pages - 1));
     }
 
     private void Load()
     {
-        var matching = Result.Matching(Filter);
+        loads++;
+        var matching = Result.Matching(Filter, Active);
         if (sort is { } by)
         {
             matching = descending ? matching.OrderByDescending(r => r[by.Column], Values.Comparer) : matching.OrderBy(r => r[by.Column], Values.Comparer);
@@ -164,7 +275,7 @@
     private static string Html(System.Drawing.Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
     /// <summary>Compares the values of a column, which can be of different types in a sql_variant</summary>
-    private sealed class Values : IComparer<object>
+    internal sealed class Values : IComparer<object>
     {
         public static readonly Values Comparer = new();
 

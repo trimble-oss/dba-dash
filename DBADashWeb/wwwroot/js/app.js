@@ -42,6 +42,33 @@ export function openDialog(dialog) {
     };
 }
 
+// The browser closes a popover when something else is clicked or with Escape, and puts the focus back where it was
+export function openPopup(popup, menu, under, x, y) {
+    if (!popup?.isConnected) return;
+    popup.addEventListener('toggle', e => { if (e.newState === 'closed') menu.invokeMethodAsync('ClosedAsync').catch(() => { /* It is off the page already */ }); });
+    popup.showPopover();
+    const button = under && document.getElementById(under)?.getBoundingClientRect();
+    const size = popup.getBoundingClientRect();
+    const within = (at, length, space) => Math.max(4, Math.min(at, space - length - 4)) + 'px';
+    popup.style.left = within(button ? button.left : x, size.width, window.innerWidth);
+    popup.style.top = within(button ? button.bottom : y, size.height, window.innerHeight);
+    popup.querySelector('input:not([type=checkbox]), button')?.focus();
+}
+
+export const closePopup = popup => { if (popup?.matches(':popover-open')) popup.hidePopover(); };
+
+// Right-click filters by a cell.  The browser's own menu is still there with Shift, or for text that is selected
+export function watchCells(element, grid) {
+    element.addEventListener('contextmenu', e => {
+        const cell = e.target.closest('tbody[data-view] > tr > td');
+        if (!cell || e.shiftKey || !getSelection().isCollapsed) return;
+        const row = cell.parentElement;
+        if (!cell.closest('table').tHead.rows[0].cells[cell.cellIndex]?.querySelector('.filter')) return;
+        e.preventDefault();
+        grid.invokeMethodAsync('OpenCellMenu', row.parentElement.dataset.view, row.sectionRowIndex, cell.cellIndex, e.clientX, e.clientY).catch(() => { /* It was closed */ });
+    });
+}
+
 // What to call for each report on the page
 const reports = new WeakMap();
 
