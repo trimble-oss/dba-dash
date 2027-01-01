@@ -4,6 +4,11 @@ on:
     push:
     workflow_dispatch:
 
+# A push cancels the run of the previous push to the same branch, but not on main, where each run has a group of its own
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
     name: Build
