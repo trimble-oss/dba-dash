@@ -101,7 +101,7 @@ public sealed class AccessAdmin(UserSession session, IAccessStore store, AccessL
         {
             await CheckAsync();
             if (string.IsNullOrWhiteSpace(name)) throw new AccessChangeException("Enter a user name.");
-            person = new Person(name.Trim(), Person.Set([name.Trim()]), Person.Set(groups.Select(g => g.Trim()).Where(g => g.Length > 0)), now);
+            person = new Person(name.Trim(), Person.Set([name.Trim()], signIn.Value.IsCaseSensitive), Person.Set(groups.Select(g => g.Trim()).Where(g => g.Length > 0), signIn.Value.IsCaseSensitive), now);
             note = "Groups come from your identity provider when someone signs in, so this only has the ones you enter.";
         }
 

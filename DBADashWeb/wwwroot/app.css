@@ -130,8 +130,9 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .viewer { position: fixed; z-index: 20; inset: 8vh 8vw; display: flex; flex-direction: column; background: var(--back); border: 1px solid var(--line); box-shadow: 0 8px 30px #0008; }
 .viewer-bar { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .viewer-bar h3 { margin: 0; }
-.backdrop { position: fixed; z-index: 30; inset: 0; background: #0006; }
-.viewer.confirm { z-index: 31; inset: 15vh auto auto 50%; width: 560px; max-width: calc(100vw - 32px); max-height: 75vh; transform: translateX(-50%); }
+.viewer.confirm::backdrop { background: #0006; }
+.viewer.confirm:not([open]) { display: none; }
+.viewer.confirm { margin: 0; padding: 0; color: inherit; inset: 15vh auto auto 50%; width: 560px; max-width: calc(100vw - 32px); max-height: 75vh; transform: translateX(-50%); }
 .confirm-body { padding: 4px 12px; overflow: auto; overflow-wrap: anywhere; } .confirm-body dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; } .confirm-body dt { opacity: .75; } .confirm-body dd { margin: 0; }
 .confirm-body label { display: flex; align-items: center; gap: 8px; margin: 8px 0; } .confirm-body input, .confirm-body select { flex: 1; min-width: 0; }
 .confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }

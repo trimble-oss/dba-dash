@@ -169,6 +169,32 @@ public partial class RepositorySqlTests
         Assert.AreEqual(3, (await page.RunAsync(target.Request, instance)).Results[0].Rows.Count, "The three sessions at that time");
     }
 
+    /// <summary>For an instance the tab has the snapshots of all of its databases, as does the link from the list of instances</summary>
+    [TestMethod]
+    public async Task SchemaSnapshots_AreOfTheDatabaseOrAllOfThem()
+    {
+        Execute("INSERT INTO dbo.DDLSnapshots(DatabaseID,SnapshotDate,ValidatedDate,Created,Modified,Dropped) SELECT DatabaseID,'20200101','20200102',1,2,3 FROM dbo.Databases");
+        try
+        {
+            var page = await OpenAsync(ByInstance("SQL1", "SQL2"));
+            var instance = page.Node("SQL1");
+            async Task<int> Rows(TreeNode node) => (await page.RunAsync(TabReports.For("Snapshot Summary", node, page.Catalogue).Single(), node)).Results[0].Rows.Count;
+            var databases = (int)Query($"SELECT COUNT(*) FROM dbo.Databases WHERE InstanceID = {ids["SQL1"]}").Rows[0][0];
+            Assert.IsTrue(databases > 0);
+
+            Assert.AreEqual(databases, await Rows(instance));
+            Assert.AreEqual(1, await Rows(All(instance).First(n => n.Kind == NodeKind.Database)));
+
+            var links = await LinksAsync(page, TabReports.For("Snapshot Summary", page.Root, page.Catalogue).Single(), page.Root, "InstanceGroupName");
+            Assert.AreEqual(2, links.Count);
+            foreach (var link in links.Cast<LinkTarget.Report>()) Assert.IsTrue((await page.RunAsync(link.Request, page.Root)).Results[0].Rows.Count > 0);
+        }
+        finally
+        {
+            Execute("DELETE dbo.DDLSnapshots");
+        }
+    }
+
     private static async Task<List<LinkTarget>> LinksAsync(ReportPage page, ReportRequest request, TreeNode node, string column)
     {
         var run = await page.RunAsync(request, node);

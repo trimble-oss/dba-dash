@@ -2,6 +2,7 @@ using DBADash.Reports;
 using DBADashGUI.Charts;
 using DBADashGUI.CustomReports;
 using DBADashWeb.Tree;
+using Microsoft.Data.SqlClient;
 using System.Globalization;
 
 namespace DBADashWeb.Reports;
@@ -297,7 +298,22 @@ public static class TabReports
     private static readonly WebReport AzurePoolHistory = Report("Elastic Pool History", "AzureDBElasticPoolHistory_Get", "@InstanceIDs VARCHAR", Column("Instance"), Column("elastic_pool_name", "Elastic Pool"));
     private static readonly WebReport AzureResourceGovernance = Report("Resource Governance", "AzureDBResourceGovernance_Get", "@InstanceIDs VARCHAR", Column("server_name", "Server"), Column("database_name", "Database"), Column("slo_name", "Service Objective"));
 
-    private static readonly WebReport SchemaSnapshots = Report("Schema Snapshots", "DDLSnapshots_Get", "@InstanceGroupName NVARCHAR,@DatabaseID INT", Column("DB", "Database"), Column("SnapshotDate"), Column("ValidatedDate"), Column("ValidForDays"), Column("DaysSinceValidation"), Column("Created"), Column("Modified"), Column("Dropped"));
+    private static readonly WebReport SchemaSnapshots = WithBehaviour(Report("Schema Snapshots", "DDLSnapshots_Get", "@InstanceGroupName NVARCHAR,@DatabaseID INT", Column("DB", "Database"), Column("SnapshotDate"), Column("ValidatedDate"), Column("ValidForDays"), Column("DaysSinceValidation"), Column("Created"), Column("Modified"), Column("Dropped")), new AllDatabases());
+
+    /// <summary>For a procedure that has -1 for all databases, where most have null</summary>
+    private sealed class AllDatabases : ReportBehaviour
+    {
+        public override void AddParameters(List<SqlParameter> parameters, ReportRequest request, ReportScope scope)
+        {
+            foreach (var database in parameters.Where(p => p.ParameterName == "@DatabaseID" && p.Value is null or DBNull)) database.Value = -1;
+        }
+    }
+
+    private static WebReport WithBehaviour(WebReport report, ReportBehaviour behaviour)
+    {
+        report.Behaviour = behaviour;
+        return report;
+    }
 
     private static readonly WebReport SchemaSnapshotSummary = Report("Schema Snapshots", "DDLSnapshotInstanceSummary_Get", InstancesCsv,
         Column("InstanceGroupName", "Instance", new SystemDrillDownLinkColumnInfo { ReportFactory = () => SchemaSnapshots, ColumnToParameterMap = new Dictionary<string, string> { ["@InstanceGroupName"] = "InstanceGroupName" }, ChildPanelTitle = "Schema Snapshots: {InstanceGroupName}" }));

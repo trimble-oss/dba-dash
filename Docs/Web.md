@@ -226,7 +226,7 @@ Set `Access:AllowChanges` to `false` to turn off the Access page. The profiles t
 
 On the Access page, add a profile and choose:
 
-- **Who it is for.** Windows groups and users are looked up as you add them, and still match if they are renamed. With OpenID Connect, enter a group as its value in the group claims.
+- **Who it is for.** Windows groups and users are looked up as you add them, and still match if they are renamed. With OpenID Connect, enter a group as its value in the group claims. Upper and lower case don't matter, unless `CaseSensitive` is set (see [OpenID Connect](#openid-connect)).
 - **What they can do.** The levels are Read only, Read only with custom reports, and Read only with custom and security reports.
 - **What they can do on the instances.** Nothing, unless you choose something: see [Read from instances and collect now](#read-from-instances-and-collect-now).
 - **Which instances they see.** All instances includes ones added later. Otherwise choose tags, instances or both, and the page says which instances match. In a set of tags, tags with different names must all match and tags with the same name are alternatives, as for alert rules. An Azure SQL server's name covers all of its databases.
@@ -281,6 +281,8 @@ Register `https://<your address>/signin-oidc` as the redirect address. In Entra,
 `GroupClaims` (`groups` and `roles` by default) and `UserNameClaim` (`preferred_username`) can be set if your provider uses other names.
 
 `ExtraScopes` has scopes to ask for as well as `openid` and `profile`, separated by spaces. Some providers, such as Okta, only send groups when asked for the `groups` scope. Others, such as Entra, refuse a sign-in that asks for a scope they don't know, so leave it blank unless yours needs it.
+
+`CaseSensitive` can be `true` if your provider can have two groups or users whose names only differ by case, so that one doesn't get the other's access. The names in access profiles and in `Access:Administrators` then have to match the provider's exactly. It is `false` by default.
 
 The web app keeps who has signed in, and their groups, in memory. When it restarts, people sign in again, usually without being asked for anything. With several web servers, have the load balancer keep each person on the same one.
 

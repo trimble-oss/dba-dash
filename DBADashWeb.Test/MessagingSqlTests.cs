@@ -112,6 +112,35 @@ public partial class RepositorySqlTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => messenger.ReadAsync(ids[Monitored], null, _ => new QueryStoreForcedPlansMessage { ConnectionID = "SQL1" }, default));
     }
 
+    /// <summary>The access is checked again when it is their turn, which can be minutes later</summary>
+    [TestMethod]
+    public async Task AccessTakenAwayWhileWaiting_StopsTheMessage()
+    {
+        var profile = Allow(Everything(), InstanceAction.Collect);
+        (profile.Name, profile.Members) = ("Test", [TestAccess.User("someone")]);
+        var clock = new Clock();
+        var store = new TestAccess(profile);
+        var limits = new WorkLimits();
+        MessengerFor(true, null); // For the connections
+        var turns = new List<IDisposable>();
+        for (var i = 0; i < WorkLimits.MessagesPerPerson; i++) turns.Add(await limits.StartMessageAsync("someone", default));
+        var scopes = new InstanceScopes(messagingConnections, TimeProvider.System, NullLogger<InstanceScopes>.Instance);
+        var session = SessionFor(new Person("someone", Person.Set(["someone"]), Person.Set([]), DateTimeOffset.UtcNow), TestAccess.Resolver(store, clock));
+        var repository = new Repository(session, messagingConnections, scopes, limits, NullLogger<Repository>.Instance);
+        var messenger = new InstanceMessenger(session, repository, scopes, new AvailableActions(store, TimeProvider.System), new ServiceMessages(messagingConnections, TimeProvider.System, NullLogger<ServiceMessages>.Instance), new ChangeLog(messagingConnections, NullLogger<ChangeLog>.Instance), new RecentCollections(TimeProvider.System), limits, NullLogger<InstanceMessenger>.Instance);
+
+        var collecting = messenger.CollectAsync(ids[Monitored], ["TraceFlags"], false, null, default);
+        await Task.Delay(500);
+        Assert.IsFalse(collecting.IsCompleted, "It is waiting for its turn");
+        var now = profile.Copy();
+        now.Actions = [];
+        store.Version = new AccessVersion(2, [now]);
+        clock.Ahead = AccessList.KeepFor;
+        turns.ForEach(t => t.Dispose());
+
+        await Assert.ThrowsAsync<InstanceAccessException>(() => collecting);
+    }
+
     [TestMethod]
     public async Task AzureDatabase_IsAlwaysItself()
     {

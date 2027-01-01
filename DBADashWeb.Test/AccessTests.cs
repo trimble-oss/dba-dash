@@ -124,10 +124,28 @@ public class AccessTests
     [TestMethod]
     [DataRow("https://login.microsoftonline.com/common/v2.0", false)]
     [DataRow("https://login.microsoftonline.com/organizations/v2.0", false)]
+    [DataRow("https://login.microsoftonline.us/Common/v2.0", false)]
     [DataRow("http://login.example.com", false)]
+    [DataRow("https://sso.example.com/realms/common", true)]
     [DataRow("https://login.microsoftonline.com/7b1c4f7e-0000-0000-0000-000000000000/v2.0", true)]
     public void Authority_IsYourOwn(string authority, bool valid) =>
         Assert.AreEqual(valid, new SignInOptionsValidator().Validate(null, new SignInOptions { Mode = "OpenIdConnect", OpenIdConnect = { Authority = authority, ClientId = "id", UserNameClaim = "name" } }).Succeeded);
+
+    /// <summary>Case only matters if it is asked for, and never with Windows</summary>
+    [TestMethod]
+    [DataRow("OpenIdConnect", false, true)]
+    [DataRow("OpenIdConnect", true, false)]
+    [DataRow("Windows", true, true)]
+    public void Names_IgnoreCaseUnlessToldNotTo(string mode, bool caseSensitive, bool matches)
+    {
+        var signIn = new SignInOptions { Mode = mode, OpenIdConnect = { UserNameClaim = "name", GroupClaims = ["groups"], CaseSensitive = caseSensitive } };
+        var groupClaim = mode == "Windows" ? ClaimTypes.Role : "groups";
+        var person = DBADashWeb.Security.Person.From(new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", "Dave@example.com"), new Claim(groupClaim, "DBAs")], "Test", "name", null)), signIn, TimeProvider.System)!;
+
+        Assert.AreEqual(matches, person.Is(TestAccess.Group("dbas")));
+        Assert.AreEqual(matches, person.Is(TestAccess.User("dave@example.com")));
+        Assert.IsTrue(person.Is(TestAccess.Group("DBAs")) && person.Is(TestAccess.User("Dave@example.com")));
+    }
 
     [TestMethod]
     [DataRow("", true)]

@@ -66,9 +66,12 @@
     /// <exception cref="AccessChangeException">There is no such group or user</exception>
     public Task AddEnteredAsync() => string.IsNullOrWhiteSpace(name) ? Task.CompletedTask : AddNameAsync();
 
-    /// <summary>With Windows by name too, as setup has some that haven't been looked up.  With OpenID Connect the name is only a label.</summary>
+    /// <summary>
+    /// With Windows by name too, as setup has some that haven't been looked up.  With OpenID Connect the name is only a label, and case can
+    /// matter.  If it doesn't, having both does no harm.
+    /// </summary>
     private bool IsSame(AccessMember one, AccessMember other) =>
-        string.Equals(one.Id, other.Id, StringComparison.OrdinalIgnoreCase) || IsWindows && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
+        string.Equals(one.Id, other.Id, IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || IsWindows && string.Equals(one.Name, other.Name, StringComparison.OrdinalIgnoreCase);
 
     private Task Remove(AccessMember member)
     {

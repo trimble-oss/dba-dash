@@ -66,6 +66,9 @@ public sealed class AccessResolver(AccessList list, IOptions<AccessOptions> opti
     /// <summary>Added when an OpenID Connect sign-in completes, to time the session from.  Any the provider sent is removed.</summary>
     public const string SignedInClaim = "dbadash:signed_in";
 
+    /// <summary>Says which OpenID Connect sign-in this is, to tell when it has been signed out of.  Any the provider sent is removed.</summary>
+    public const string SessionClaim = "dbadash:session";
+
     private static readonly TimeSpan LookUpAgainAfter = TimeSpan.FromMinutes(1);
     private (List<AccessMember> Members, DateTimeOffset LookUpAgain)? administrators;
 

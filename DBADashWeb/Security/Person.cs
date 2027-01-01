@@ -13,6 +13,9 @@ namespace DBADashWeb.Security;
 /// <param name="SignedInUtc">When their session is timed from</param>
 public sealed record Person(string Name, IReadOnlySet<string> UserIds, IReadOnlySet<string> GroupIds, DateTimeOffset SignedInUtc)
 {
+    /// <summary>Which OpenID Connect sign-in it is</summary>
+    public string? SessionId { get; init; }
+
     public bool Is(AccessMember member) => (member.IsGroup ? GroupIds : UserIds).Contains(member.Id);
 
     public static Person? From(ClaimsPrincipal principal, SignInOptions signIn, TimeProvider time)
@@ -23,9 +26,9 @@ public sealed record Person(string Name, IReadOnlySet<string> UserIds, IReadOnly
         if (OperatingSystem.IsWindows() && signIn.IsWindows && principal.Identity is WindowsIdentity windows) return FromWindows(windows, time.GetUtcNow());
 
         var types = signIn.IsWindows ? [ClaimTypes.Role, ClaimTypes.GroupSid] : signIn.OpenIdConnect.GroupClaimsOrDefault;
-        return new Person(name, Set([name]), Set(principal.Claims.Where(c => types.Contains(c.Type, StringComparer.Ordinal)).Select(c => c.Value)),
+        return new Person(name, Set([name], signIn.IsCaseSensitive), Set(principal.Claims.Where(c => types.Contains(c.Type, StringComparer.Ordinal)).Select(c => c.Value), signIn.IsCaseSensitive),
             // Windows sign-ins are checked with every new connection, so the session starts now
-            signIn.IsWindows ? time.GetUtcNow() : AccessResolver.SignedIn(principal));
+            signIn.IsWindows ? time.GetUtcNow() : AccessResolver.SignedIn(principal)) { SessionId = signIn.IsWindows ? null : principal.FindFirst(AccessResolver.SessionClaim)?.Value };
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -33,5 +36,6 @@ public sealed record Person(string Name, IReadOnlySet<string> UserIds, IReadOnly
         // Groups leaves out ones that are only there to deny access
         new(identity.Name, Set(identity.User is { } sid ? [identity.Name, sid.Value] : [identity.Name]), Set(identity.Groups?.Select(g => g.Value) ?? []), signedInUtc);
 
-    public static IReadOnlySet<string> Set(IEnumerable<string> values) => values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    /// <summary>What access is matched on</summary>
+    public static IReadOnlySet<string> Set(IEnumerable<string> values, bool isCaseSensitive = false) => values.ToHashSet(isCaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
 }

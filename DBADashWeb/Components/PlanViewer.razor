@@ -57,7 +57,7 @@
             }
         </div>
         <div class="graph-tab" hidden="@(tab != PlanTab)">
-            <GraphView @ref="graph" Graph="shown" Dark="Dark" Label="@($"Query plan: {shown.Summary}.  The {PlanView.OperatorsTab} tab has the same operators as a list.")" OnClick="at => ChangeAsync(v => { v.Click(at.X, at.Y); return null; })" OnKey="key => ChangeAsync(v => v.Move(key))" OnError="Fail">
+            <GraphView @ref="graph" Graph="shown" Dark="Dark" Label="@($"Query plan: {shown.Summary}.  The {PlanView.OperatorsTab} tab has the same operators as a list.")" OnClick="at => ChangeAsync(v => { v.Click(at.X, at.Y); return null; })" OnKey="key => ChangeAsync(v => v.Move(key))" OnReplaced="DisposeReplaced" OnError="Fail">
                 <Tools>
                     <label title="How wide the operators are drawn.  @PlanLayoutChoices.OperatorWidths[width].Tip">Operators
                         <input type="range" min="0" max="@(PlanLayoutChoices.OperatorWidths.Length - 1)" value="@width" aria-valuetext="@PlanLayoutChoices.OperatorWidths[width].Short" @oninput="e => ArrangeAsync(int.Parse((string)e.Value!, CultureInfo.InvariantCulture), spacing)" />
@@ -303,8 +303,7 @@
         {
             var next = await Queue.RunAsync(() => NewView(statement), closed.Token);
             await AddColorsAsync([], next);
-            // The one before isn't disposed until it can't be being drawn
-            replaced.Add(view!);
+            replaced.Add(view!); // It could be being drawn
             (view, find) = (next, null);
             if (Tabs(next).All(t => t.Name != tab)) tab = PlanTab;
         }
@@ -321,7 +320,7 @@
     /// <param name="change">Returns a place to scroll to, or null</param>
     private async Task ChangeAsync(Func<PlanView, double[]?> change)
     {
-        if (graph != null && view is { } changing) await graph.UpdateAsync(() => change(changing));
+        if (graph != null && view is { } changing) await graph.UpdateAsync(() => ReferenceEquals(changing, view) ? change(changing) : null);
     }
 
     private Task FindAsync(ChangeEventArgs e)
@@ -382,7 +381,17 @@
         }
     }
 
+    /// <summary>The ones before, until they can't be being drawn</summary>
     private readonly List<PlanView> replaced = [];
+
+    private void DisposeReplaced(IGraph current)
+    {
+        foreach (var old in replaced.Where(v => !ReferenceEquals(v, current)).ToList())
+        {
+            replaced.Remove(old);
+            old.Dispose();
+        }
+    }
 
     public void Dispose()
     {
