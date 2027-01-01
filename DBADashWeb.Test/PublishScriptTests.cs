@@ -110,6 +110,8 @@ public class PublishScriptTests
             try { & .\Scripts\Publish-Web.ps1 {{arguments}} } catch { Write-Host "FAILED $_"; exit 1 }
             """;
         var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = _folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        // When the tests are run from PowerShell 7 this has its modules, which Windows PowerShell can't use
+        start.Environment.Remove("PSModulePath");
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
