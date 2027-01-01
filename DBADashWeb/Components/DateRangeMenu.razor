@@ -9,7 +9,7 @@
                 <button type="button" class="@(Value.Span == span ? "checked" : null)" @onclick="() => PickAsync(DateRangeSelection.Last(span))">@text</button>
             }
         </div>
-        <form class="custom-range" @onsubmit="CustomAsync">
+        <form class="custom-range" data-closes-itself @onsubmit="CustomAsync">
             <label>From <input type="datetime-local" @bind="from" required /></label>
             <label>To <input type="datetime-local" @bind="to" required /></label>
             @if (error != null)

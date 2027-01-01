@@ -14,10 +14,15 @@ internal sealed class TestAccess(params AccessProfile[] profiles) : IAccessStore
     public Exception? Error { get; set; }
     public int Reads { get; private set; }
 
-    public Task<AccessVersion> GetAsync(CancellationToken token)
+    /// <summary>What a read waits for once it has what is there, as when the repository is slow</summary>
+    public Task? Slow { get; set; }
+
+    public async Task<AccessVersion> GetAsync(CancellationToken token)
     {
         Reads++;
-        return Error == null ? Task.FromResult(Version) : Task.FromException<AccessVersion>(Error);
+        var (version, error) = (Version, Error);
+        if (Slow != null) await Slow;
+        return error == null ? version : throw error;
     }
 
     public Task<IReadOnlyList<AccessChange>> GetHistoryAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<AccessChange>>([]);

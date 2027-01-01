@@ -19,6 +19,22 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
         if (!Actions.Contains(name)) return column.GetText(row);
         return row[column.Column] is DBNull ? string.Empty : (Links.GetValueOrDefault(name) as InstanceActionLink)?.LinkText(row) ?? column.Header;
     }
+
+    /// <summary>When it was in UTC, for the dates that are in the hour that is repeated when the clocks go back.  The rest can be worked out.</summary>
+    public IReadOnlyDictionary<(DataRow, DataColumn), DateTime> RepeatedTimes { get; init; } = new Dictionary<(DataRow, DataColumn), DateTime>();
+
+    /// <summary>The rows with some text in one of the columns shown, or all of them without any</summary>
+    public IEnumerable<DataRow> Matching(string? filter) =>
+        string.IsNullOrWhiteSpace(filter) ? Rows : Rows.Where(r => Result.Columns.Any(c => c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>What is shown with a filter, without the columns that are only links</summary>
+    public ReportResult ForExcel(ReportResultLayout? layout, string? filter)
+    {
+        var rows = Matching(filter).ToList();
+        var table = Result.Table;
+        if (rows.Count != table.Rows.Count) table = rows.Count == 0 ? table.Clone() : rows.CopyToDataTable();
+        return new ReportResult(table, layout, Result.Name);
+    }
 }
 
 /// <param name="Note">Something about how it is shown: charts that aren't on the web, or that it isn't for the instances selected</param>
@@ -139,6 +155,7 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
         var links = (definition?.Columns ?? []).Where(c => c.Value.Link != null && (request.Report as WebReport)?.Behaviour?.HasLink(request, c.Key) != false && ReportLinks.CanOpen(c.Value.Link, table, catalogue)).ToDictionary(c => c.Key, c => c.Value.Link);
 
         var actionLinks = links.Where(l => l.Value is InstanceActionLink).ToDictionary(l => l.Key, l => RowsFor((InstanceActionLink)l.Value, table, scope));
+        var repeatedTimes = RepeatedTimes(table, scope.Zone);
         ReportResult.ConvertDates(table, resultLayout, scope.Zone);
         foreach (var (name, _) in actionLinks.Where(l => l.Value.Count == 0)) links.Remove(name);
         (request.Report as WebReport)?.Describe(table, resultLayout, links, scope);
@@ -175,7 +192,22 @@ public sealed class ReportRunner(Repository repository, ReportCatalogue catalogu
 
         IReadOnlyList<DataRow> rows = request.Filters?.GetValueOrDefault(index) is { Length: > 0 } filter ? table.Select(filter) : [.. table.Rows.Cast<DataRow>()];
         var descriptions = (definition?.Columns ?? []).Where(c => !string.IsNullOrEmpty(c.Value.Description)).ToDictionary(c => c.Key, c => c.Value.Description);
-        return new RunResult(index, result, rows, links, descriptions, actions);
+        return new RunResult(index, result, rows, links, descriptions, actions) { RepeatedTimes = repeatedTimes };
+    }
+
+    /// <summary>The UTC dates that are the same as another one in a time zone, as they can't be told apart once they are changed to it</summary>
+    internal static Dictionary<(DataRow, DataColumn), DateTime> RepeatedTimes(DataTable table, TimeZoneInfo zone)
+    {
+        var found = new Dictionary<(DataRow, DataColumn), DateTime>();
+        if (!zone.SupportsDaylightSavingTime) return found;
+        foreach (var column in table.Columns.Cast<DataColumn>().Where(c => c.DataType == typeof(DateTime)))
+        {
+            foreach (DataRow row in table.Rows)
+            {
+                if (row[column] is DateTime utc && zone.IsAmbiguousTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone))) found[(row, column)] = utc;
+            }
+        }
+        return found;
     }
 
     /// <summary>The rows that something can be done on the instance of</summary>

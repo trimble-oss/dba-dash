@@ -20,6 +20,17 @@ public sealed class ServiceMessages(RepositoryConnections connections, TimeProvi
     /// <summary>How long the service has to finish with a message that nobody is waiting for</summary>
     private static readonly TimeSpan FinishWithin = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// How many can be finished with at once, for everyone.  Nobody is waiting for these, so they aren't part of <see cref="WorkLimits"/>, and
+    /// with the service stopped they would otherwise add up until they used all of the connections to the repository.
+    /// </summary>
+    internal const int MaxFinishing = 10;
+
+    /// <summary>How long one of them waits before it lets another have a turn</summary>
+    private static readonly TimeSpan FinishingTurn = TimeSpan.FromSeconds(5);
+
+    private readonly SemaphoreSlim finishing = new(MaxFinishing);
+
     /// <param name="databaseUser">Who to send it as</param>
     /// <param name="cancels">Whether to have the service stop if nobody is waiting any more, or let it finish</param>
     /// <returns>The service's last reply: that it is done, a warning or why it failed</returns>
@@ -107,12 +118,14 @@ public sealed class ServiceMessages(RepositoryConnections connections, TimeProvi
         }
     }
 
-    /// <summary>Asks the service to stop working on a message</summary>
+    /// <summary>Asks the service to stop working on a message.  Nobody needs to know whether it did.</summary>
     private async Task CancelAsync(string databaseUser, int importAgentID, MessageBase message)
     {
         try
         {
-            await AskAsync(databaseUser, importAgentID, new CancellationMessage { CancelMessageId = message.Id, CollectAgent = message.CollectAgent, ImportAgent = message.ImportAgent, Lifetime = 60 }, false, null, CancellationToken.None);
+            var cancel = new CancellationMessage { Id = Guid.NewGuid(), CancelMessageId = message.Id, CollectAgent = message.CollectAgent, ImportAgent = message.ImportAgent, Lifetime = 60 };
+            await SendAsync(databaseUser, importAgentID, cancel, CancellationToken.None);
+            await FinishAsync(databaseUser, cancel.Id, TimeSpan.FromSeconds(cancel.Lifetime) + FinishWithin);
         }
         catch (Exception ex)
         {
@@ -120,7 +133,7 @@ public sealed class ServiceMessages(RepositoryConnections connections, TimeProvi
         }
     }
 
-    /// <summary>Takes what is left of a conversation out of the queue, and ends it</summary>
+    /// <summary>Takes what is left of a conversation out of the queue, and ends it.  They take turns if there are many.</summary>
     private async Task FinishAsync(string databaseUser, Guid id, TimeSpan within)
     {
         try
@@ -128,9 +141,17 @@ public sealed class ServiceMessages(RepositoryConnections connections, TimeProvi
             var until = time.GetUtcNow() + within;
             while (time.GetUtcNow() < until)
             {
-                if (await ReceiveAsync(databaseUser, id, MaxWait, CancellationToken.None) is not { } received || received.Type == MessageProcessing.ReplyMessageType) continue;
-                await EndAsync(databaseUser, received.Handle);
-                return;
+                await finishing.WaitAsync();
+                try
+                {
+                    if (await ReceiveAsync(databaseUser, id, FinishingTurn, CancellationToken.None) is not { } received || received.Type == MessageProcessing.ReplyMessageType) continue;
+                    await EndAsync(databaseUser, received.Handle);
+                    return;
+                }
+                finally
+                {
+                    finishing.Release();
+                }
             }
         }
         catch (Exception ex)

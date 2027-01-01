@@ -8,7 +8,8 @@ export function start() {
     // A menu closes when something else is clicked, or with Escape
     const closeMenus = except => document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(except)) m.open = false; });
     document.addEventListener('click', e => closeMenus(e.target));
-    document.addEventListener('submit', () => closeMenus(null)); // What was chosen in it, or what is wrong with it, is behind it
+    // What was chosen in it, or what is wrong with it, is behind it.  Unless it says what is wrong itself, and closes when nothing is
+    document.addEventListener('submit', e => closeMenus('closesItself' in e.target.dataset ? e.target : null));
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape') closeMenus(null);
         // The arrow keys move through the tree, so they shouldn't scroll it too

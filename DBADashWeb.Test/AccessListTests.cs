@@ -59,6 +59,36 @@ public class AccessListTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AChangeWhileTheProfilesAreRead_IsKept(bool readFails)
+    {
+        var list = new AccessList(store, clock, NullLogger<AccessList>.Instance);
+        await list.GetAsync();
+        clock.Now += AccessList.KeepFor;
+        var slow = new TaskCompletionSource();
+        (store.Slow, store.Error) = (slow.Task, readFails ? new InvalidOperationException() : null);
+        var reading = list.GetAsync();
+
+        list.Use(new AccessVersion(3, []));
+        list.Use(new AccessVersion(2, [Profile("Web", "web")])); // Saved before it, but slower to say so
+        slow.SetResult();
+
+        Assert.AreEqual(3, (await reading).VersionID);
+        Assert.AreEqual(3, (await list.GetAsync()).VersionID);
+    }
+
+    [TestMethod]
+    public async Task ARepositoryRestoredFromABackup_HasTheProfilesOfTheBackup()
+    {
+        var list = new AccessList(store, clock, NullLogger<AccessList>.Instance);
+        list.Use(new AccessVersion(5, []));
+        clock.Now += AccessList.KeepFor;
+
+        Assert.AreEqual(1, (await list.GetAsync()).VersionID);
+    }
+
+    [TestMethod]
     public async Task WhenAccessCannotBeRead_TheLastIsUsed()
     {
         var resolver = TestAccess.Resolver(store, clock);

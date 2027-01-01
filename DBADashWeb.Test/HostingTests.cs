@@ -1,6 +1,8 @@
 using DBADash;
 using DBADashWeb.Security;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace DBADashWeb.Test;
@@ -80,6 +82,33 @@ public class HostingTests
     }
 
     /// <summary>The one that expires last, which is the renewed one, and never one that isn't for HTTPS</summary>
+    [TestMethod]
+    public async Task EndpointsWithoutACertificate_UseTheApps()
+    {
+        using var key = RSA.Create(2048);
+        using var other = new CertificateRequest("CN=other.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "other.pfx"), other.Export(X509ContentType.Pfx));
+        await using var app = TestHost.Build("Server=127.0.0.1,1;Database=None;Connect Timeout=1", 0, new TestAccess(), settings: new Dictionary<string, string?>
+        {
+            ["Kestrel:Endpoints:Own:Url"] = "https://127.0.0.1:0", ["Kestrel:Endpoints:Own:Certificate:Path"] = Path.Combine(folder, "other.pfx"),
+            ["Kestrel:Endpoints:Apps:Url"] = "https://127.0.0.1:0"
+        });
+        await app.StartAsync();
+
+        var used = await Task.WhenAll(app.Urls.Select(CertificateOfAsync));
+
+        CollectionAssert.AreEquivalent(new[] { other.Thumbprint, app.Services.GetRequiredService<WebCertificate>().Current.Thumbprint }, used);
+
+        static async Task<string> CertificateOfAsync(string address)
+        {
+            var thumbprint = string.Empty;
+            using var client = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, certificate, _, _) => { thumbprint = certificate!.Thumbprint; return true; } });
+            using var response = await client.GetAsync(address);
+            return thumbprint;
+        }
+    }
+
     [TestMethod]
     public void AmongStoreCertificates_TheLatestIsUsed()
     {

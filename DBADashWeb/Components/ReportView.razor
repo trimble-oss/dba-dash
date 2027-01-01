@@ -721,7 +721,7 @@
     {
         try
         {
-            var results = ShownResults.Select(r => Excel(r)).ToList();
+            var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), filter)).ToList();
             var bytes = await Task.Run(() => ReportWorkbook.Create(results));
             await Script.DownloadAsync(current.Report.ReportName + ".xlsx", bytes);
         }
@@ -731,13 +731,6 @@
         }
     }
 
-    /// <summary>The result without the columns that are only links</summary>
-    private ReportResult Excel(RunResult result)
-    {
-        var table = result.Result.Table;
-        if (result.Rows.Count != table.Rows.Count) table = result.Rows.Count == 0 ? table.Clone() : result.Rows.CopyToDataTable();
-        return new ReportResult(table, run!.Layout.Results.GetValueOrDefault(result.Index), result.Result.Name);
-    }
 
     #region Parameters
 
