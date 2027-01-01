@@ -41,7 +41,7 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     public IEnumerable<DataRow> Matching(string? filter, GridState state)
     {
         IEnumerable<DataRow> rows = Rows;
-        foreach (var (column, columnFilter) in Applied(state.Filters)) rows = rows.Where(r => columnFilter.Matches(r[column.Column], Text(column, r)));
+        foreach (var (column, columnFilter) in Applied([.. state.Filters, .. state.Within])) rows = rows.Where(r => columnFilter.Matches(r[column.Column], Text(column, r)));
         if (string.IsNullOrWhiteSpace(filter)) return rows;
         var columns = FilterColumns == null ? Shown(state) : Result.Columns.Where(c => FilterColumns.Contains(c.Column.ColumnName)).ToList();
         return rows.Where(r => columns.Any(c => c.GetText(r).Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)));
@@ -54,6 +54,7 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     /// <summary>What is shown, without the columns that are only links</summary>
     public ReportResult ForExcel(ReportResultLayout? layout, string? filter, GridState state)
     {
+        if (state.Within.Count == 0 && GridGroups.Create(this, filter, state) is { } groups) return groups.Result.ForExcel(groups.Layout, null, state.Groups ?? GridState.Default);
         var rows = Matching(filter, state).ToList();
         var table = Result.Table;
         if (rows.Count != table.Rows.Count) table = rows.Count == 0 ? table.Clone() : rows.CopyToDataTable();

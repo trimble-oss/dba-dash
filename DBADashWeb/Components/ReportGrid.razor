@@ -7,14 +7,35 @@
 @inject PageErrors Errors
 @* A result as a table: sorted by its headings, filtered by its columns, and a page at a time so a long one doesn't slow the browser. *@
 
-<div class="grid" @ref="grid">
+<div class="grid" hidden="@IsHidden" @ref="grid">
 @if (columns.Count > 0)
 {
 var applied = Result.Applied(Current.Filters);
 var hidden = Result.Result.Columns.Except(columns).ToList();
-@if (applied.Count > 0 || hidden.Count > 0)
+@if (applied.Count > 0 || hidden.Count > 0 || groups != null)
 {
-    <div class="chips" role="group" aria-label="Filters and hidden columns">
+    <div class="chips" role="group" aria-label="Filters, groups and hidden columns">
+        @if (groups != null)
+        {
+            var by = string.Join(", ", groups.Keys.Select(k => k.Header));
+            @if (IsInGroup)
+            {
+                <button type="button" @onclick="() => SetAsync(Current with { Within = [] })">← Back to groups</button>
+                @foreach (var (column, filter) in Result.Applied(Current.Within))
+                {
+                    <span class="chip inside">@filter.Describe(column)</span>
+                }
+            }
+            else
+            {
+                <span class="chip">Grouped by @by <button type="button" title="Show the rows" aria-label="Stop grouping by @by" @onclick="() => GroupAsync(null)">×</button></span>
+                <button type="button" id="@($"{id}-change")" aria-haspopup="dialog" @onclick="@(() => Open(Tool.Group, "change"))">Change groups</button>
+                @if (Result.Result.IsTruncated)
+                {
+                    <span>Only the first @ReportRunner.MaxRows.ToString("N0") rows were read, so the groups don't have the rest.</span>
+                }
+            }
+        }
         @foreach (var (column, filter) in applied)
         {
             var words = filter.Describe(column);
@@ -24,7 +45,7 @@ var hidden = Result.Result.Columns.Except(columns).ToList();
         {
             <button type="button" @onclick="() => SetFiltersAsync([])">Clear all</button>
         }
-        @if (hidden.Count > 0)
+        @if (hidden.Count > 0 && !IsGroups)
         {
             <span class="chip" title="@string.Join(", ", hidden.Select(c => c.Header))">@(hidden.Count > 3 ? $"{hidden.Count:N0} columns hidden" : $"Hidden: {string.Join(", ", hidden.Select(c => c.Header))}") <button type="button" title="Show again" aria-label="Show the hidden columns" @onclick="() => SetAsync(Current.Toggle(hidden.Select(c => c.Column.ColumnName)))">×</button></span>
         }
@@ -34,7 +55,7 @@ var hidden = Result.Result.Columns.Except(columns).ToList();
 {
     <p class="empty">@EmptyText</p>
 }
-else
+else if (!IsGroups)
 {
 <div class="table @(Wrap ? "wrap" : null)">
     <table>
@@ -113,15 +134,19 @@ else
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page++">Next</button>
         <button type="button" disabled="@(page == pages - 1)" @onclick="() => page = pages - 1">Last</button>
     }
-    <span>@rows.Count.ToString("N0")@(rows.Count < Result.Rows.Count ? $" of {Result.Rows.Count:N0}" : null) @(Result.Rows.Count == 1 ? "row" : "rows")@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read{(rows.Count < Result.Rows.Count ? ", so a filter doesn't find the rest" : null)}." : null)</span>
+    <span>@rows.Count.ToString("N0")@(rows.Count < Result.Rows.Count ? $" of {Result.Rows.Count:N0}" : null) @RowWord(Result.Rows.Count)@(Result.Result.IsTruncated ? $".  There are more: only the first {ReportRunner.MaxRows:N0} were read{(rows.Count < Result.Rows.Count ? ", so a filter doesn't find the rest" : null)}." : null)</span>
     <button type="button" id="@($"{id}-columns")" class="@(Current.Toggled.Count > 0 ? "changed" : null)" aria-haspopup="dialog" @onclick="() => Open(Tool.Columns)">Columns</button>
+    @if (CanGroup)
+    {
+        <button type="button" id="@($"{id}-group")" aria-haspopup="dialog" @onclick="@(() => Open(Tool.Group, "group"))">Group by</button>
+    }
     <button type="button" id="@($"{id}-export")" aria-haspopup="dialog" @onclick="() => Open(Tool.Export)">Copy or save</button>
     <span role="status">@said</span>
 </div>
 }
 @if (menu is { } open)
 {
-    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" State="Current" Under="@open.Under" X="open.X" Y="open.Y"
+    <ColumnFilterMenu @key="open" Result="Result" Column="open.Column" Row="open.Row" Filter="@Filter" State="Current" CanGroup="CanGroup" Under="@open.Under" X="open.X" Y="open.Y"
                       OnApply="SetFiltersAsync" OnAction="action => DoAsync(open, action)" OnMore="() => menu = new Menu(open.Column, null, open.Under, open.X, open.Y)" OnClose="() => Close(open)" />
 }
 @switch (tool)
@@ -129,12 +154,21 @@ else
     case Tool.Columns:
         <ColumnsMenu Result="Result" State="Current" Under="@($"{id}-columns")" OnChange="SetAsync" OnHideEmpty="HideEmptyAsync" OnClose="() => CloseTool(Tool.Columns)" />
         break;
+    case Tool.Group:
+        <GroupMenu Result="Result" State="Current" Under="@($"{id}-{under}")" OnApply="RegroupAsync" OnClose="() => CloseTool(Tool.Group)" />
+        break;
     case Tool.Export:
         <ExportMenu Under="@($"{id}-export")" OnChoose="chosen => ExportAsync(chosen.Format, chosen.IsCopy)" OnClose="() => CloseTool(Tool.Export)" />
         break;
 }
 }
 </div>
+@if (groups is { } grouped)
+{
+    @* Left there while a group is open, so that they are in the same order on the way back *@
+    <ReportGrid Result="grouped.Result" Request="Request" State="Current.Groups ?? GridState.Default" StateChanged="state => SetAsync(Current with { Groups = state })" Name="@($"{FileName} by {string.Join(", ", grouped.Keys.Select(k => k.Header))}")"
+                CanGroup="false" IsHidden="IsHidden || IsInGroup" EmptyText="No rows match the filter." OnLink="link => SetAsync(Current with { Within = grouped.Within(link.Column, link.Row) })" />
+}
 
 @code {
     private const int PageSize = 100;
@@ -151,6 +185,12 @@ else
 
     /// <summary>What to call a file of it</summary>
     [Parameter] public string? Name { get; set; }
+
+    /// <summary>False for a grid of groups</summary>
+    [Parameter] public bool CanGroup { get; set; } = true;
+
+    /// <summary>Keep it, but don't show it</summary>
+    [Parameter] public bool IsHidden { get; set; }
 
     [Parameter] public string EmptyText { get; set; } = "Nothing to show.";
 
@@ -179,7 +219,7 @@ else
         public double Y => y;
     }
 
-    private enum Tool { None, Columns, Export }
+    private enum Tool { None, Columns, Group, Export }
 
     private readonly string id = "grid-" + Guid.NewGuid().ToString("N");
     private ElementReference grid;
@@ -187,6 +227,11 @@ else
     private GridState own = GridState.Default;
     private Menu? menu;
     private Tool tool;
+
+    /// <summary>Which of the buttons for grouping was used</summary>
+    private string? under;
+    private GridGroups? groups;
+    private (RunResult, string?, IReadOnlyList<ColumnFilter>, IReadOnlySet<string>, GridGrouping?)? groupsOf;
 
     /// <summary>What came of copying or saving</summary>
     private string? said;
@@ -204,6 +249,15 @@ else
     private int pages => (rows.Count + PageSize - 1) / PageSize;
 
     private GridState Current => StateChanged.HasDelegate ? State ?? GridState.Default : own;
+
+    private string FileName => !string.IsNullOrEmpty(Name) ? Name : !string.IsNullOrEmpty(Result.Result.Name) ? Result.Result.Name : "Table";
+
+    private string RowWord(int count) => (CanGroup ? "row" : "group") + (count == 1 ? null : "s");
+
+    private bool IsInGroup => groups != null && Current.Within.Count > 0;
+
+    /// <summary>Are the groups shown, rather than the rows?</summary>
+    private bool IsGroups => groups != null && !IsInGroup;
 
     /// <summary>Which rows are shown, so that a click on ones that have since been replaced isn't taken as one on these</summary>
     private string View => $"{loads}.{page}";
@@ -236,7 +290,7 @@ else
         if (menu == closed) menu = null;
     }
 
-    private void Open(Tool opened) => (menu, tool, said) = (null, opened, null);
+    private void Open(Tool opened, string? from = null) => (menu, tool, under, said) = (null, opened, from, null);
 
     private void CloseTool(Tool closed)
     {
@@ -249,6 +303,15 @@ else
         return SetAsync(Current with { Filters = filters });
     }
 
+    private Task GroupAsync(GridGrouping? grouping)
+    {
+        tool = Tool.None;
+        return SetAsync(Current with { Grouping = grouping, Groups = null, Within = [] });
+    }
+
+    /// <summary>Something was ticked in the menu, which stays open.  What was chosen for the groups is kept, and is ignored for a column they no longer have</summary>
+    private Task RegroupAsync(GridGrouping grouping) => SetAsync(Current with { Grouping = grouping, Within = [] });
+
     private async Task SetAsync(GridState state)
     {
         said = null;
@@ -257,7 +320,7 @@ else
             await StateChanged.InvokeAsync(state);
             return;
         }
-        var shownPage = ReferenceEquals(own.Filters, state.Filters) ? page : 0;
+        var shownPage = own.HasSameRows(state) ? page : 0;
         own = state;
         Load(shownPage);
     }
@@ -272,6 +335,7 @@ else
         return action switch
         {
             ColumnFilterMenu.ColumnAction.Hide => columns.Count > 1 ? SetAsync(Current.Toggle(from.Column.Column.ColumnName)) : Task.CompletedTask,
+            ColumnFilterMenu.ColumnAction.Group => GroupAsync(new GridGrouping([from.Column.Column.ColumnName], [])),
             ColumnFilterMenu.ColumnAction.CopyCell => CopyAsync(() => Result.Text(from.Column, from.Row!), "the cell"),
             ColumnFilterMenu.ColumnAction.CopyRow => CopyAsync(() => GridExport.Row(Result.Exported(Current), from.Row!), "the row"),
             _ => CopyAsync(() => GridExport.Column(from.Column, rows), $"{rows.Count:N0} {(rows.Count == 1 ? "value" : "values")}")
@@ -285,7 +349,7 @@ else
         string Text() => GridExport.Create(format, exported, from);
         if (isCopy)
         {
-            await CopyAsync(Text, $"{from.Count:N0} {(from.Count == 1 ? "row" : "rows")}");
+            await CopyAsync(Text, $"{from.Count:N0} {RowWord(from.Count)}");
             return;
         }
         await TryAsync(async () =>
@@ -294,7 +358,7 @@ else
             // Excel needs the mark at the start to know that a CSV is UTF-8
             var encoding = new System.Text.UTF8Encoding(format == GridFormat.Csv);
             var bytes = await Task.Run(() => (byte[])[.. encoding.GetPreamble(), .. encoding.GetBytes(Text())]);
-            await Script.DownloadAsync((!string.IsNullOrEmpty(Name) ? Name : !string.IsNullOrEmpty(Result.Result.Name) ? Result.Result.Name : "Table") + extension, bytes);
+            await Script.DownloadAsync(FileName + extension, bytes);
             said = null;
         });
     }
@@ -325,7 +389,8 @@ else
             // The same order after a refresh
             sort = sort == null ? null : Result.Result.Columns.Concat(Result.Result.HiddenColumns).FirstOrDefault(c => c.Column.ColumnName == sort.Column.ColumnName);
         }
-        var shownPage = Request != null && ReferenceEquals(Request, shownRequest) && shownFilter == Filter && ReferenceEquals(shownState?.Filters, State?.Filters) ? page : 0;
+        var isSame = shown == Result || Request != null && ReferenceEquals(Request, shownRequest);
+        var shownPage = isSame && shownFilter == Filter && (shownState ?? GridState.Default).HasSameRows(State ?? GridState.Default) ? page : 0;
         (shown, shownFilter, shownState, shownRequest) = (Result, Filter, State, Request);
         Load(shownPage);
     }
@@ -335,10 +400,13 @@ else
     {
         loads++;
         columns = Result.Shown(Current);
+        // The filter looks in the columns that are shown
+        var of = (Result, Filter, Current.Filters, Current.Toggled, Current.Grouping);
+        if (groupsOf != of) (groups, groupsOf) = (Result.Rows.Count == 0 ? null : GridGroups.Create(Result, Filter, Current), of);
         var matching = Result.Matching(Filter, Current);
         if (sort is { } by)
         {
-            matching = descending ? matching.OrderByDescending(r => r[by.Column], Values.Comparer) : matching.OrderBy(r => r[by.Column], Values.Comparer);
+            matching = descending ? matching.OrderByDescending(r => r[by.Column], GridValues.Comparer) : matching.OrderBy(r => r[by.Column], GridValues.Comparer);
         }
         rows = matching.ToList();
         page = Math.Clamp(toPage, 0, Math.Max(0, pages - 1));
@@ -366,18 +434,4 @@ else
     private string? Tip(string text) => !Wrap && text.Length > 40 ? text.Length > 2000 ? text[..2000] + "…" : text : null;
     private static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
     private static string Html(System.Drawing.Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-
-    /// <summary>Compares the values of a column, which can be of different types in a sql_variant</summary>
-    internal sealed class Values : IComparer<object>
-    {
-        public static readonly Values Comparer = new();
-
-        public int Compare(object? x, object? y)
-        {
-            if (x is null or DBNull) return y is null or DBNull ? 0 : -1;
-            if (y is null or DBNull) return 1;
-            if (x is string a && y is string b) return string.Compare(a, b, StringComparison.CurrentCultureIgnoreCase);
-            return x.GetType() == y.GetType() && x is IComparable comparable ? comparable.CompareTo(y) : string.Compare(x.ToString(), y.ToString(), StringComparison.OrdinalIgnoreCase);
-        }
-    }
 }

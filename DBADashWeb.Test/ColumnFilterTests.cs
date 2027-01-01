@@ -341,4 +341,99 @@ public class ColumnFilterTests
         Assert.AreEqual(0, result.Matching("d", GridState.Default.Toggle("Name")).Count());
         Assert.AreEqual(1, result.Matching("d", GridState.Default.Toggle("Name", "Hidden")).Count());
     }
+
+    /// <summary>The cells of the table that is shown.  The ones in a menu have no class</summary>
+    private static List<string> Cells(TestPage page) => Visible(page).Where(e => e.Name == "td" && e.Attributes.ContainsKey("class")).Select(e => e.Text.Trim()).ToList();
+
+    private static IEnumerable<TestPage.Element> Visible(TestPage page)
+    {
+        // The grids are one after the other, and the one that isn't shown is hidden
+        var isShown = true;
+        foreach (var element in page.Elements())
+        {
+            if (element.Attributes.GetValueOrDefault("class") as string == "grid") isShown = element.Attributes.GetValueOrDefault("hidden") is not (true or "");
+            if (isShown) yield return element;
+        }
+    }
+
+    private static Task ClickCellAsync(TestPage page, string text) =>
+        page.SendAsync(Visible(page).Single(e => e.Name == "button" && e.Attributes.GetValueOrDefault("class") as string == "link" && e.Text == text), "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+    [TestMethod]
+    public async Task GroupBy_ShowsTheGroups_AndTheRowsOfOne()
+    {
+        var page = await OpenAsync();
+        await OpenMenuAsync(page, "Online");
+        await page.ClickAsync("Group by this");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "No", "1", "", "1" }, Cells(page));
+        Assert.IsTrue(Visible(page).Any(e => e.Name == "span" && e.Text == "3 groups"));
+
+        await page.ClickAsync("Change groups");
+        await TickGroupAsync(page, "Size sum");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "1,501.23", "No", "1", "1.23", "", "1", "" }, Cells(page));
+
+        // In the order of the sum, which has to be there on the way back
+        await page.ClickAsync("Size sum");
+        await page.ClickAsync("Size sum");
+        CollectionAssert.AreEqual(new[] { "", "No", "Yes" }, Cells(page).Chunk(3).Select(r => r[0]).ToList());
+
+        await ClickCellAsync(page, "2");
+        CollectionAssert.AreEqual(new[] { "Sales", "Payroll" }, Cells(page).Chunk(5).Select(r => r[0]).ToList());
+        Assert.IsTrue(Visible(page).Any(e => e.Text == "Online is Yes"));
+
+        await page.ClickAsync("← Back to groups");
+        CollectionAssert.AreEqual(new[] { "", "No", "Yes" }, Cells(page).Chunk(3).Select(r => r[0]).ToList());
+
+        await page.SendAsync(page.Elements().Single(e => e.Attributes.GetValueOrDefault("aria-label") as string == "Stop grouping by Online"), "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        Assert.HasCount(4, Names(page));
+    }
+
+    private static Task TickGroupAsync(TestPage page, string label) =>
+        page.SendAsync(page.Elements().Single(e => e.Name == "input" && e.Attributes.GetValueOrDefault("aria-label") as string == label), "onchange", new ChangeEventArgs { Value = true });
+
+    [TestMethod]
+    public async Task GroupMenu_MakesEachChangeAsItIsTicked()
+    {
+        const string nothing = "Tick a column under Group to group by it.";
+        var page = await OpenAsync();
+        await page.ClickAsync("Group by");
+        Assert.IsTrue(page.Elements().Any(e => e.Text.Contains(nothing)));
+        await TickGroupAsync(page, "Size sum");
+        Assert.HasCount(20, Cells(page), "There is nothing to group by yet");
+
+        await TickGroupAsync(page, "Group by Online");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "1,501.23", "No", "1", "1.23", "", "1", "" }, Cells(page), "With the total that was ticked first");
+        Assert.IsFalse(page.Elements().Any(e => e.Text.Contains(nothing)));
+        await TickGroupAsync(page, "Size sum");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "No", "1", "", "1" }, Cells(page));
+
+        // What was filtered in the groups is kept
+        await page.SendAsync(Visible(page).Single(e => e.Attributes.GetValueOrDefault("aria-label") as string == "Filter Count"), "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await TickAsync(page, "2 1");
+        await page.ClickAsync("Show only these");
+        CollectionAssert.AreEqual(new[] { "Yes", "2" }, Cells(page));
+        await TickGroupAsync(page, "Size sum");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "1,501.23" }, Cells(page));
+
+        // To group by something else instead, without the rows in between
+        await TickGroupAsync(page, "Group by Online");
+        CollectionAssert.AreEqual(new[] { "Yes", "2", "1,501.23" }, Cells(page));
+        Assert.IsTrue(page.Elements().Any(e => e.Text.Contains(nothing)));
+        await TickGroupAsync(page, "Group by Name");
+        Assert.IsEmpty(Cells(page), "No name is there twice");
+        Assert.IsTrue(Visible(page).Any(e => e.Name == "span" && e.Text == "0 of 4 groups"));
+    }
+
+    [TestMethod]
+    public async Task Groups_CanBeSaved()
+    {
+        var browser = new Browser();
+        var page = await OpenAsync(browser);
+        await OpenMenuAsync(page, "Online");
+        await page.ClickAsync("Group by this");
+        await page.ClickAsync("Copy or save");
+        await page.ClickAsync("CSV file");
+        Assert.AreEqual("Online,Count\r\nYes,2\r\nNo,1\r\n,1\r\n", browser.Content);
+        Assert.AreEqual("Result1 by Online.csv", browser.FileName);
+    }
 }

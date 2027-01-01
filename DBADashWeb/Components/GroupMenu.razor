@@ -1,0 +1,94 @@
+@using DBADash.Reports
+@using DBADashWeb.Reports
+@* What to group the rows of a grid by, and what to add up for each group.  Each change is made as it is ticked. *@
+
+<Popup Label="Group by" Under="@Under" IsWide="true" OnClose="OnClose">
+    <strong>Group by</strong>
+    @if (columns.Count > 15)
+    {
+        <input type="search" placeholder="Find a column" aria-label="Find a column" maxlength="200" @bind="search" @bind:event="oninput" />
+    }
+    <div class="popup-table">
+        <table>
+            <thead>
+                <tr>
+                    <th scope="col">Column</th>
+                    <th scope="col">Group</th>
+                    @foreach (var total in Totals)
+                    {
+                        <th scope="col">@Heading(total)</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var column in columns.Where(c => string.IsNullOrWhiteSpace(search) || c.Header.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    var name = column.Column.ColumnName;
+                    var isKey = keys.Contains(name);
+                    <tr @key="column">
+                        <th scope="row">@column.Header</th>
+                        <td><input type="checkbox" aria-label="Group by @column.Header" checked="@isKey" @onchange="() => ToggleAsync(keys, name)" /></td>
+                        @foreach (var total in Totals)
+                        {
+                            <td>
+                                @if (GridGrouping.IsFor(column, total))
+                                {
+                                    <input type="checkbox" aria-label="@column.Header @GridGrouping.Text(total)" disabled="@isKey" checked="@(!isKey && totals.Contains((name, total)))" @onchange="() => ToggleAsync(totals, (name, total))" />
+                                }
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <label><input type="checkbox" @bind="rowShare" @bind:after="ApplyAsync" /> Show the percentage of rows in each group</label>
+    @if (keys.Count == 0)
+    {
+        <p class="faint" role="status">Tick a column under Group to group by it.</p>
+    }
+</Popup>
+
+@code {
+    private static readonly GridTotal[] Totals = Enum.GetValues<GridTotal>();
+
+    [Parameter, EditorRequired] public RunResult Result { get; set; } = null!;
+    [Parameter, EditorRequired] public GridState State { get; set; } = null!;
+    [Parameter, EditorRequired] public string Under { get; set; } = null!;
+    [Parameter] public EventCallback<GridGrouping> OnApply { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string? search;
+    private List<ReportColumn> columns = [];
+
+    /// <summary>In the order they were chosen, which is the order they are shown in</summary>
+    private List<string> keys = [];
+    private List<(string, GridTotal)> totals = [];
+    private bool rowShare;
+
+    protected override void OnInitialized()
+    {
+        if (State.Grouping is { } grouping) (keys, totals, rowShare) = ([.. grouping.Keys], [.. grouping.Totals], grouping.RowShare);
+        // With any that it is grouped by and were hidden since, so that they can be taken off
+        columns = Result.Shown(State).Concat(Result.Result.Columns.Concat(Result.Result.HiddenColumns).Where(c => keys.Contains(c.Column.ColumnName) || totals.Exists(t => t.Item1 == c.Column.ColumnName)))
+            .Distinct().Where(c => ColumnFilter.CanFilter(Result, c)).ToList();
+        keys.RemoveAll(k => !columns.Exists(c => c.Column.ColumnName == k));
+    }
+
+    private static string Heading(GridTotal total) => GridGrouping.Text(total) is var text ? char.ToUpperInvariant(text[0]) + text[1..] : null!;
+
+    private Task ToggleAsync<T>(List<T> chosen, T item)
+    {
+        if (!chosen.Remove(item)) chosen.Add(item);
+        return ApplyAsync();
+    }
+
+    private Task ApplyAsync()
+    {
+        // The groups there are stay for now, as the next thing ticked could be what to group by instead
+        if (keys.Count == 0) return Task.CompletedTask;
+        // By column, as they are in the menu
+        var ordered = totals.Where(t => !keys.Contains(t.Item1)).OrderBy(t => columns.FindIndex(c => c.Column.ColumnName == t.Item1)).ThenBy(t => t.Item2).ToList();
+        return OnApply.InvokeAsync(new GridGrouping([.. keys], ordered, rowShare));
+    }
+}
