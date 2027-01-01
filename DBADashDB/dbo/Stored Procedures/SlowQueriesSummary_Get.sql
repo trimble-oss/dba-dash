@@ -97,7 +97,7 @@ DECLARE @GroupSQL NVARCHAR(MAX) = CASE @GroupBy WHEN 'ConnectionID' THEN 'I.Conn
 												WHEN 'session_id' THEN 'SQ.session_id'
 												WHEN 'InstanceDisplayName' THEN 'I.InstanceDisplayName' 
 												WHEN 'EventType' THEN 'SQ.event_type'
-												WHEN 'timestamp' THEN 'DATEADD(MINUTE, (DATEDIFF(MINUTE, 0, DATEADD(mi,@TimestampOffset,SQ.timestamp)) / @TimeStampMins) * @TimeStampMins, 0)'
+												WHEN 'timestamp' THEN 'DATEADD(MINUTE, (DATEDIFF(MINUTE, 0, DATEADD(mi,@TimestampOffset,SQ.timestamp)) / @TimestampMins) * @TimestampMins, 0)'
 												WHEN 'context_info' THEN 'CONVERT(VARCHAR(258),SQ.context_info,1)'
 												WHEN 'workload_group' THEN 'WG.name'
 												WHEN 'resource_pool' THEN 'RP.name'

@@ -189,6 +189,8 @@ public partial class RepositorySqlTests
     {
         await using var busy = new SqlConnection(ConnectionStringFor(Database));
         await busy.OpenAsync();
+        // The plans of running queries are only kept by default from SQL 2019
+        await using (var statistics = new SqlCommand("SET STATISTICS XML ON", busy)) await statistics.ExecuteNonQueryAsync();
         await using var command = new SqlCommand("SELECT COUNT_BIG(*) FROM sys.all_columns A CROSS JOIN sys.all_columns B CROSS JOIN sys.all_columns C OPTION(MAXDOP 1)", busy) { CommandTimeout = 120 };
         var query = command.ExecuteScalarAsync();
         // There is no plan until it has been compiled
