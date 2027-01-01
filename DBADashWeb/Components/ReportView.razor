@@ -113,7 +113,7 @@
             {
                 <label><input type="checkbox" @bind="showTables" /> Show data</label>
             }
-            <input type="search" placeholder="Filter" aria-label="Filter rows" maxlength="200" @bind="typedFilter" @bind:event="oninput" @bind:after="FilterAsync" />
+            <input type="search" placeholder="@(Behaviour?.FilterColumns == null ? "Filter" : "Filter names")" aria-label="Filter rows" maxlength="200" @bind="typedFilter" @bind:event="oninput" @bind:after="FilterAsync" />
             <button type="button" title="Save what is shown as an Excel workbook" @onclick="ExcelAsync">Excel</button>
         }
         @if (extras.AddBaseline != null && images.Count > 0)

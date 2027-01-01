@@ -18,7 +18,7 @@ Insights are shown above the charts on Performance, and above the queries in a R
 
 The dashed lines on the CPU, Waits, IO and Blocking charts of Performance are the baseline: the median of the same hours in the previous 4 weeks. They need at least 2 weeks of data, and aren't there for a range of more than a week. Clear Baseline to hide them. The line on IO is MB/sec for the instance, so a database doesn't have it.
 
-On Object Execution, click an object to show its chart above the list, and choose what is in it with Measures. Filter finds any part of a name. Choose a Baseline to compare the list and the chart to an earlier period, or to the median of the last 4 weeks.
+On Object Execution, click an object to show its chart above the list, and choose what is in it with Measures. Filter finds any part of a schema or object name. Choose a Baseline to compare the list and the chart to an earlier period, or to the median of the last 4 weeks.
 
 On Slow Queries, click a group to split it by the next thing (instance, database, app, client, object and so on), and a count to list the queries it counted. In that list, the object opens Object Execution. **While Running** (or the session ID) opens each running queries snapshot taken while the query ran, with its waits and plan at the time.
 
