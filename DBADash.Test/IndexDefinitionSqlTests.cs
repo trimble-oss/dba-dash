@@ -80,7 +80,7 @@ CREATE INDEX IX_T7_a ON dbo.T7(a);";
                 Assert.Inconclusive($"LocalDB isn't available: {ex.Message}");
                 return;
             }
-            new DacpacUtility.DacpacService().ProcessDacPac(ConnectionStringFor("master"), Repository, MessageAuthorizationSqlTests.FindDacpac(), DBValidations.DBVersionStatusEnum.CreateDB);
+            RepositoryTemplate.CreateDatabase(ConnectionStringFor("master"), Repository);
             using (var master = new SqlConnection(ConnectionStringFor("master")))
             {
                 master.Open();

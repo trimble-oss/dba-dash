@@ -1,4 +1,5 @@
-﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using DBADash.Test;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.IO;
 
 namespace DBADashConfig.Test
@@ -9,6 +10,7 @@ namespace DBADashConfig.Test
         [AssemblyCleanup]
         public static void AssemblyCleanup()
         {
+            RepositoryTemplate.Cleanup();
             if (File.Exists(Helper.ServiceConfigPath))
             {
                 File.Delete(Helper.ServiceConfigPath);
