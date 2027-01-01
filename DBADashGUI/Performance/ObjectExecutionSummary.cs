@@ -596,7 +596,7 @@ namespace DBADashGUI.Performance
                 lblSearch.Font = new Font(lblSearch.Font, FontStyle.Bold);
                 try
                 {
-                    dgv.SetFilter($"([SchemaName] LIKE '%{0}%' OR [ObjectName] LIKE '%{txtSearch.Text.SqlSingleQuote()}%'\n)");
+                    dgv.SetFilter($"([SchemaName] LIKE '%{txtSearch.Text.SqlSingleQuote()}%' OR [ObjectName] LIKE '%{txtSearch.Text.SqlSingleQuote()}%'\n)");
                 }
                 catch (Exception ex)
                 {
