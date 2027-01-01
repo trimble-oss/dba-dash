@@ -45,7 +45,8 @@
                             }
                         </select>
                     </label>
-                    <button type="button" title="Use this time zone when you next open DBA Dash, here and in the Windows app" @onclick="() => RunAsync(SaveZoneAsync)">Save time zone</button>
+                    <button type="button" title="Use this time zone when you next open DBA Dash, here and in the Windows app" disabled="@savingZone" @onclick="ClickSaveZoneAsync">@(savingZone ? "Saving…" : zoneSaved ? "✓ Time zone saved" : "Save time zone")</button>
+                    <span class="sr-only" role="status">@(zoneSaved ? "Time zone saved" : null)</span>
                     @if (canChangeAccess)
                     {
                         <a href="access">Access</a>
@@ -190,6 +191,9 @@
     private bool ended;
     private bool loading = true;
 
+    private bool savingZone;
+    private bool zoneSaved;
+
     private bool IsFiltered => checkedTags.Count > 0 || !string.IsNullOrWhiteSpace(search);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -299,6 +303,7 @@
     private void SetZone(ChangeEventArgs e)
     {
         if (TimeZoneInfo.TryFindSystemTimeZoneById(e.Value as string ?? string.Empty, out var chosen)) zone = chosen;
+        zoneSaved = false;
         SetScope();
     }
 
@@ -379,12 +384,24 @@
         user = user with { Theme = theme };
     }
 
+    private async Task ClickSaveZoneAsync()
+    {
+        (savingZone, zoneSaved) = (true, false);
+        await RunAsync(SaveZoneAsync);
+        savingZone = false;
+        if (!zoneSaved) return; // The page says why
+        StateHasChanged();
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        zoneSaved = false;
+    }
+
     private async Task SaveZoneAsync()
     {
         // The Windows app only knows time zones by their Windows names
         var id = TimeZoneInfo.TryConvertIanaIdToWindowsId(zone.Id, out var windowsId) ? windowsId : zone.Id;
         await Repository.SaveUserAsync(id, user!.Theme);
         user = user with { TimeZone = id };
+        zoneSaved = true;
     }
 
     /// <summary>Does something that uses the repository, and says so if it fails.  The details are only for the log.</summary>
