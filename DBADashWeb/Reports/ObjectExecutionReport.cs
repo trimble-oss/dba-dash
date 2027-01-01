@@ -38,6 +38,7 @@ public sealed class ObjectExecutionReport : ReportBehaviour
     {
         ReportName = "Object Execution", SchemaName = "dbo", ProcedureName = "ObjectExecutionStatsSummary_Get", QualifiedProcedureName = "dbo.ObjectExecutionStatsSummary_Get",
         Behaviour = new ObjectExecutionReport(),
+        HideParametersButton = true, // The names are for links, and have to be exact.  The filter finds part of one, as the search does in the Windows app
         ChartLayoutColumns = 1,
         Params = new Params
         {

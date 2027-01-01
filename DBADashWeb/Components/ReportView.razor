@@ -113,7 +113,7 @@
             {
                 <label><input type="checkbox" @bind="showTables" /> Show data</label>
             }
-            <input type="search" placeholder="Filter" aria-label="Filter rows" maxlength="200" @bind="filter" />
+            <input type="search" placeholder="Filter" aria-label="Filter rows" maxlength="200" @bind="typedFilter" @bind:event="oninput" @bind:after="FilterAsync" />
             <button type="button" title="Save what is shown as an Excel workbook" @onclick="ExcelAsync">Excel</button>
         }
         @if (extras.AddBaseline != null && images.Count > 0)
@@ -288,6 +288,9 @@
 
     /// <summary>What was shown when Collect now was clicked</summary>
     private ReportRequest? collectingFrom;
+    private string? typedFilter;
+
+    /// <summary>What was typed, once there is a pause in it</summary>
     private string? filter;
     private int selectedResult = -1;
     private object? viewer;
@@ -632,7 +635,7 @@
         current = request;
         (viewer, note) = (null, null);
         // The list stays as it is under the chart of something else in it
-        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, filter, selectedResult, showTables) = (null, [], [], ReportExtras.None, null, -1, false);
+        if (run == null || Behaviour?.HasSameRows(request, run.Request) != true) (run, images, insights, extras, typedFilter, filter, selectedResult, showTables) = (null, [], [], ReportExtras.None, null, null, -1, false);
         Describe();
     }
 
@@ -717,8 +720,16 @@
         }
     }
 
+    private async Task FilterAsync()
+    {
+        var typing = typedFilter;
+        await Task.Delay(200);
+        if (typing == typedFilter) filter = typing;
+    }
+
     private async Task ExcelAsync()
     {
+        filter = typedFilter;
         try
         {
             var results = ShownResults.Select(r => r.ForExcel(run!.Layout.Results.GetValueOrDefault(r.Index), filter)).ToList();
