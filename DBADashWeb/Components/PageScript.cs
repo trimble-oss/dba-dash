@@ -6,6 +6,9 @@ namespace DBADashWeb.Components;
 /// <summary>The few things that need the browser: wwwroot/js/app.js.</summary>
 public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
 {
+    /// <summary>In bytes: more than the script keeps</summary>
+    private const int MaxLayouts = 2_000_000;
+
     private readonly HashSet<string> colors = [];
     private Task<IJSObjectReference>? module;
 
@@ -57,6 +60,24 @@ public sealed class PageScript(IJSRuntime js) : IAsyncDisposable
 
     /// <summary>A setting kept in this browser, which could be anything, or null</summary>
     public async Task<int[]?> RecallAsync(string name) => await (await Module).InvokeAsync<int[]?>("recall", name);
+
+    /// <summary>Keeps the layout of a grid in this browser</summary>
+    /// <param name="layout">As JSON, or null for none</param>
+    public async Task RememberLayoutAsync(string name, string? layout) => await (await Module).InvokeVoidAsync("rememberLayout", name, layout);
+
+    /// <summary>The layouts kept in this browser, as JSON by their names</summary>
+    public async Task<string> RecallLayoutsAsync()
+    {
+        // In a stream, as together they could be more than the browser can send in one message
+        await using var text = await (await Module).InvokeAsync<IJSStreamReference>("recallLayouts");
+        await using var stream = await text.OpenReadStreamAsync(MaxLayouts);
+        using var reader = new StreamReader(stream);
+        return await reader.ReadToEndAsync();
+    }
+
+    /// <summary>Sets the widths of a grid's columns, and which stay in view.  See layOut in app.js</summary>
+    /// <param name="widths">In pixels, with a null for each that is as wide as it needs to be</param>
+    public async Task LayOutAsync(ElementReference element, int?[] widths, int frozen) => await (await Module).InvokeVoidAsync("layOut", element, widths, frozen);
 
     /// <summary>Opens another site in a new tab, which isn't told anything about this one</summary>
     public async Task OpenAsync(string address) => await (await Module).InvokeVoidAsync("openLink", address);

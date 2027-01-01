@@ -91,11 +91,13 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .empty { margin: 4px 0; opacity: .8; }
 .table { overflow: auto; max-height: 70vh; border: 1px solid var(--line); }
 .table table { border-collapse: separate; border-spacing: 0; min-width: 100%; background: var(--grid-back); }
-.table th { position: sticky; top: 0; z-index: 1; padding: 0; text-align: left; background: var(--tab-back); }
+.table th { position: sticky; top: 0; z-index: 2; padding: 0; text-align: left; background: var(--tab-back); }
 .grid { display: contents; } .grid[hidden] { display: none; } .chip.inside { padding-right: 8px; }
 .popup.wide { width: min(680px, calc(100vw - 16px)); } .popup-table { max-height: 300px; overflow: auto; } .popup-table table { width: 100%; border-collapse: collapse; } .popup-table th, .popup-table td { padding: 2px 6px; text-align: center; font-weight: 400; } .popup-table th:first-child { text-align: left; overflow-wrap: anywhere; } .popup-table thead th { position: sticky; top: 0; font-weight: 600; white-space: nowrap; background: var(--back); }
 .table .heading { display: flex; } .table .heading .filter { flex: none; width: auto; padding: 5px 7px 5px 3px; opacity: .55; } .table .heading .filter:is(:hover, :focus-visible, .on) { opacity: 1; }
 .heading .filter svg { display: block; width: 10px; height: 10px; fill: currentColor; } .heading .filter.on { color: #fbad26; }
+.resize { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; touch-action: none; border-right: 1px solid transparent; } .table th:hover .resize { border-right-color: currentColor; }
+.table th .sort { overflow: hidden; text-overflow: ellipsis; } .table th.dragging { opacity: .6; } .table th.drop-before { box-shadow: inset 3px 0 #fbad26; } .table th.drop-after { box-shadow: inset -3px 0 #fbad26; }
 .grid > .chips { margin-bottom: 4px; }
 .popup { position: fixed; inset: auto; margin: 0; width: 320px; } .popup:not(:popover-open) { display: none; } .popup > * { flex: none; } .popup > button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-value { display: flex; align-items: center; gap: 4px; } .filter-value input { flex: 1; min-width: 0; } .popup p { margin: 0; } .popup hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }

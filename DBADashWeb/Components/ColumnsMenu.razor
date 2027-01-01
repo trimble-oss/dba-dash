@@ -24,7 +24,7 @@
     </div>
     <div class="popup-buttons">
         <button type="button" title="Hide the columns with nothing in them, in the rows that are shown" @onclick="OnHideEmpty">Hide empty</button>
-        <button type="button" disabled="@(State.Toggled.Count == 0)" @onclick="() => OnChange.InvokeAsync(State with { Toggled = GridState.Default.Toggled })">Reset</button>
+        <button type="button" title="Show the usual columns, in their usual order and widths" disabled="@(State.Layout.IsDefault && State.Empty.Count == 0)" @onclick="() => OnChange.InvokeAsync(State with { Layout = GridLayout.Default, Empty = GridState.Default.Empty })">Reset</button>
     </div>
 </Popup>
 
@@ -45,6 +45,6 @@
         var shown = Result.Shown(State);
         var isShown = shown.Contains(column);
         // There is always one
-        return @<label @key="column"><input type="checkbox" checked="@isShown" disabled="@(isShown && shown.Count == 1)" @onchange="() => OnChange.InvokeAsync(State.Toggle(column.Column.ColumnName))" /> <span>@column.Header</span></label>;
+        return @<label @key="column"><input type="checkbox" checked="@isShown" disabled="@(isShown && shown.Count == 1)" @onchange="() => OnChange.InvokeAsync(isShown ? State.Hide(column.Column.ColumnName) : State.Show(column.Column.ColumnName))" /> <span>@column.Header</span></label>;
     }
 }

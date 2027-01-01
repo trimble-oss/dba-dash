@@ -26,12 +26,21 @@ public sealed record RunResult(int Index, ReportResult Result, IReadOnlyList<Dat
     /// <summary>The columns that the filter looks in, or null for all that are shown</summary>
     public IReadOnlySet<string>? FilterColumns { get; init; }
 
-    /// <summary>The columns to show: the usual ones, less any that were hidden, and then any others that were chosen</summary>
+    /// <summary>The columns to show: the usual ones, less any that were hidden, and then any others that were chosen.  In the order that was chosen, if one was</summary>
     public IReadOnlyList<ReportColumn> Shown(GridState state)
     {
-        bool IsToggled(ReportColumn column) => state.Toggled.Contains(column.Column.ColumnName);
-        List<ReportColumn> shown = [.. Result.Columns.Where(c => !IsToggled(c)), .. Result.HiddenColumns.Where(IsToggled)];
-        return shown.Count > 0 ? shown : Result.Columns;
+        List<ReportColumn> shown = [.. Result.Columns.Where(c => !state.IsHidden(c.Column.ColumnName)), .. Result.HiddenColumns.Where(c => state.Layout.Added.Contains(c.Column.ColumnName) && !state.IsHidden(c.Column.ColumnName))];
+        return state.Layout.Arrange(shown.Count > 0 ? shown : Result.Columns);
+    }
+
+    /// <summary>How many of the columns that are shown stay in view.  If the last of them is hidden, the ones before it still do</summary>
+    public int Frozen(GridState state)
+    {
+        if (state.Layout.FrozenTo is not { } last) return 0;
+        var shown = Shown(state).Select(c => c.Column.ColumnName).ToList();
+        if (shown.IndexOf(last) is >= 0 and var at) return at + 1;
+        var all = state.Layout.Arrange([.. Result.Columns, .. Result.HiddenColumns]).Select(c => c.Column.ColumnName).ToList();
+        return shown.IndexOf(all.Take(all.IndexOf(last) + 1).LastOrDefault(shown.Contains)!) + 1;
     }
 
     /// <summary>The columns to copy or save: those that are shown, without the ones that are only links</summary>

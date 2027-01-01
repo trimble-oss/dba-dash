@@ -9,8 +9,10 @@ public sealed record GridState
 
     public IReadOnlyList<ColumnFilter> Filters { get; init; } = [];
 
-    /// <summary>The names of the columns that are hidden but would be shown, or the other way round</summary>
-    public IReadOnlySet<string> Toggled { get; init; } = new HashSet<string>();
+    public GridLayout Layout { get; init; } = GridLayout.Default;
+
+    /// <summary>The columns that were hidden for having nothing in them.  That isn't kept with the layout, as there could be something in them next time</summary>
+    public IReadOnlySet<string> Empty { get; init; } = new HashSet<string>();
 
     /// <summary>What the rows are grouped by, or null if they aren't</summary>
     public GridGrouping? Grouping { get; init; }
@@ -24,12 +26,23 @@ public sealed record GridState
     /// <summary>Does it have the same rows in the same order?  The columns can be different</summary>
     public bool HasSameRows(GridState other) => ReferenceEquals(Filters, other.Filters) && ReferenceEquals(Within, other.Within) && ReferenceEquals(Grouping, other.Grouping);
 
-    public GridState Toggle(params IEnumerable<string> columns)
+    public GridState Hide(params IEnumerable<string> columns)
     {
-        var toggled = Toggled.ToHashSet();
-        toggled.SymmetricExceptWith(columns);
-        return this with { Toggled = toggled };
+        var names = columns.ToList();
+        return this with { Layout = Layout with { Hidden = Layout.Hidden.Union(names.Except(Layout.Added)).ToHashSet(), Added = Layout.Added.Except(names).ToHashSet() } };
     }
+
+    public GridState Show(params IEnumerable<string> columns)
+    {
+        var names = columns.ToList();
+        return this with
+        {
+            Layout = Layout with { Added = Layout.Added.Union(names.Except(Layout.Hidden).Except(Empty)).ToHashSet(), Hidden = Layout.Hidden.Except(names).ToHashSet() },
+            Empty = Empty.Except(names).ToHashSet()
+        };
+    }
+
+    public bool IsHidden(string column) => Layout.Hidden.Contains(column) || Empty.Contains(column);
 }
 
 /// <summary>What someone has chosen for the results of a report</summary>

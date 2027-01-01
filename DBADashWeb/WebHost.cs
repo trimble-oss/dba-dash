@@ -106,6 +106,7 @@ public static class WebHost
         services.AddScoped<InstanceMessenger>();
         services.AddScoped<AccessAdmin>();
         services.AddScoped<PageScript>();
+        services.AddScoped<GridLayouts>();
         services.AddScoped<PageErrors>();
         services.AddScoped<CollectionRuns>();
         services.AddScoped<ChangeRuns>();
