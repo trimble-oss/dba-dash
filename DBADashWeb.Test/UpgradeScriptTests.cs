@@ -143,6 +143,8 @@ public class UpgradeScriptTests
             try { & '{{ScriptPath}}' -Tag {{Tag}} -Clean -NonInteractive } catch { Write-Host "FAILED $_"; exit 1 }
             """;
         var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = _folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        // When the tests are run from PowerShell 7 this has its modules, which Windows PowerShell can't use
+        start.Environment.Remove("PSModulePath");
         foreach (var argument in new[]
                  {
                      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",

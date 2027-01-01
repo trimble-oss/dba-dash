@@ -120,6 +120,7 @@ public partial class RepositorySqlTests
     public async Task Change_ForcesAndUnforcesPlans()
     {
         AllowChanges();
+        using var after = Afterwards("DROP PROC UserReport.ForceTest");
         Execute("CREATE PROC UserReport.ForceTest AS SELECT COUNT(*) FROM dbo.Instances I CROSS JOIN sys.all_objects WHERE I.Instance <> 'ForceTest';");
         Execute("EXEC UserReport.ForceTest; EXEC UserReport.ForceTest; EXEC sys.sp_query_store_flush_db;");
         var profile = Allow(ByInstance(Monitored), InstanceAction.Read, InstanceAction.ForcePlans);
@@ -224,6 +225,11 @@ public partial class RepositorySqlTests
     [TestMethod]
     public async Task Change_WithoutAReplyIsLoggedAsUnknown()
     {
+        using var after = Afterwards("""
+            DELETE dbo.PlanForcingLog WHERE plan_id = 777777;
+            DELETE D FROM dbo.Databases D JOIN dbo.Instances I ON I.InstanceID = D.InstanceID WHERE I.ConnectionID = 'Stopped';
+            DELETE dbo.Instances WHERE ConnectionID = 'Stopped';
+            """);
         // A service that isn't running
         Execute($"""
             INSERT INTO dbo.DBADashAgent(AgentHostName,AgentServiceName,AgentVersion,AgentPath,AgentIdentifier,MessagingEnabled,KillSessionEnabled,PlanForcingEnabled) VALUES('Stopped','Stopped','1.0','','Stopped',1,1,1);

@@ -208,6 +208,7 @@ public partial class RepositorySqlTests
     [TestMethod]
     public async Task QueryStore_OpensQueriesAndPlans()
     {
+        using var after = Afterwards("DROP PROC UserReport.QueryStoreTest");
         Execute("CREATE PROC UserReport.QueryStoreTest AS SELECT COUNT(*) FROM dbo.Instances I CROSS JOIN sys.all_columns WHERE I.Instance <> 'QueryStoreTest';");
         Execute("EXEC UserReport.QueryStoreTest; EXEC UserReport.QueryStoreTest; EXEC sys.sp_query_store_flush_db;");
         var page = await OpenAsync(Allow(ByInstance(Monitored), InstanceAction.Read));

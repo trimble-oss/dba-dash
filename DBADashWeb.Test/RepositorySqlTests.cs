@@ -122,6 +122,14 @@ public partial class RepositorySqlTests
         return table;
     }
 
+    /// <summary>Removes what a test adds when it ends, as the others use the same database and can be run in any order</summary>
+    private static Cleanup Afterwards(string sql) => new(sql);
+
+    private sealed class Cleanup(string sql) : IDisposable
+    {
+        public void Dispose() => Execute(sql);
+    }
+
     private static void Execute(string sql)
     {
         using var cn = new SqlConnection(ConnectionStringFor(Database));
