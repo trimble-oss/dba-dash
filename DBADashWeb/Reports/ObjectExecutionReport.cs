@@ -113,10 +113,7 @@ public sealed class ObjectExecutionReport : ReportBehaviour
         foreach (var (name, alias, format) in Figures)
         {
             Add(name, alias, format);
-            Add(ComparePrefix + name, "Baseline " + alias, format, highlighting: new CellHighlightingRuleSet(ComparePrefix + name)
-            {
-                Rules = [new CellHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.All, BackColor = Color.BlanchedAlmond, ForeColor = DashColors.TrimbleBlue }]
-            });
+            Add(ComparePrefix + name, "Baseline " + alias, format, highlighting: BaselineHighlighting(ComparePrefix + name));
             if (name is "avg_duration_sec" or "avg_cpu_sec")
             {
                 var diff = "diff_" + name.Replace("_sec", "_pct");
@@ -128,7 +125,13 @@ public sealed class ObjectExecutionReport : ReportBehaviour
         return columns;
     }
 
-    private static List<CellHighlightingRule> DiffRules()
+    internal static CellHighlightingRuleSet BaselineHighlighting(string column) => new(column)
+    {
+        Rules = [new CellHighlightingRule { ConditionType = HighlightingCondition.ConditionTypes.All, BackColor = Color.BlanchedAlmond, ForeColor = DashColors.TrimbleBlue }]
+    };
+
+    /// <summary>For a change as a fraction, where more is worse</summary>
+    internal static List<CellHighlightingRule> DiffRules()
     {
         static CellHighlightingRule Rule(HighlightingCondition.ConditionTypes condition, decimal value, Color color) => new() { ConditionType = condition, Value1 = value.ToString(CultureInfo.CurrentCulture), BackColor = color, ForeColor = Color.White };
         return
@@ -141,6 +144,8 @@ public sealed class ObjectExecutionReport : ReportBehaviour
 
     public override IReadOnlySet<string> Options { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Compare, Measures, BaselineLine, ChartInstance, ChartObject };
     public override IReadOnlySet<string> ChartOptions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Measures, BaselineLine, ChartInstance, ChartObject };
+    public override IReadOnlySet<string> Remembered { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Compare, Measures, BaselineLine };
+    public override IReadOnlySet<string> RememberedForNode { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ChartInstance, ChartObject };
     public override bool Offers(ReportRequest request, ReportScope scope, string parameter) => parameter != BaselineLine || Baseline(request) != BaselinePeriods.None;
     public override string SortBy => "total_duration_sec";
 
@@ -176,15 +181,22 @@ public sealed class ObjectExecutionReport : ReportBehaviour
         }
     }
 
-    public override string? Note(ReportRequest request, ReportScope scope, int rows)
+    public override string? Note(ReportRequest request, ReportScope scope, int rows) => DescribeBaseline(Baseline(request), scope);
+
+    /// <summary>What is compared to, from its key in <see cref="BaselinePeriods"/>.  Null for nothing</summary>
+    internal static string? DescribeBaseline(string key, ReportScope scope)
     {
-        if (Baseline(request) == BaselinePeriods.Baseline) return "Baseline: " + BaselineSource.Default.DescribeBaseline(BaselinePeriods.BaselineWeeks, scope.Zone);
-        return Windows(request, scope) is [var window] ? $"Baseline: {Local(window.From)} - {Local(window.To)}" : null;
+        if (key == BaselinePeriods.Baseline) return "Baseline: " + BaselineSource.Default.DescribeBaseline(BaselinePeriods.BaselineWeeks, scope.Zone);
+        return BaselinePeriods.Windows(key, scope.FromUtc, scope.ToUtc, scope.Zone) is [var window] ? $"Baseline: {Local(window.From)} - {Local(window.To)}" : null;
 
         string Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), scope.Zone).ToString("g", CultureInfo.CurrentCulture);
     }
 
     public override bool IsCurrent(ReportRequest request, DataRow row) => Equals(request.Values.GetValueOrDefault(ChartObject), row["ObjectID"]);
+
+    /// <summary>The only object in the list always has its chart</summary>
+    public override ReportRequest? WithoutChart(ReportRun run) =>
+        run.Request.Values.GetValueOrDefault(ChartObject) is not long || (run.Results[0].Rows is [var only] && IsCurrent(run.Request, only)) ? null : run.Request.Without(ChartInstance).Without(ChartObject);
 
     public override async Task<List<ReportChart>> LoadChartsAsync(PerformanceReportCharts.RunProcedure run, ReportRequest request, ReportScope scope, IReadOnlyList<DataRow> rows)
     {

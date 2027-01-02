@@ -112,6 +112,9 @@ public partial class RepositorySqlTests
         var other = list.Results[0].Rows.Single(r => (int)r["InstanceID"] == ids["SQL2"]);
         var open = await both.RunAsync(Follow(both, list, "ObjectName", other)!, both.Root);
         Assert.IsTrue(open.Charts.Single().HasData);
+        var behaviour = ObjectExecutionReport.Report.Behaviour!;
+        Assert.AreEqual(0, behaviour.WithoutChart(open)!.Values.Count);
+        Assert.IsNull(behaviour.WithoutChart(list));
         Assert.IsTrue(open.Results[0].Rows.Where(r => ObjectExecutionReport.Report.Behaviour!.IsCurrent(open.Request, r)).SequenceEqual(open.Results[0].Rows.Where(r => (int)r["InstanceID"] == ids["SQL2"])));
         Assert.IsFalse((await page.RunAsync(ObjectExecution(page, node), node)).Results[0].Result.Columns.Any(c => c.Header == "Instance"));
     });
@@ -126,6 +129,7 @@ public partial class RepositorySqlTests
         var one = await page.RunAsync(((LinkTarget.Report)bars[0].Target).Request, node);
         Assert.AreEqual(1, one.Results[0].Rows.Count);
         Assert.IsTrue(one.Charts.Single().HasData, "The only one has its chart");
+        Assert.IsNull(ObjectExecutionReport.Report.Behaviour!.WithoutChart(one));
         Assert.IsNull(Follow(page, one, "ObjectName", one.Results[0].Rows[0]));
 
         // A name, in Query Stats and in deadlocks

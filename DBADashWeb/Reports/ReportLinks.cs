@@ -73,6 +73,8 @@ public static partial class ReportLinks
         BlockingLink => BlockingLink.Columns.All(table.Columns.Contains),
         ObjectChartLink => table.Columns.Contains("ObjectID") && table.Columns.Contains("InstanceID"),
         ObjectPointLink => table.Columns.Contains("ObjectID") && table.Columns.Contains("object_name"),
+        WaitChartLink or WaitHelpLink => table.Columns.Contains("WaitType"),
+        WaitPointLink => table.Columns.Contains("WaitType") && table.Columns.Contains("IsCriticalWait"),
         ObjectQueryStatsLink => table.Columns.Contains("ObjectID") && catalogue.CanSee(QueryStatsReport.Instance),
         ObjectExecutionLinkColumnInfo execution => table.Columns.Contains(execution.TargetColumn ?? string.Empty),
         BaseDrillDownLinkColumnInfo drillDown => Find(drillDown, null, catalogue) != null,
@@ -104,8 +106,8 @@ public static partial class ReportLinks
                 // A report's drill-down is of the chart's own rows, not of what is drawn over them
                 tables[row.Table] = canOpen = (definition == null || row.Table == chart.Table) && CanOpen(link, row.Table, catalogue);
             }
-            // {Other} isn't an object
-            return canOpen && definition?.IsExcludedFromDrillDown(row) != true && (link is not ObjectPointLink || row["ObjectID"] is long and > 0);
+            // {Other} isn't an object, or a wait
+            return canOpen && definition?.IsExcludedFromDrillDown(row) != true && (link is not ObjectPointLink || row["ObjectID"] is long and > 0) && (link is not WaitPointLink || WaitsReport.ForPoint(run, row) != null);
         });
     }
 
@@ -172,6 +174,12 @@ public static partial class ReportLinks
                 return ObjectExecutionReport.ForRow(run, row) is { } withChart ? new LinkTarget.Report(withChart) : null;
             case ObjectPointLink when Value("ObjectID") is long pointObject:
                 return new LinkTarget.Report(ObjectExecutionReport.ForObject(pointObject, Value("object_name") as string ?? string.Empty));
+            case WaitChartLink:
+                return new LinkTarget.Report(WaitsReport.ForRow(run, row));
+            case WaitPointLink:
+                return WaitsReport.ForPoint(run, row) is { } withWait ? new LinkTarget.Report(withWait) : null;
+            case WaitHelpLink:
+                return Viewers.PlanView.WaitHelp(Value("WaitType") as string) is { } help ? new LinkTarget.Url(help) : null;
             case ObjectQueryStatsLink when Value("ObjectID") is long statementsOf:
                 return new LinkTarget.Lookup((repository, token) => ObjectExecutionReport.QueryStatsAsync(repository, statementsOf, token));
             case ObjectExecutionLinkColumnInfo execution when Value(execution.TargetColumn) is string objectName && (Value(execution.InstanceIDColumn) as int? ?? run.Scope.InstanceID) is { } objectInstance:

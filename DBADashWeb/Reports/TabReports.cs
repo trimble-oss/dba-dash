@@ -32,7 +32,7 @@ public static class TabReports
             "Metrics" => [Metrics],
             "Object Execution" => [ObjectExecutionReport.Report],
             "Query Stats" => [QueryStatsChartsReport.Instance],
-            "Waits" => [Waits, WaitsSummary],
+            "Waits" => [WaitsReport.Report],
             "Latches" => [LatchStatsReport.Instance],
             "Spinlocks" => [SpinlockStatsReport.Instance],
             QueryStoreReports.TopQueriesTab => [QueryStoreReports.TopQueries],
@@ -250,12 +250,6 @@ public static class TabReports
         Hidden("SchemaName"), Hidden("ObjectName"), Hidden("BlockWaitTimeRecursiveMs"), Hidden("BlockCount"), Hidden("BlockWaitTimeMs"), Hidden("BlockWaitTime"), Hidden("database_names"), Hidden("client_interface_name"), Hidden("last_request_end_time_utc"), Hidden("last_request_duration"),
         Hidden("sleeping_session_idle_time_sec"), Hidden("sql_handle"), Hidden("plan_handle"), Hidden("Duration (ms)"), Hidden("wait_resource_type"), Hidden("wait_hobt"), Hidden("wait_hash"), Hidden("wait_slot"), Hidden("wait_is_compile"), Hidden("page_type"), Hidden("wait_db"), Hidden("wait_object"), Hidden("wait_file"),
         Hidden("login_time_utc"), Hidden("has_plan"), Hidden("has_live_profile"), Hidden("statement_start_offset"), Hidden("statement_end_offset"), Hidden("transaction_duration_ms"), Hidden("is_implicit_transaction"), Hidden("is_query_store_on"), Hidden("tempdb_allocations_mb"), Hidden("total_elapsed_time"), Hidden("TaskWaits"), Hidden("cursor_text"))));
-
-    private static readonly WebReport Waits = WithCharts(Report("Waits", "Waits_Get", InstanceAndDates), DateGrouping, StackedChart("Waits (ms/sec)", "Time", "WaitTimeMsPerSec", "WaitType", "ms/sec"));
-
-    private static readonly WebReport WaitsSummary = Report("Waits Summary", "WaitsSummary_Get", InstanceAndDates,
-        Column("WaitType"), Column("TotalWaitSec", "Total Wait (sec)"), Column("SignalWaitSec", "Signal Wait (sec)"), Column("SignalWaitPct", "Signal Wait %"), Column("WaitTimeMsPerSec", "Wait (ms/sec)"), Column("WaitTimeMsPerCorePerSec", "Wait (ms/sec/core)"), Column("WaitingTasksCount", "Waiting Tasks"),
-        Column("AvgWaitTimeMs", "Avg Wait (ms)"), Column("Description"), Hidden("SampleDurationSec"), Hidden("CriticalWait"), Hidden("scheduler_count"));
 
     private static readonly WebReport MemoryClerks = WithCharts(Report("Memory Clerks", "MemoryClerkUsageStacked_Get", InstanceAndDates),
         new() { ["@Mins"] = scope => Math.Max(1, scope.DateGroupingMinutes()), ["@Agg"] = _ => "AVG" }, StackedChart("Memory clerks (KB)", "SnapshotDate", "pages_kb", "MemoryClerkType", "KB"));

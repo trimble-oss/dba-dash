@@ -176,7 +176,13 @@
                     <figure class="@(image.IsPie ? "pie" : null) @(image == images[0] ? $"span-{firstSpan}" : null)">
                         @if (!string.IsNullOrEmpty(image.Title))
                         {
-                            <figcaption>@image.Title</figcaption>
+                            <figcaption>
+                                @image.Title
+                                @if (image == images[0] && Behaviour?.WithoutChart(run) is { } without)
+                                {
+                                    <button type="button" class="close" title="Close this chart" aria-label="Close the chart of @image.Title" disabled="@loading" @onclick="() => ShowAsync(without, true)">×</button>
+                                }
+                            </figcaption>
                         }
                         @if (image.Source == null)
                         {
@@ -263,6 +269,9 @@
     /// <summary>What the history has it by, where that isn't the name of the report: for one that is part of another</summary>
     [Parameter] public string? Name { get; set; }
 
+    /// <summary>What was last chosen in the tabs of the page, for a report that is one of them</summary>
+    [Parameter] public ReportChoices? Choices { get; set; }
+
     private readonly Dictionary<string, string?> typed = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Picker, IReadOnlyList<(object Value, string Text)>> pickerItems = [];
     private readonly TaskCompletionSource measured = new();
@@ -321,6 +330,14 @@
 
     /// <summary>Keeps what is shown now, for when this is gone back to</summary>
     private void Keep() => History.Replace(name, new ReportStep(current, viewer) { Grids = grids });
+
+    private void Remember()
+    {
+        if (Choices == null || !ReferenceEquals(current.Report, Request.Report) || !ReportChoices.IsFor(current)) return;
+        Choices.Remember(Scope.Node, current);
+        // Gone back to, it is as it was now rather than with what was chosen since
+        if (History.For(name) == null) Keep();
+    }
 
     private void SetGrids(ReportGrids value)
     {
@@ -526,6 +543,7 @@
         running?.Cancel();
         var mine = running = new CancellationTokenSource();
         var request = current;
+        Remember();
         var started = Time.GetUtcNow();
         (loading, error, needsParameters) = (true, null, false);
         var laterExtras = Runner.GetExtrasAsync(request, Scope, mine.Token);
