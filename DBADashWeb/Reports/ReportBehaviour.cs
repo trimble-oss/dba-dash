@@ -20,6 +20,12 @@ public abstract class ReportBehaviour
     /// <summary>Those of them that only change the charts, so the rows aren't loaded again.  Their pickers are there while there is a chart</summary>
     public virtual IReadOnlySet<string> ChartOptions { get; } = new HashSet<string>();
 
+    /// <summary>Those to keep when someone leaves the tab and comes back, and for other nodes: they mean the same for all of them</summary>
+    public virtual IReadOnlySet<string> Remembered { get; } = new HashSet<string>();
+
+    /// <summary>Those to keep only for the node they were chosen for</summary>
+    public virtual IReadOnlySet<string> RememberedForNode { get; } = new HashSet<string>();
+
     /// <summary>The report's pickers, where what there is to choose or the default depends on what it is for</summary>
     public virtual IEnumerable<Picker> Pickers(CustomReport report, ReportScope scope) => report.Pickers ?? [];
 
@@ -59,6 +65,9 @@ public abstract class ReportBehaviour
 
     /// <summary>Is it the row that the chart is of?</summary>
     public virtual bool IsCurrent(ReportRequest request, DataRow row) => false;
+
+    /// <summary>The same without the chart of what was chosen, which is the first.  Null if there isn't one that can be closed</summary>
+    public virtual ReportRequest? WithoutChart(ReportRun run) => null;
 
     /// <summary>When what is shown was collected, in UTC, for a report of one snapshot that there are others to move to</summary>
     public virtual DateTime? SnapshotOf(ReportRequest request) => null;

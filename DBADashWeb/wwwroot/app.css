@@ -115,7 +115,7 @@ main h1 { margin: 0; padding: 6px 10px; font-size: 14px; font-weight: 600; overf
 .columns-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .columns-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .columns-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .span-2 { grid-column: span 2; } .span-3 { grid-column: span 3; } .span-4 { grid-column: span 4; }
 .charts figure { margin: 0; padding: 6px; background: var(--chart-back); border: 1px solid var(--line); }
-.charts figcaption { font-weight: 600; } .charts img { display: block; max-width: 100%; height: auto; }
+.charts figcaption { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; } .charts .close { flex: none; padding: 0 6px; border: 0; color: inherit; background: none; } .charts img { display: block; max-width: 100%; height: auto; }
 .charts img.opens { cursor: pointer; } .charts img:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .charts .pie { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); align-items: center; gap: 4px 20px; }
 .pie figcaption { grid-column: 1 / -1; } .charts .pie .legend { flex-flow: column wrap; align-content: flex-start; max-height: 320px; overflow-x: auto; }

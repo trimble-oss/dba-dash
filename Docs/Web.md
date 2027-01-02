@@ -28,6 +28,10 @@ The dashed lines on the CPU, Waits, IO and Blocking charts of Performance are th
 
 On Object Execution, click an object to show its chart above the list, and choose what is in it with Measures. Filter finds any part of a schema or object name. Choose a Baseline to compare the list and the chart to an earlier period, or to the median of the last 4 weeks.
 
+Waits has a row for each type of wait, under a chart of them all over time. Click a wait, in the list or in the chart, to add a chart of it, and choose what is in that with Measures. Close its chart, or click it in the list again, to take it away. Baseline works as it does on Object Execution: the dashed line on the chart of all the waits is what they came to in total. Waits that there were only some of in the baseline are at the end of the list. Help opens a page about the wait on sqlskills.com.
+
+The baseline, the measures and the wait or object that you choose on Waits and Object Execution are still chosen when you go to another tab and come back, and for other instances, until you close or reload the page. An object is only still chosen where you chose it, as other instances don't have the same ones.
+
 On Slow Queries, click a group to split it by the next thing (instance, database, app, client, object and so on), and a count to list the queries it counted. In that list, the object opens Object Execution. **While Running** (or the session ID) opens each running queries snapshot taken while the query ran, with its waits and plan at the time.
 
 To go the other way, click a Session ID in a Running Queries snapshot. Under the session are the same tabs as in the Windows app's session window. **Slow Query Capture** has the batch or procedure call once it has completed, with the values of its parameters, so that you can run it again. It needs slow query capture to be set up, and the call to have taken long enough to be kept. **Batch Text** and **Text** have what was running, **Session History** has the earlier snapshots of the same request or transaction, and **Waits** has what the session has waited for. **Overview** has everything that was collected about the session.

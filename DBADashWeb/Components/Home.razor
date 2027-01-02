@@ -155,7 +155,7 @@
                             }
                             @foreach (var request in requests)
                             {
-                                <ReportView @key="@((selected.Path, tab, request.Report.ReportName))" Request="request" Scope="current" RenewDates="RenewDates" Dark="@(theme == "Dark")" OnNavigate="NavigateAsync" OnDates="SetDates" History="history" Entry="@history.Current" />
+                                <ReportView @key="@((selected.Path, tab, request.Report.ReportName))" Request="request" Scope="current" RenewDates="RenewDates" Dark="@(theme == "Dark")" OnNavigate="NavigateAsync" OnDates="SetDates" History="history" Choices="choices" Entry="@history.Current" />
                             }
                         }
                     }
@@ -170,6 +170,7 @@
     private static readonly string[] Themes = ["Default", "Dark", "White"]; // ThemeType in the Windows app
 
     private readonly PageHistory history = new();
+    private readonly ReportChoices choices = new();
     private string? shownAddress;
     private UserProfile? user;
     private bool canChangeAccess;
@@ -245,7 +246,7 @@
         // The same tab if the new node has it, as in the Windows app
         tab = new[] { query["tab"], tab }.FirstOrDefault(t => t != null && tabs.Contains(t)) ?? tabs[0];
         selected = node;
-        requests = TabReports.For(tab, node, Catalogue);
+        requests = TabReports.For(tab, node, Catalogue).Select(r => choices.Apply(node, r)).ToList();
         SetScope();
         await InvokeAsync(StateHasChanged);
         await Script.ShowAsync(TreeView.RowId(node));
